@@ -1263,7 +1263,8 @@ export function NowPlayingView({
       artRef.current.style.height = `${sheetBounds.artBaseSize}px`;
     }
     if (scrimRef.current) {
-      scrimRef.current.style.height = `${sheetBounds.halfY + 24}px`;
+      const midPx = Math.round(sheetBounds.halfY * 0.55);
+      scrimRef.current.style.background = `linear-gradient(to bottom, rgba(0, 0, 0, 0.25) 0%, rgba(0, 0, 0, 0.45) ${midPx}px, var(--cadence-bg) ${sheetBounds.halfY}px, var(--cadence-bg) 100%)`;
     }
     if (sheetRef.current) {
       sheetRef.current.style.paddingBottom = `${
@@ -1626,11 +1627,7 @@ export function NowPlayingView({
         <div
           ref={scrimRef}
           aria-hidden="true"
-          style={{
-            background:
-              "linear-gradient(to bottom, rgba(0, 0, 0, 0.25) 0%, rgba(0, 0, 0, 0.45) 55%, var(--cadence-bg) calc(100% - 24px), var(--cadence-bg) 100%)",
-          }}
-          className="mobile-np-art-scrim pointer-events-none absolute inset-x-0 top-0 z-[23] lg:hidden"
+          className="mobile-np-art-scrim pointer-events-none absolute inset-0 z-[23] lg:hidden"
         />
       )}
 
