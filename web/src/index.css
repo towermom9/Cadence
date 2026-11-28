@@ -321,7 +321,7 @@ body,
 
   :root[data-bg="amoled"] .mobile-queue-sheet,
   :root[data-bg="amoled"] .mobile-np-mini-bar-bg {
-    background-color: rgba(0, 0, 0, 0.94) !important;
+    background-color: #000000 !important;
   }
 
   .overflow-x-auto {

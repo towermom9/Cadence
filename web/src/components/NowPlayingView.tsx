@@ -1263,7 +1263,7 @@ export function NowPlayingView({
       artRef.current.style.height = `${sheetBounds.artBaseSize}px`;
     }
     if (scrimRef.current) {
-      scrimRef.current.style.height = `${sheetBounds.halfY}px`;
+      scrimRef.current.style.height = `${sheetBounds.halfY + 24}px`;
     }
     if (sheetRef.current) {
       sheetRef.current.style.paddingBottom = `${
@@ -1626,7 +1626,11 @@ export function NowPlayingView({
         <div
           ref={scrimRef}
           aria-hidden="true"
-          className="mobile-np-art-scrim pointer-events-none absolute inset-x-0 top-0 z-[23] bg-gradient-to-b from-black/25 via-black/45 to-[#111111] lg:hidden"
+          style={{
+            background:
+              "linear-gradient(to bottom, rgba(0, 0, 0, 0.25) 0%, rgba(0, 0, 0, 0.45) 55%, var(--cadence-bg) calc(100% - 24px), var(--cadence-bg) 100%)",
+          }}
+          className="mobile-np-art-scrim pointer-events-none absolute inset-x-0 top-0 z-[23] lg:hidden"
         />
       )}
 
