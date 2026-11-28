@@ -209,9 +209,10 @@ export function NowPlayingView({
   const [dragTarget, setDragTarget] = useState<DragTimelineItem | null>(null);
   const [dragOverPosition, setDragOverPosition] = useState<"above" | "below" | null>(null);
   const [isDraggingSheet, setIsDraggingSheet] = useState(false);
-  const [rootHeight, setRootHeight] = useState(() =>
-    typeof window !== "undefined" ? window.innerHeight || 780 : 780
-  );
+  const [rootSize, setRootSize] = useState(() => ({
+    width: typeof window !== "undefined" ? window.innerWidth || 390 : 390,
+    height: typeof window !== "undefined" ? window.innerHeight || 780 : 780,
+  }));
   const [canHtmlDrag, setCanHtmlDrag] = useState(() =>
     typeof window !== "undefined" && typeof window.matchMedia === "function"
       ? window.matchMedia("(hover: hover) and (pointer: fine)").matches
@@ -219,7 +220,10 @@ export function NowPlayingView({
   );
   const rootRef = useRef<HTMLDivElement>(null);
   const sheetDraggedRef = useRef(false);
-  const dragLiveRef = useRef<MobileSheetMetrics | null>(null);
+  const currentSheetYRef = useRef(0);
+  const animFrameRef = useRef<number | null>(null);
+  const animTargetRef = useRef<number | null>(null);
+  const prevSheetStateRef = useRef<MobileSheetState>(mobileSheetState);
   const sheetDragStartRef = useRef<{
     startY: number;
     lastY: number;
@@ -737,17 +741,19 @@ export function NowPlayingView({
   );
 
   const sheetBounds = useMemo(
-    () => computeMobileSheetBounds(rootHeight, mobileVolumeOpen),
-    [rootHeight, mobileVolumeOpen]
+    () => computeMobileSheetBounds(rootSize.height, mobileVolumeOpen, rootSize.width),
+    [rootSize.height, rootSize.width, mobileVolumeOpen]
   );
 
   useEffect(() => {
     const el = rootRef.current;
     if (!el) return;
     const measure = () => {
-      const h = Math.round(el.getBoundingClientRect().height);
-      if (h > 0) {
-        setRootHeight((prev) => (prev === h ? prev : h));
+      const rect = el.getBoundingClientRect();
+      const w = Math.round(rect.width);
+      const h = Math.round(rect.height);
+      if (w > 0 && h > 0) {
+        setRootSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
       }
     };
     measure();
@@ -764,51 +770,114 @@ export function NowPlayingView({
         ? sheetBounds.halfY
         : sheetBounds.collapsedY;
 
-  const writeSheetCssVars = useCallback(
-    (metrics: MobileSheetMetrics) => {
-      const root = rootRef.current;
-      if (!root) return;
-      root.style.setProperty("--mobile-sheet-y", `${metrics.sheetY}px`);
-      root.style.setProperty("--np-controls-bottom-y", `${metrics.controlsBottomY}px`);
-      root.style.setProperty("--np-half-y", `${sheetBounds.halfY}px`);
-      root.style.setProperty("--np-p-half", String(metrics.pHalf));
-      root.style.setProperty("--np-p-full", String(metrics.pFull));
+  const writeSheetMetrics = useCallback((metrics: MobileSheetMetrics) => {
+    currentSheetYRef.current = metrics.sheetY;
+    const root = rootRef.current;
+    if (!root) return;
+    root.style.setProperty("--mobile-sheet-y", `${metrics.sheetY}px`);
+    root.style.setProperty("--np-controls-bottom-y", `${metrics.controlsBottomY}px`);
+    root.style.setProperty("--np-art-x", `${metrics.artX}px`);
+    root.style.setProperty("--np-art-y", `${metrics.artY}px`);
+    root.style.setProperty("--np-art-w", `${metrics.artW}px`);
+    root.style.setProperty("--np-art-h", `${metrics.artH}px`);
+    root.style.setProperty("--np-art-r", `${metrics.artR}px`);
+    root.style.setProperty("--np-scrim-opacity", String(metrics.scrimOpacity));
+    root.style.setProperty("--np-hero-ui-opacity", String(metrics.heroUiOpacity));
+    root.style.setProperty("--np-hero-ui-y", `${metrics.heroUiOffsetY}px`);
+    root.style.setProperty("--np-mini-opacity", String(metrics.miniBarOpacity));
+    root.style.setProperty("--np-pills-opacity", String(metrics.pillsOpacity));
+    root.style.setProperty("--np-pills-max-h", `${metrics.pillsMaxH}px`);
+    root.style.setProperty("--np-pills-mt", `${metrics.pillsMt}px`);
+  }, []);
+
+  const cancelSheetAnim = useCallback(() => {
+    if (animFrameRef.current !== null) {
+      cancelAnimationFrame(animFrameRef.current);
+      animFrameRef.current = null;
+    }
+    animTargetRef.current = null;
+  }, []);
+
+  useEffect(() => () => cancelSheetAnim(), [cancelSheetAnim]);
+
+  const animateSheetTo = useCallback(
+    (targetY: number, durationMs = 300) => {
+      cancelSheetAnim();
+      const clampedTarget = Math.max(
+        sheetBounds.fullY,
+        Math.min(sheetBounds.collapsedY, targetY)
+      );
+      const startY =
+        currentSheetYRef.current > 0 ? currentSheetYRef.current : restSheetY;
+      const reducedMotion =
+        typeof document !== "undefined" &&
+        (document.documentElement.dataset.motion === "reduced" ||
+          (typeof window !== "undefined" &&
+            window.matchMedia?.("(prefers-reduced-motion: reduce)").matches));
+
+      if (reducedMotion || Math.abs(clampedTarget - startY) < 0.5) {
+        writeSheetMetrics(computeMobileSheetMetrics(clampedTarget, sheetBounds));
+        return;
+      }
+
+      animTargetRef.current = clampedTarget;
+      const startTime = performance.now();
+
+      const step = (now: number) => {
+        const elapsed = now - startTime;
+        const t = Math.min(1, elapsed / Math.max(1, durationMs));
+        const eased = 1 - Math.pow(1 - t, 3);
+        const y = startY + (clampedTarget - startY) * eased;
+        writeSheetMetrics(computeMobileSheetMetrics(y, sheetBounds));
+        if (t < 1) {
+          animFrameRef.current = requestAnimationFrame(step);
+        } else {
+          animFrameRef.current = null;
+          animTargetRef.current = null;
+        }
+      };
+
+      animFrameRef.current = requestAnimationFrame(step);
     },
-    [sheetBounds.halfY]
+    [cancelSheetAnim, restSheetY, sheetBounds, writeSheetMetrics]
   );
+
+  useEffect(() => {
+    const stateChanged = prevSheetStateRef.current !== mobileSheetState;
+    prevSheetStateRef.current = mobileSheetState;
+
+    if (sheetDragStartRef.current !== null) return;
+
+    if (animFrameRef.current !== null && animTargetRef.current === restSheetY) {
+      return;
+    }
+
+    if (stateChanged) {
+      animateSheetTo(restSheetY, 300);
+    } else {
+      cancelSheetAnim();
+      writeSheetMetrics(computeMobileSheetMetrics(restSheetY, sheetBounds));
+    }
+  }, [animateSheetTo, cancelSheetAnim, mobileSheetState, restSheetY, sheetBounds, writeSheetMetrics]);
 
   const applyLiveSheetOffset = useCallback(
     (y: number) => {
-      const metrics = computeMobileSheetMetrics(y, sheetBounds);
-      dragLiveRef.current = metrics;
-      writeSheetCssVars(metrics);
+      writeSheetMetrics(computeMobileSheetMetrics(y, sheetBounds));
     },
-    [sheetBounds, writeSheetCssVars]
-  );
-
-  const clearLiveSheetDrag = useCallback(
-    (targetState: MobileSheetState) => {
-      dragLiveRef.current = null;
-      const targetY =
-        targetState === "full"
-          ? sheetBounds.fullY
-          : targetState === "half"
-            ? sheetBounds.halfY
-            : sheetBounds.collapsedY;
-      writeSheetCssVars(computeMobileSheetMetrics(targetY, sheetBounds));
-      setIsDraggingSheet(false);
-    },
-    [sheetBounds, writeSheetCssVars]
+    [sheetBounds, writeSheetMetrics]
   );
 
   const beginSheetDrag = useCallback(
     (clientY: number) => {
-      const baseOffset =
+      cancelSheetAnim();
+      const fallbackOffset =
         mobileSheetState === "full"
           ? sheetBounds.fullY
           : mobileSheetState === "half"
             ? sheetBounds.halfY
             : sheetBounds.collapsedY;
+      const baseOffset =
+        currentSheetYRef.current > 0 ? currentSheetYRef.current : fallbackOffset;
       sheetDragStartRef.current = {
         startY: clientY,
         lastY: clientY,
@@ -817,7 +886,7 @@ export function NowPlayingView({
         baseOffset,
       };
     },
-    [mobileSheetState, sheetBounds]
+    [cancelSheetAnim, mobileSheetState, sheetBounds]
   );
 
   const updateSheetDrag = useCallback(
@@ -847,7 +916,8 @@ export function NowPlayingView({
       const start = sheetDragStartRef.current;
       sheetDragStartRef.current = null;
       if (!start || typeof clientY !== "number") {
-        clearLiveSheetDrag(mobileSheetState);
+        setIsDraggingSheet(false);
+        animateSheetTo(restSheetY, 260);
         return;
       }
 
@@ -889,12 +959,22 @@ export function NowPlayingView({
         }
       }
 
-      clearLiveSheetDrag(nextState);
+      const targetY =
+        nextState === "full"
+          ? sheetBounds.fullY
+          : nextState === "half"
+            ? sheetBounds.halfY
+            : sheetBounds.collapsedY;
+      const dist = Math.abs(targetY - currentSheetYRef.current);
+      const adaptiveDuration = Math.max(180, Math.min(320, Math.round(180 + dist * 0.35)));
+
+      animateSheetTo(targetY, adaptiveDuration);
+      setIsDraggingSheet(false);
       if (nextState !== mobileSheetState) {
         setMobileSheetState(nextState);
       }
     },
-    [clearLiveSheetDrag, mobileSheetState, setMobileSheetState, sheetBounds]
+    [animateSheetTo, mobileSheetState, restSheetY, setMobileSheetState, sheetBounds]
   );
 
   const handleSheetHandleTouchStart = useCallback(
@@ -967,17 +1047,29 @@ export function NowPlayingView({
     [endSheetDrag]
   );
 
-  const restMetrics = useMemo(
-    () => computeMobileSheetMetrics(restSheetY, sheetBounds),
-    [restSheetY, sheetBounds]
+  const liveY =
+    (isDraggingSheet || animFrameRef.current !== null) && currentSheetYRef.current > 0
+      ? currentSheetYRef.current
+      : restSheetY;
+  const liveMetrics = useMemo(
+    () => computeMobileSheetMetrics(liveY, sheetBounds),
+    [liveY, sheetBounds]
   );
-  const activeMetrics = isDraggingSheet && dragLiveRef.current ? dragLiveRef.current : restMetrics;
   const mobileRootStyle = {
-    "--mobile-sheet-y": `${activeMetrics.sheetY}px`,
-    "--np-controls-bottom-y": `${activeMetrics.controlsBottomY}px`,
-    "--np-half-y": `${sheetBounds.halfY}px`,
-    "--np-p-half": String(activeMetrics.pHalf),
-    "--np-p-full": String(activeMetrics.pFull),
+    "--mobile-sheet-y": `${liveMetrics.sheetY}px`,
+    "--np-controls-bottom-y": `${liveMetrics.controlsBottomY}px`,
+    "--np-art-x": `${liveMetrics.artX}px`,
+    "--np-art-y": `${liveMetrics.artY}px`,
+    "--np-art-w": `${liveMetrics.artW}px`,
+    "--np-art-h": `${liveMetrics.artH}px`,
+    "--np-art-r": `${liveMetrics.artR}px`,
+    "--np-scrim-opacity": String(liveMetrics.scrimOpacity),
+    "--np-hero-ui-opacity": String(liveMetrics.heroUiOpacity),
+    "--np-hero-ui-y": `${liveMetrics.heroUiOffsetY}px`,
+    "--np-mini-opacity": String(liveMetrics.miniBarOpacity),
+    "--np-pills-opacity": String(liveMetrics.pillsOpacity),
+    "--np-pills-max-h": `${liveMetrics.pillsMaxH}px`,
+    "--np-pills-mt": `${liveMetrics.pillsMt}px`,
     "--mobile-sheet-pad-b":
       mobileSheetState === "full" ? `${MOBILE_SHEET_FULL_Y}px` : `${sheetBounds.halfY}px`,
   } as CSSProperties;
@@ -1000,14 +1092,30 @@ export function NowPlayingView({
         </div>
       )}
 
-      {/* Fullscreen Compact Top Mini-Player Bar (mobileSheetState === "full") */}
+      {/* Fullscreen Compact Top Mini-Player Background (mobileSheetState -> full) */}
+      {current && (
+        <div className="mobile-np-mini-bar-bg pointer-events-none absolute inset-x-0 top-0 z-20 h-[68px] border-b border-white/10 bg-[#111111]/95 backdrop-blur-md lg:hidden" />
+      )}
+
+      {/* Single Continuous Morphing Mobile Artwork (collapsed card -> half full-bleed -> full 44x44 mini-art) */}
+      {current && (
+        <div
+          aria-hidden="true"
+          className="mobile-np-art-morph pointer-events-none absolute left-0 top-0 z-[22] overflow-hidden bg-[#181818] shadow-2xl ring-1 ring-white/10 lg:hidden"
+        >
+          <TrackArtwork track={current} className="h-full w-full" iconClassName="h-16 w-16" />
+          <div className="mobile-np-art-scrim pointer-events-none absolute inset-0 bg-gradient-to-b from-black/25 via-black/45 to-[#111111]" />
+        </div>
+      )}
+
+      {/* Fullscreen Compact Top Mini-Player Interactive Foreground (mobileSheetState === "full") */}
       {current && (
         <div
           onTouchStart={handleSheetHandleTouchStart}
           onTouchMove={handleSheetHandleTouchMove}
           onTouchEnd={handleSheetHandleTouchEnd}
           onTouchCancel={handleSheetHandleTouchEnd}
-          className={`mobile-np-mini-bar absolute inset-x-0 top-0 z-30 flex h-[68px] touch-none items-center gap-3 border-b border-white/10 bg-[#111111]/95 px-4 backdrop-blur-md lg:hidden ${
+          className={`mobile-np-mini-bar absolute inset-x-0 top-0 z-[35] flex h-[68px] touch-none items-center gap-3 px-4 lg:hidden ${
             mobileSheetState === "full" ? "pointer-events-auto" : "pointer-events-none"
           }`}
         >
@@ -1024,11 +1132,8 @@ export function NowPlayingView({
             aria-label="Return to full artwork player"
             className="flex min-w-0 flex-1 items-center gap-3 text-left"
           >
-            <TrackArtwork
-              track={current}
-              className="h-11 w-11 shrink-0 rounded-lg"
-              iconClassName="h-5 w-5"
-            />
+            {/* Transparent 44x44 spacer so the single morphed artwork sits inside cleanly */}
+            <span className="h-11 w-11 shrink-0" aria-hidden="true" />
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-semibold text-white">{current.title}</p>
               <p className="truncate text-xs text-zinc-400">
@@ -1063,26 +1168,15 @@ export function NowPlayingView({
         </div>
       )}
 
-      {/* Left Clean Artwork Column (Desktop) + Smooth 3-State Mobile Player (< lg) */}
-      <div className="mobile-np-hero relative z-10 min-h-0 min-w-0 flex-1 overflow-hidden lg:col-span-7 lg:flex lg:flex-initial lg:flex-col lg:justify-center lg:overflow-visible">
+      {/* Left Clean Artwork Column (Desktop) + Smooth 3-State Mobile Hero UI (< lg) */}
+      <div className="mobile-np-hero relative z-25 min-h-0 min-w-0 flex-1 overflow-hidden lg:col-span-7 lg:flex lg:flex-initial lg:flex-col lg:justify-center lg:overflow-visible">
         <div
-          className={`mobile-np-hero-stage max-lg:absolute max-lg:inset-0 max-lg:z-10 max-lg:flex max-lg:flex-col lg:contents ${
+          className={`mobile-np-hero-ui max-lg:absolute max-lg:inset-0 max-lg:z-25 max-lg:flex max-lg:flex-col lg:hidden ${
             mobileSheetState === "full" && !isDraggingSheet
               ? "max-lg:pointer-events-none"
               : ""
           }`}
         >
-          {/* Mobile Full-Bleed Top Hero Artwork Backdrop (fades in smoothly as pHalf -> 1) */}
-          {current && (
-            <div className="mobile-np-hero-art pointer-events-none absolute inset-x-0 top-0 z-0 overflow-hidden lg:hidden">
-              <TrackArtwork
-                track={current}
-                className="h-full w-full scale-105"
-                iconClassName="h-16 w-16"
-              />
-              <div className="absolute inset-0 bg-gradient-to-b from-black/30 via-black/45 to-[#111111]" />
-            </div>
-          )}
 
           {/* Mobile Top Bar (< lg) */}
           <div
@@ -1205,6 +1299,7 @@ export function NowPlayingView({
           </div>
         </div>
 
+        {/* Mobile Artwork Drag / Dismiss Gesture Capture Zone (rendered behind morph art on collapsed) */}
         <div
           onTouchStart={(e) => {
             if (
@@ -1279,106 +1374,8 @@ export function NowPlayingView({
               rootRef.current.style.removeProperty("--np-dismiss-y");
             }
           }}
-          className="mx-auto flex w-full flex-col items-center max-lg:min-h-0 max-lg:flex-1 max-lg:justify-center max-lg:touch-none max-lg:px-5 max-lg:pt-1 max-lg:pb-[268px] lg:max-w-[460px]"
-        >
-          {/* Centered Artwork (Desktop: click pauses + hover overlay; Mobile: clean responsive art) */}
-          <div
-            role={current ? "button" : undefined}
-            tabIndex={current ? 0 : undefined}
-            aria-label={
-              current
-                ? playerState?.paused
-                  ? `Resume ${current.title}`
-                  : `Pause ${current.title}`
-                : undefined
-            }
-            title={
-              current ? (playerState?.paused ? "Click to play" : "Click to pause") : undefined
-            }
-            onClick={() => {
-              if (!current) return;
-              if (typeof window !== "undefined" && !window.matchMedia("(min-width: 1024px)").matches) {
-                return;
-              }
-              onTogglePause();
-            }}
-            onKeyDown={(e) => {
-              if (!current) return;
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                onTogglePause();
-              }
-            }}
-            onContextMenu={(e) => {
-              if (!current) return;
-              onTrackContextMenu(e, current, { isCurrent: true });
-            }}
-            className={`mobile-np-artwork group relative aspect-square w-full max-w-[min(340px,36dvh)] overflow-hidden rounded-2xl bg-[#181818] shadow-2xl ring-1 ring-white/10 lg:max-w-[460px] ${
-              current ? "lg:cursor-pointer" : ""
-            } ${isSheetOpen ? "max-lg:pointer-events-none" : ""}`}
-          >
-            <TrackArtwork
-              track={current}
-              className="h-full w-full transition duration-200 lg:group-hover:brightness-90"
-              iconClassName="h-20 w-20"
-            />
-            {current && (
-              <div
-                className={`pointer-events-none absolute inset-0 hidden items-center justify-center gap-4 transition-opacity duration-150 sm:gap-5 lg:flex ${
-                  playerState?.paused
-                    ? "bg-black/35 opacity-100"
-                    : "bg-black/25 opacity-0 group-hover:opacity-100"
-                }`}
-              >
-                {showArtworkSeekButtons && canSeekCurrent && (
-                  <button
-                    type="button"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSeekBy(-stepSeconds * 1000);
-                    }}
-                    title={`Rewind ${stepSeconds} seconds`}
-                    aria-label={`Rewind ${stepSeconds} seconds`}
-                    className="pointer-events-auto relative flex h-12 w-12 flex-col items-center justify-center rounded-full bg-black/70 text-white shadow-xl backdrop-blur-xs transition hover:scale-105 hover:bg-black/90"
-                  >
-                    <RotateCcw className="h-4 w-4" />
-                    <span className="mt-0.5 text-[10px] font-bold leading-none">
-                      {stepSeconds}s
-                    </span>
-                  </button>
-                )}
-
-                <span className="flex h-16 w-16 items-center justify-center rounded-full bg-black/70 text-white shadow-xl backdrop-blur-xs">
-                  {playerState?.paused ? (
-                    <Play className="ml-1 h-8 w-8 fill-current" />
-                  ) : (
-                    <Pause className="h-8 w-8 fill-current" />
-                  )}
-                </span>
-
-                {showArtworkSeekButtons && canSeekCurrent && (
-                  <button
-                    type="button"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSeekBy(stepSeconds * 1000);
-                    }}
-                    title={`Forward ${stepSeconds} seconds`}
-                    aria-label={`Forward ${stepSeconds} seconds`}
-                    className="pointer-events-auto relative flex h-12 w-12 flex-col items-center justify-center rounded-full bg-black/70 text-white shadow-xl backdrop-blur-xs transition hover:scale-105 hover:bg-black/90"
-                  >
-                    <RotateCw className="h-4 w-4" />
-                    <span className="mt-0.5 text-[10px] font-bold leading-none">
-                      {stepSeconds}s
-                    </span>
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-          </div>
+          className={`flex-1 touch-none lg:hidden ${isSheetOpen ? "pointer-events-none" : ""}`}
+        />
 
           {/* Mobile Controls (< lg) anchored 4px above the sliding queue sheet between collapsed and half */}
           <div className="mobile-np-controls max-lg:absolute max-lg:inset-x-0 max-lg:top-0 max-lg:z-20 max-lg:px-5 max-lg:pb-2 lg:hidden">
@@ -1404,11 +1401,8 @@ export function NowPlayingView({
                 </div>
 
                 {/* Horizontal Pill Actions Strip (smoothly collapses & fades out as pHalf -> 1) */}
-                <div
-                  className={`mobile-np-pills no-scrollbar -mx-1 flex items-center gap-2 overflow-x-auto px-1 py-0.5 ${
-                    isSheetOpen ? "pointer-events-none" : ""
-                  }`}
-                >
+                <div className={`mobile-np-pills-wrap ${isSheetOpen ? "pointer-events-none" : ""}`}>
+                <div className="no-scrollbar -mx-1 flex items-center gap-2 overflow-x-auto px-1 py-0.5">
                     <button
                       type="button"
                       disabled={current.isStream}
@@ -1497,6 +1491,7 @@ export function NowPlayingView({
                       <span>Leave</span>
                     </button>
                   </div>
+                </div>
 
                 <div className="mobile-np-transport-group mt-2.5 space-y-2.5">
                 {/* Collapsible Inline Mobile Volume Control */}
@@ -1648,17 +1643,112 @@ export function NowPlayingView({
             )}
           </div>
         </div>
+
+        {/* Desktop Centered Artwork Column (hidden on mobile; 100% preserved on >= lg) */}
+        <div
+          role={current ? "button" : undefined}
+          tabIndex={current ? 0 : undefined}
+          aria-label={
+            current
+              ? playerState?.paused
+                ? `Resume ${current.title}`
+                : `Pause ${current.title}`
+              : undefined
+          }
+          title={
+            current ? (playerState?.paused ? "Click to play" : "Click to pause") : undefined
+          }
+          onClick={() => {
+            if (!current) return;
+            onTogglePause();
+          }}
+          onKeyDown={(e) => {
+            if (!current) return;
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              onTogglePause();
+            }
+          }}
+          onContextMenu={(e) => {
+            if (!current) return;
+            onTrackContextMenu(e, current, { isCurrent: true });
+          }}
+          className={`group relative mx-auto hidden aspect-square w-full max-w-[460px] overflow-hidden rounded-2xl bg-[#181818] shadow-2xl ring-1 ring-white/10 lg:block ${
+            current ? "cursor-pointer" : ""
+          }`}
+        >
+          <TrackArtwork
+            track={current}
+            className="h-full w-full transition duration-200 group-hover:brightness-90"
+            iconClassName="h-20 w-20"
+          />
+          {current && (
+            <div
+              className={`pointer-events-none absolute inset-0 flex items-center justify-center gap-5 transition-opacity duration-150 ${
+                playerState?.paused
+                  ? "bg-black/35 opacity-100"
+                  : "bg-black/25 opacity-0 group-hover:opacity-100"
+              }`}
+            >
+              {showArtworkSeekButtons && canSeekCurrent && (
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSeekBy(-stepSeconds * 1000);
+                  }}
+                  title={`Rewind ${stepSeconds} seconds`}
+                  aria-label={`Rewind ${stepSeconds} seconds`}
+                  className="pointer-events-auto relative flex h-12 w-12 flex-col items-center justify-center rounded-full bg-black/70 text-white shadow-xl backdrop-blur-xs transition hover:scale-105 hover:bg-black/90"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  <span className="mt-0.5 text-[10px] font-bold leading-none">
+                    {stepSeconds}s
+                  </span>
+                </button>
+              )}
+
+              <span className="flex h-16 w-16 items-center justify-center rounded-full bg-black/70 text-white shadow-xl backdrop-blur-xs">
+                {playerState?.paused ? (
+                  <Play className="ml-1 h-8 w-8 fill-current" />
+                ) : (
+                  <Pause className="h-8 w-8 fill-current" />
+                )}
+              </span>
+
+              {showArtworkSeekButtons && canSeekCurrent && (
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSeekBy(stepSeconds * 1000);
+                  }}
+                  title={`Forward ${stepSeconds} seconds`}
+                  aria-label={`Forward ${stepSeconds} seconds`}
+                  className="pointer-events-auto relative flex h-12 w-12 flex-col items-center justify-center rounded-full bg-black/70 text-white shadow-xl backdrop-blur-xs transition hover:scale-105 hover:bg-black/90"
+                >
+                  <RotateCw className="h-4 w-4" />
+                  <span className="mt-0.5 text-[10px] font-bold leading-none">
+                    {stepSeconds}s
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Right Queue / Lyrics / Related Column (Desktop sidebar + 3-state Sliding Mobile Sheet: collapsed <-> half <-> full) */}
       <div
-        className={`mobile-queue-sheet flex min-h-0 min-w-0 flex-col max-lg:absolute max-lg:inset-0 max-lg:z-20 max-lg:border-t max-lg:border-white/10 max-lg:bg-[#121212]/95 max-lg:px-4 max-lg:pt-1 max-lg:backdrop-blur-md max-lg:will-change-transform lg:static lg:z-10 lg:col-span-5 ${
+        className={`mobile-queue-sheet flex min-h-0 min-w-0 flex-col max-lg:absolute max-lg:inset-0 max-lg:z-30 max-lg:border-t max-lg:border-white/10 max-lg:bg-[#121212]/95 max-lg:px-4 max-lg:pt-0.5 max-lg:backdrop-blur-md max-lg:will-change-transform lg:static lg:z-10 lg:col-span-5 ${
           mobileSheetState === "full" && !isDraggingSheet
             ? "max-lg:rounded-none"
             : "max-lg:rounded-t-2xl"
         }`}
       >
-        {/* Mobile Generous Header Drag Zone (Grab Handle + Tab Bar) */}
+        {/* Mobile Generous Header Drag Zone (Grab Handle + Visible Bottom Peek Tabs: Up Next | Lyrics | Related) */}
         <div
           onTouchStart={handleSheetHandleTouchStart}
           onTouchMove={handleSheetHandleTouchMove}
@@ -1684,12 +1774,9 @@ export function NowPlayingView({
               }
             }}
             aria-label={isSheetOpen ? "Collapse queue sheet" : "Expand queue sheet"}
-            className="mx-auto mb-0.5 flex w-full shrink-0 flex-col items-center justify-center gap-1.5 py-2.5 text-center lg:hidden"
+            className="mx-auto flex w-full shrink-0 items-center justify-center py-2 text-center lg:hidden"
           >
-            <span className="h-1 w-12 rounded-full bg-white/35" />
-            <span className="mobile-np-peek-label max-w-full truncate text-xs font-semibold text-zinc-200">
-              {resolvedQueueName}
-            </span>
+            <span className="h-1 w-10 rounded-full bg-white/35" />
           </button>
 
           <div className="flex shrink-0 items-center border-b border-white/10">
@@ -1705,17 +1792,25 @@ export function NowPlayingView({
                 <button
                   key={item.id}
                   type="button"
+                  data-inline-btn="true"
                   onClick={() => {
                     if (sheetDraggedRef.current) {
                       sheetDraggedRef.current = false;
                       return;
                     }
                     onTabChange(item.id);
+                    if (mobileSheetState === "collapsed") {
+                      setMobileSheetState("half");
+                    }
                   }}
-                  className={`flex-1 border-b-2 py-3 text-xs font-semibold uppercase tracking-wider transition ${
+                  className={`flex-1 border-b-2 py-2.5 text-xs font-semibold uppercase tracking-wider transition ${
                     active
-                      ? "border-white text-white"
-                      : "border-transparent text-zinc-400 hover:text-zinc-200"
+                      ? isSheetOpen
+                        ? "border-white text-white"
+                        : "border-transparent text-zinc-200 lg:border-white lg:text-white"
+                      : isSheetOpen
+                        ? "border-transparent text-zinc-400 hover:text-zinc-200"
+                        : "border-transparent text-zinc-200 lg:text-zinc-400 lg:hover:text-zinc-200"
                   }`}
                 >
                   {item.label}
