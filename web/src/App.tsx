@@ -137,7 +137,7 @@ export function App() {
     setNowPlayingVisible(false);
     const timer = setTimeout(() => {
       setNowPlayingMounted(false);
-    }, 320);
+    }, 240);
     return () => clearTimeout(timer);
   }, [nowPlayingOpen]);
   const [lyricsSubjectTrack, setLyricsSubjectTrack] = useState<TrackDTO | null>(null);
@@ -1012,12 +1012,13 @@ export function App() {
             {nowPlayingMounted && (
               <div
                 aria-hidden={!nowPlayingVisible}
-                className={`fixed inset-0 z-[45] overscroll-none flex flex-col overflow-hidden bg-[#030303] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform lg:absolute lg:inset-0 lg:z-20 lg:px-8 lg:py-6 ${
+                className={`fixed inset-0 z-[45] overscroll-none flex flex-col overflow-hidden bg-[#030303] transition-transform duration-[220ms] ease-[cubic-bezier(0.2,0.9,0.25,1)] will-change-transform lg:absolute lg:inset-0 lg:z-20 lg:px-8 lg:py-6 ${
                   nowPlayingVisible ? "translate-y-0" : "pointer-events-none translate-y-full"
                 }`}
               >
                 <NowPlayingView
                   playerState={socket.playerState}
+                  playbackAnchor={socket.playbackAnchor}
                   displayPosition={socket.displayPosition}
                   lyricsState={socket.lyricsState}
                   lyricsSubjectTrack={lyricsSubjectTrack}

@@ -325,24 +325,6 @@ export function useCadenceSocket(
     };
   }, [enabled, pushToast]);
 
-  // Smooth client-side playback progress interpolation between server updates
-  useEffect(() => {
-    if (!playbackAnchor?.playing || playbackAnchor.paused || playbackAnchor.isStream || playbackAnchor.duration <= 0) {
-      return;
-    }
-
-    const interval = setInterval(() => {
-      const a = anchorRef.current;
-      if (!a || !a.playing || a.paused || a.isStream || a.duration <= 0) return;
-      const estimated = Math.round(
-        Math.min(a.duration, Math.max(0, a.position + (performance.now() - a.syncedAt)))
-      );
-      setDisplayPosition(estimated);
-    }, 100);
-
-    return () => clearInterval(interval);
-  }, [playbackAnchor]);
-
   const selectGuild = useCallback(
     (guildId: string) => {
       volumeLockRef.current = null;

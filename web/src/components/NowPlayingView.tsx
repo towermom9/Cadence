@@ -1,10 +1,10 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,
   type TouchEvent as ReactTouchEvent,
@@ -50,10 +50,12 @@ import type {
   TrackDTO,
   UserPreferencesDTO,
 } from "@shared/types";
+import type { PlaybackAnchor } from "../hooks/useCadenceSocket";
 import { useVolumeControl } from "../hooks/useVolumeControl";
 import { formatMs, sourceLabel } from "../utils/format";
-import { parseSyncedLyrics, stripInlineTags } from "../utils/lrc";
+import { parseSyncedLyrics, stripInlineTags, type SyncedLine } from "../utils/lrc";
 import {
+  MOBILE_ART_BASE_RADIUS,
   MOBILE_SHEET_FULL_Y,
   computeMobileSheetBounds,
   computeMobileSheetMetrics,
@@ -62,6 +64,13 @@ import {
   type MobileSheetMetrics,
 } from "../utils/mobileSheet";
 import type { MobileSheetState } from "../utils/navigation";
+import {
+  canDropTimelineItem,
+  isSameDragTimelineItem,
+  resolveTimelineDropTarget,
+  type DragTimelineItem,
+  type TimelineDropCandidate,
+} from "../utils/queueDrag";
 import { ArtistLinks } from "./ArtistLinks";
 import type { TrackMenuContext } from "./ContextMenu";
 import { SwipeableQueueRow } from "./SwipeableQueueRow";
@@ -80,8 +89,412 @@ const AUTOPLAY_MOODS: { id: AutoplayMood; label: string }[] = [
   { id: "upbeat", label: "Upbeat" },
 ];
 
+function computeLiveAnchorPosition(
+  anchor: PlaybackAnchor | null | undefined,
+  fallbackPosition: number,
+  duration: number
+): number {
+  if (
+    anchor &&
+    anchor.playing &&
+    !anchor.paused &&
+    !anchor.isStream &&
+    anchor.duration > 0
+  ) {
+    const estimated = anchor.position + (performance.now() - anchor.syncedAt);
+    return Math.min(anchor.duration, Math.max(0, estimated));
+  }
+  const base = anchor ? anchor.position : fallbackPosition;
+  return duration > 0 ? Math.min(duration, Math.max(0, base)) : Math.max(0, base);
+}
+
+function MobileSeekBar({
+  duration,
+  isStream,
+  canSeek,
+  playbackAnchor,
+  fallbackPosition,
+  onSeek,
+}: {
+  duration: number;
+  isStream: boolean;
+  canSeek: boolean;
+  playbackAnchor?: PlaybackAnchor | null;
+  fallbackPosition: number;
+  onSeek: (ms: number) => void;
+}) {
+  const [scrubMs, setScrubMs] = useState<number | null>(null);
+  const scrubMsRef = useRef<number | null>(null);
+  const rangeRef = useRef<HTMLInputElement>(null);
+  const elapsedRef = useRef<HTMLSpanElement>(null);
+  const lastElapsedTextRef = useRef<string>("");
+
+  const applyVisual = useCallback(
+    (posMs: number) => {
+      const clamped = duration > 0 ? Math.min(duration, Math.max(0, posMs)) : 0;
+      const pct = duration > 0 ? Math.min(100, Math.max(0, (clamped / duration) * 100)) : 0;
+      if (rangeRef.current) {
+        rangeRef.current.value = String(clamped);
+        rangeRef.current.style.background = `linear-gradient(to right, var(--cadence-accent) ${pct}%, rgba(255,255,255,0.25) ${pct}%)`;
+      }
+      const nextText = isStream ? "LIVE" : formatMs(clamped);
+      if (elapsedRef.current && lastElapsedTextRef.current !== nextText) {
+        lastElapsedTextRef.current = nextText;
+        elapsedRef.current.textContent = nextText;
+      }
+    },
+    [duration, isStream]
+  );
+
+  useEffect(() => {
+    if (scrubMs !== null) {
+      applyVisual(scrubMs);
+      return;
+    }
+    applyVisual(computeLiveAnchorPosition(playbackAnchor, fallbackPosition, duration));
+
+    if (
+      !playbackAnchor?.playing ||
+      playbackAnchor.paused ||
+      playbackAnchor.isStream ||
+      playbackAnchor.duration <= 0
+    ) {
+      return;
+    }
+
+    const id = setInterval(() => {
+      if (scrubMsRef.current !== null) return;
+      applyVisual(computeLiveAnchorPosition(playbackAnchor, fallbackPosition, duration));
+    }, 100);
+
+    return () => clearInterval(id);
+  }, [applyVisual, duration, fallbackPosition, playbackAnchor, scrubMs]);
+
+  const commitSeek = () => {
+    const target = scrubMsRef.current;
+    if (target === null) return;
+    scrubMsRef.current = null;
+    setScrubMs(null);
+    onSeek(Math.round(target));
+  };
+
+  const initialPos =
+    scrubMs !== null
+      ? scrubMs
+      : computeLiveAnchorPosition(playbackAnchor, fallbackPosition, duration);
+  const initialPct =
+    duration > 0 ? Math.min(100, Math.max(0, (initialPos / duration) * 100)) : 0;
+
+  return (
+    <div className="space-y-1">
+      <input
+        ref={rangeRef}
+        type="range"
+        min={0}
+        max={Math.max(1, duration)}
+        defaultValue={initialPos}
+        disabled={!canSeek}
+        onChange={(e) => {
+          const val = Number(e.target.value);
+          scrubMsRef.current = val;
+          setScrubMs(val);
+          applyVisual(val);
+        }}
+        onPointerUp={commitSeek}
+        onTouchEnd={commitSeek}
+        onMouseUp={commitSeek}
+        onBlur={commitSeek}
+        onKeyUp={(e) => {
+          if (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End") {
+            commitSeek();
+          }
+        }}
+        aria-label="Seek track position"
+        style={{
+          accentColor: "var(--cadence-accent)",
+          background: `linear-gradient(to right, var(--cadence-accent) ${initialPct}%, rgba(255,255,255,0.25) ${initialPct}%)`,
+        }}
+        className="cadence-range h-1 w-full cursor-pointer rounded-full disabled:opacity-40"
+      />
+      <div className="flex items-center justify-between text-[11px] tabular-nums text-zinc-300">
+        <span ref={elapsedRef}>{isStream ? "LIVE" : formatMs(initialPos)}</span>
+        <span>{isStream ? "LIVE" : formatMs(duration)}</span>
+      </div>
+    </div>
+  );
+}
+
+function SyncedLyricsBody({
+  parsedSynced,
+  plainLyrics,
+  trackId,
+  isActiveTrack,
+  canSeekLyrics,
+  lyricsAutoScroll,
+  playbackAnchor,
+  fallbackPosition,
+  appVersion,
+  onSeek,
+  onTouchStart,
+  onTouchMove,
+  onTouchEnd,
+  onTouchCancel,
+}: {
+  parsedSynced: SyncedLine[];
+  plainLyrics: string | null | undefined;
+  trackId: string;
+  isActiveTrack: boolean;
+  canSeekLyrics: boolean;
+  lyricsAutoScroll: boolean;
+  playbackAnchor?: PlaybackAnchor | null;
+  fallbackPosition: number;
+  appVersion: string;
+  onSeek: (ms: number) => void;
+  onTouchStart: (e: ReactTouchEvent<HTMLElement>) => void;
+  onTouchMove: (e: ReactTouchEvent<HTMLElement>) => void;
+  onTouchEnd: (e: ReactTouchEvent<HTMLElement>) => void;
+  onTouchCancel: (e: ReactTouchEvent<HTMLElement>) => void;
+}) {
+  const lyricsContainerRef = useRef<HTMLDivElement>(null);
+  const lyricLineRefs = useRef<(HTMLElement | null)[]>([]);
+  const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [userScrolledAway, setUserScrolledAway] = useState(false);
+  const [livePosMs, setLivePosMs] = useState(() =>
+    isActiveTrack
+      ? computeLiveAnchorPosition(playbackAnchor, fallbackPosition, playbackAnchor?.duration ?? 0)
+      : 0
+  );
+
+  useEffect(() => {
+    setUserScrolledAway(false);
+    if (resumeTimerRef.current) {
+      clearTimeout(resumeTimerRef.current);
+      resumeTimerRef.current = null;
+    }
+  }, [trackId]);
+
+  useEffect(() => {
+    return () => {
+      if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+    };
+  }, []);
+
+  const hasWordTimings = useMemo(
+    () => parsedSynced.some((line) => Boolean(line.words && line.words.length > 0)),
+    [parsedSynced]
+  );
+
+  useEffect(() => {
+    if (!isActiveTrack || parsedSynced.length === 0) {
+      setLivePosMs(0);
+      return;
+    }
+
+    const syncNow = () => {
+      setLivePosMs(
+        computeLiveAnchorPosition(
+          playbackAnchor,
+          fallbackPosition,
+          playbackAnchor?.duration ?? 0
+        )
+      );
+    };
+    syncNow();
+
+    if (
+      !playbackAnchor?.playing ||
+      playbackAnchor.paused ||
+      playbackAnchor.isStream ||
+      playbackAnchor.duration <= 0
+    ) {
+      return;
+    }
+
+    const intervalMs = hasWordTimings ? 100 : 250;
+    const id = setInterval(syncNow, intervalMs);
+    return () => clearInterval(id);
+  }, [fallbackPosition, hasWordTimings, isActiveTrack, parsedSynced.length, playbackAnchor]);
+
+  const activeSyncedIndex = useMemo(() => {
+    if (parsedSynced.length === 0 || !isActiveTrack) {
+      return -1;
+    }
+    let idx = -1;
+    for (let i = 0; i < parsedSynced.length; i++) {
+      if (parsedSynced[i].timeMs <= livePosMs + 250) {
+        idx = i;
+      } else {
+        break;
+      }
+    }
+    return idx;
+  }, [isActiveTrack, livePosMs, parsedSynced]);
+
+  const scrollActiveLyricIntoView = useCallback(
+    (index: number, behavior: ScrollBehavior = "smooth") => {
+      const container = lyricsContainerRef.current;
+      const lineEl = lyricLineRefs.current[index];
+      if (!container || !lineEl) return;
+      const containerRect = container.getBoundingClientRect();
+      const lineRect = lineEl.getBoundingClientRect();
+      const offsetInContainer = lineRect.top - containerRect.top + container.scrollTop;
+      const targetTop = Math.max(
+        0,
+        offsetInContainer - container.clientHeight * 0.36 + lineEl.clientHeight / 2
+      );
+      container.scrollTo({ top: targetTop, behavior });
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!lyricsAutoScroll || userScrolledAway || activeSyncedIndex < 0) {
+      return;
+    }
+    scrollActiveLyricIntoView(activeSyncedIndex, "smooth");
+  }, [activeSyncedIndex, lyricsAutoScroll, scrollActiveLyricIntoView, userScrolledAway]);
+
+  const handleManualLyricsScroll = useCallback(() => {
+    if (!lyricsAutoScroll) return;
+    setUserScrolledAway(true);
+    if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+    resumeTimerRef.current = setTimeout(() => {
+      setUserScrolledAway(false);
+    }, 5000);
+  }, [lyricsAutoScroll]);
+
+  return (
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      <div
+        ref={lyricsContainerRef}
+        onWheel={handleManualLyricsScroll}
+        onTouchStart={onTouchStart}
+        onTouchMove={(e) => {
+          handleManualLyricsScroll();
+          onTouchMove(e);
+        }}
+        onTouchEnd={onTouchEnd}
+        onTouchCancel={onTouchCancel}
+        className={`min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1 ${
+          parsedSynced.length > 0 && userScrolledAway && lyricsAutoScroll ? "pb-14" : "pb-8"
+        }`}
+      >
+        {parsedSynced.length > 0 ? (
+          <div className="space-y-1">
+            {parsedSynced.map((line, i) => {
+              const activeLine = i === activeSyncedIndex;
+              const renderLineContent = () => {
+                if (activeLine && line.words && line.words.length > 0) {
+                  return (
+                    <span className="flex flex-wrap gap-x-1.5 gap-y-0.5">
+                      {line.words.map((w, wi) => {
+                        const spoken = w.timeMs <= livePosMs + 250;
+                        return (
+                          <span
+                            key={`${w.timeMs}-${wi}`}
+                            className={spoken ? "text-white" : "text-zinc-400"}
+                          >
+                            {w.text}
+                          </span>
+                        );
+                      })}
+                    </span>
+                  );
+                }
+                return <span>{line.text}</span>;
+              };
+
+              if (!canSeekLyrics) {
+                return (
+                  <div
+                    key={`${line.timeMs}-${i}`}
+                    ref={(el) => {
+                      lyricLineRefs.current[i] = el;
+                    }}
+                    className="flex items-baseline justify-between gap-3 rounded-lg px-2 py-1 text-base leading-relaxed text-zinc-400"
+                  >
+                    {renderLineContent()}
+                    <span className="shrink-0 text-[11px] tabular-nums text-zinc-600">
+                      {formatMs(line.timeMs)}
+                    </span>
+                  </div>
+                );
+              }
+
+              return (
+                <button
+                  key={`${line.timeMs}-${i}`}
+                  ref={(el) => {
+                    lyricLineRefs.current[i] = el;
+                  }}
+                  type="button"
+                  onClick={() => {
+                    if (resumeTimerRef.current) {
+                      clearTimeout(resumeTimerRef.current);
+                      resumeTimerRef.current = null;
+                    }
+                    setUserScrolledAway(false);
+                    onSeek(line.timeMs);
+                  }}
+                  title={`Jump to ${formatMs(line.timeMs)}`}
+                  className={`group/line flex w-full items-baseline justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-base leading-relaxed transition ${
+                    activeLine
+                      ? "bg-white/[0.08] font-semibold text-white"
+                      : "text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200"
+                  }`}
+                >
+                  {renderLineContent()}
+                  <span
+                    className={`shrink-0 text-[11px] tabular-nums transition-opacity ${
+                      activeLine
+                        ? "text-zinc-300 opacity-100"
+                        : "text-zinc-400 opacity-0 group-hover/line:opacity-100"
+                    }`}
+                  >
+                    {formatMs(line.timeMs)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <pre className="whitespace-pre-wrap font-sans text-base leading-8 text-zinc-200">
+            {stripInlineTags(plainLyrics!)}
+          </pre>
+        )}
+
+        <div className="mt-6 border-t border-white/[0.06] pt-3 text-[11px] text-zinc-500">
+          Cadence v{appVersion}
+        </div>
+      </div>
+
+      {parsedSynced.length > 0 && userScrolledAway && lyricsAutoScroll && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
+          <button
+            type="button"
+            onClick={() => {
+              if (resumeTimerRef.current) {
+                clearTimeout(resumeTimerRef.current);
+                resumeTimerRef.current = null;
+              }
+              setUserScrolledAway(false);
+              if (activeSyncedIndex >= 0) {
+                scrollActiveLyricIntoView(activeSyncedIndex, "smooth");
+              }
+            }}
+            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-zinc-900/90 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur-md transition hover:bg-zinc-800"
+          >
+            Sync to current line
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface Props {
   playerState: PlayerStateDTO | null;
+  playbackAnchor?: PlaybackAnchor | null;
   displayPosition: number;
   lyricsState: {
     guildId: string;
@@ -136,6 +549,7 @@ interface Props {
 
 export function NowPlayingView({
   playerState,
+  playbackAnchor,
   displayPosition,
   lyricsState,
   lyricsSubjectTrack,
@@ -183,15 +597,8 @@ export function NowPlayingView({
   onTrackContextMenu,
   appVersion = __CADENCE_VERSION__,
 }: Props) {
-  type DragTimelineItem =
-    | { section: "previous"; prevIndex: number; displayIdx: number }
-    | { section: "current" }
-    | { section: "manual"; queueIndex: number }
-    | { section: "autoplay"; queueIndex: number };
-
   const [relatedCache, setRelatedCache] = useState<Record<string, TrackDTO[]>>({});
   const [relatedLoading, setRelatedLoading] = useState(false);
-  const [userScrolledAway, setUserScrolledAway] = useState(false);
   const [internalSheetState, setInternalSheetState] = useState<MobileSheetState>("collapsed");
   const isControlledSheet = mobileSheetStateProp !== undefined;
   const mobileSheetState = isControlledSheet ? mobileSheetStateProp : internalSheetState;
@@ -206,7 +613,6 @@ export function NowPlayingView({
   );
   const isSheetOpen = mobileSheetState !== "collapsed";
   const [mobileVolumeOpen, setMobileVolumeOpen] = useState(false);
-  const [mobileScrub, setMobileScrub] = useState<number | null>(null);
   const [dragSource, setDragSource] = useState<DragTimelineItem | null>(null);
   const [dragTarget, setDragTarget] = useState<DragTimelineItem | null>(null);
   const [dragOverPosition, setDragOverPosition] = useState<"above" | "below" | null>(null);
@@ -215,12 +621,27 @@ export function NowPlayingView({
     width: typeof window !== "undefined" ? window.innerWidth || 390 : 390,
     height: typeof window !== "undefined" ? window.innerHeight || 780 : 780,
   }));
+  const [mobileQueueReady, setMobileQueueReady] = useState(() =>
+    mobileSheetState !== "collapsed" ||
+    (typeof window !== "undefined" ? window.innerWidth >= 1024 : true)
+  );
   const [canHtmlDrag, setCanHtmlDrag] = useState(() =>
     typeof window !== "undefined" && typeof window.matchMedia === "function"
       ? window.matchMedia("(hover: hover) and (pointer: fine)").matches
       : true
   );
   const rootRef = useRef<HTMLDivElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const artRef = useRef<HTMLDivElement>(null);
+  const scrimRef = useRef<HTMLDivElement>(null);
+  const heroUiRef = useRef<HTMLDivElement>(null);
+  const controlsRef = useRef<HTMLDivElement>(null);
+  const titleBlockRef = useRef<HTMLDivElement>(null);
+  const pillsWrapRef = useRef<HTMLDivElement>(null);
+  const miniBarRef = useRef<HTMLDivElement>(null);
+  const miniBarBgRef = useRef<HTMLDivElement>(null);
+  const miniArtRef = useRef<HTMLSpanElement>(null);
+
   const sheetDraggedRef = useRef(false);
   const currentSheetYRef = useRef(0);
   const animFrameRef = useRef<number | null>(null);
@@ -228,11 +649,22 @@ export function NowPlayingView({
   const dragFrameRef = useRef<number | null>(null);
   const pendingDragYRef = useRef<number | null>(null);
   const prevSheetStateRef = useRef<MobileSheetState>(mobileSheetState);
+  const dismissResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sheetDragStartRef = useRef<{
     startY: number;
     baseOffset: number;
     samples: { y: number; t: number }[];
   } | null>(null);
+
+  useEffect(() => {
+    if (mobileQueueReady) return;
+    if (isSheetOpen || rootSize.width >= 1024) {
+      setMobileQueueReady(true);
+      return;
+    }
+    const timer = setTimeout(() => setMobileQueueReady(true), 220);
+    return () => clearTimeout(timer);
+  }, [isSheetOpen, mobileQueueReady, rootSize.width]);
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
@@ -264,13 +696,14 @@ export function NowPlayingView({
     onCommit: onVolume,
   });
 
-  const lyricsContainerRef = useRef<HTMLDivElement>(null);
   const queueScrollRef = useRef<HTMLDivElement>(null);
   const touchDragSourceRef = useRef<DragTimelineItem | null>(null);
   const touchDragTargetRef = useRef<DragTimelineItem | null>(null);
   const touchDragPosRef = useRef<"above" | "below" | null>(null);
-  const lyricLineRefs = useRef<(HTMLElement | null)[]>([]);
-  const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeDragPointerIdRef = useRef<number | null>(null);
+  const lastDragClientYRef = useRef<number | null>(null);
+  const dragWindowCleanupRef = useRef<(() => void) | null>(null);
+  const dragAutoScrollRafRef = useRef<number | null>(null);
 
   const current = playerState?.current ?? null;
   const queue = playerState?.queue ?? [];
@@ -288,14 +721,28 @@ export function NowPlayingView({
     [playerState?.previous]
   );
 
+  const stopTouchDragSession = useCallback(() => {
+    if (dragWindowCleanupRef.current) {
+      dragWindowCleanupRef.current();
+      dragWindowCleanupRef.current = null;
+    }
+    if (dragAutoScrollRafRef.current !== null) {
+      cancelAnimationFrame(dragAutoScrollRafRef.current);
+      dragAutoScrollRafRef.current = null;
+    }
+    activeDragPointerIdRef.current = null;
+    lastDragClientYRef.current = null;
+  }, []);
+
   const resetDragState = useCallback(() => {
+    stopTouchDragSession();
     touchDragSourceRef.current = null;
     touchDragTargetRef.current = null;
     touchDragPosRef.current = null;
     setDragSource(null);
     setDragTarget(null);
     setDragOverPosition(null);
-  }, []);
+  }, [stopTouchDragSession]);
 
   useEffect(() => {
     resetDragState();
@@ -310,13 +757,8 @@ export function NowPlayingView({
   }, []);
 
   const canDropTimeline = useCallback(
-    (source: DragTimelineItem, target: DragTimelineItem): boolean => {
-      // Strictly disallow dragging between Autoplay and main/past/current queue
-      if (source.section === "autoplay" || target.section === "autoplay") {
-        return source.section === "autoplay" && target.section === "autoplay";
-      }
-      return true;
-    },
+    (source: DragTimelineItem, target: DragTimelineItem): boolean =>
+      canDropTimelineItem(source, target),
     []
   );
 
@@ -467,83 +909,157 @@ export function NowPlayingView({
     return null;
   }, []);
 
+  const evaluateTouchDragAt = useCallback(
+    (clientY: number) => {
+      const source = touchDragSourceRef.current;
+      const container = queueScrollRef.current;
+      if (!privileged || !source || !container) return;
+
+      const rowEls = container.querySelectorAll<HTMLElement>("[data-timeline-row='true']");
+      const candidates: TimelineDropCandidate[] = [];
+      rowEls.forEach((row) => {
+        const item = parseTimelineElement(row);
+        if (!item) return;
+        const rect = row.getBoundingClientRect();
+        candidates.push({ item, top: rect.top, bottom: rect.bottom });
+      });
+
+      const next = resolveTimelineDropTarget(clientY, source, candidates);
+      if (!next) {
+        if (touchDragTargetRef.current !== null || touchDragPosRef.current !== null) {
+          touchDragTargetRef.current = null;
+          touchDragPosRef.current = null;
+          setDragTarget(null);
+          setDragOverPosition(null);
+        }
+        return;
+      }
+
+      if (
+        !isSameDragTimelineItem(touchDragTargetRef.current, next.target) ||
+        touchDragPosRef.current !== next.position
+      ) {
+        touchDragTargetRef.current = next.target;
+        touchDragPosRef.current = next.position;
+        setDragTarget(next.target);
+        setDragOverPosition(next.position);
+        try {
+          navigator.vibrate?.(5);
+        } catch {
+          // Ignore vibration restrictions
+        }
+      }
+    },
+    [parseTimelineElement, privileged]
+  );
+
   const handleTouchDragStart = useCallback(
     (e: ReactPointerEvent<HTMLElement>, item: DragTimelineItem) => {
-      if (!privileged || e.pointerType === "mouse") return;
+      if (!privileged || (canHtmlDrag && e.pointerType === "mouse")) return;
       e.preventDefault();
       e.stopPropagation();
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        // Ignore pointer capture rejection
-      }
+
+      // Guarantee sheet pull-down cannot steal this gesture
+      listPullRef.current = null;
+      sheetDragStartRef.current = null;
+      stopTouchDragSession();
+
+      const handleEl = e.currentTarget;
+      const pointerId = e.pointerId;
+      activeDragPointerIdRef.current = pointerId;
+      lastDragClientYRef.current = e.clientY;
       touchDragSourceRef.current = item;
       touchDragTargetRef.current = null;
       touchDragPosRef.current = null;
       setDragSource(item);
       setDragTarget(null);
       setDragOverPosition(null);
-    },
-    [privileged]
-  );
 
-  const handleTouchDragMove = useCallback(
-    (e: ReactPointerEvent<HTMLElement>) => {
-      const source = touchDragSourceRef.current;
-      if (!privileged || !source || e.pointerType === "mouse") return;
-      e.preventDefault();
-
-      const container = queueScrollRef.current;
-      if (container) {
-        const bounds = container.getBoundingClientRect();
-        if (e.clientY < bounds.top + 48) {
-          container.scrollTop -= 12;
-        } else if (e.clientY > bounds.bottom - 48) {
-          container.scrollTop += 12;
-        }
-      }
-
-      const underPointer = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
-      const row = underPointer?.closest<HTMLElement>("[data-timeline-row='true']") ?? null;
-      const targetItem = parseTimelineElement(row);
-      if (!row || !targetItem || !canDropTimeline(source, targetItem)) {
-        touchDragTargetRef.current = null;
-        touchDragPosRef.current = null;
-        setDragTarget(null);
-        setDragOverPosition(null);
-        return;
-      }
-
-      const rect = row.getBoundingClientRect();
-      const pos = e.clientY >= rect.top + rect.height / 2 ? "below" : "above";
-      touchDragTargetRef.current = targetItem;
-      touchDragPosRef.current = pos;
-      setDragTarget(targetItem);
-      setDragOverPosition(pos);
-    },
-    [canDropTimeline, parseTimelineElement, privileged]
-  );
-
-  const handleTouchDragEnd = useCallback(
-    (e: ReactPointerEvent<HTMLElement>) => {
-      if (e.pointerType === "mouse") return;
       try {
-        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-          e.currentTarget.releasePointerCapture(e.pointerId);
-        }
+        handleEl.setPointerCapture(pointerId);
       } catch {
-        // Ignore release errors
+        // Ignore pointer capture rejection
       }
-      const source = touchDragSourceRef.current;
-      const target = touchDragTargetRef.current;
-      const pos = touchDragPosRef.current;
-      if (source && target && pos) {
-        handleTimelineDrop(target, source, pos);
-      } else {
-        resetDragState();
+      try {
+        navigator.vibrate?.(12);
+      } catch {
+        // Ignore vibration restrictions
       }
+
+      const onWindowPointerMove = (ev: PointerEvent) => {
+        if (ev.pointerId !== activeDragPointerIdRef.current) return;
+        if (ev.cancelable) ev.preventDefault();
+        lastDragClientYRef.current = ev.clientY;
+        evaluateTouchDragAt(ev.clientY);
+      };
+
+      const onWindowTouchMove = (ev: TouchEvent) => {
+        if (touchDragSourceRef.current && ev.cancelable) {
+          ev.preventDefault();
+        }
+      };
+
+      const finishWindowDrag = (ev: PointerEvent) => {
+        if (ev.pointerId !== activeDragPointerIdRef.current) return;
+        try {
+          if (handleEl.hasPointerCapture(pointerId)) {
+            handleEl.releasePointerCapture(pointerId);
+          }
+        } catch {
+          // Ignore release errors
+        }
+        const source = touchDragSourceRef.current;
+        const target = touchDragTargetRef.current;
+        const pos = touchDragPosRef.current;
+        if (source && target && pos) {
+          handleTimelineDrop(target, source, pos);
+        } else {
+          resetDragState();
+        }
+      };
+
+      window.addEventListener("pointermove", onWindowPointerMove, { passive: false });
+      window.addEventListener("pointerup", finishWindowDrag);
+      window.addEventListener("pointercancel", finishWindowDrag);
+      window.addEventListener("touchmove", onWindowTouchMove, { passive: false });
+
+      dragWindowCleanupRef.current = () => {
+        window.removeEventListener("pointermove", onWindowPointerMove);
+        window.removeEventListener("pointerup", finishWindowDrag);
+        window.removeEventListener("pointercancel", finishWindowDrag);
+        window.removeEventListener("touchmove", onWindowTouchMove);
+      };
+
+      const tickAutoScroll = () => {
+        if (!touchDragSourceRef.current) {
+          dragAutoScrollRafRef.current = null;
+          return;
+        }
+        const container = queueScrollRef.current;
+        const y = lastDragClientYRef.current;
+        if (container && y !== null) {
+          const bounds = container.getBoundingClientRect();
+          let delta = 0;
+          if (y < bounds.top + 52) {
+            const ratio = Math.min(1, (bounds.top + 52 - y) / 52);
+            delta = -Math.ceil(4 + ratio * 10);
+          } else if (y > bounds.bottom - 52) {
+            const ratio = Math.min(1, (y - (bounds.bottom - 52)) / 52);
+            delta = Math.ceil(4 + ratio * 10);
+          }
+          if (delta !== 0) {
+            const prevTop = container.scrollTop;
+            container.scrollTop += delta;
+            if (container.scrollTop !== prevTop) {
+              evaluateTouchDragAt(y);
+            }
+          }
+        }
+        dragAutoScrollRafRef.current = requestAnimationFrame(tickAutoScroll);
+      };
+      dragAutoScrollRafRef.current = requestAnimationFrame(tickAutoScroll);
     },
-    [handleTimelineDrop, resetDragState]
+    [canHtmlDrag, evaluateTouchDragAt, handleTimelineDrop, privileged, resetDragState, stopTouchDragSession]
   );
 
   const { manualEntries, autoplayEntries } = useMemo(() => {
@@ -571,26 +1087,6 @@ export function NowPlayingView({
     [lyricsState.lyrics?.syncedLyrics]
   );
 
-  const activeSyncedIndex = useMemo(() => {
-    if (
-      parsedSynced.length === 0 ||
-      !current ||
-      !activeLyricsTrack ||
-      current.identifier !== activeLyricsTrack.identifier
-    ) {
-      return -1;
-    }
-    let idx = -1;
-    for (let i = 0; i < parsedSynced.length; i++) {
-      if (parsedSynced[i].timeMs <= displayPosition + 250) {
-        idx = i;
-      } else {
-        break;
-      }
-    }
-    return idx;
-  }, [activeLyricsTrack, current, displayPosition, parsedSynced]);
-
   useEffect(() => {
     if (activeTab === "lyrics" && !lyricsSubjectTrack && current) {
       onFetchLyrics(current.title, current.author, current.duration);
@@ -598,65 +1094,13 @@ export function NowPlayingView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, current?.identifier, lyricsSubjectTrack?.identifier]);
 
-  // Reset manual scroll pause when track or tab changes
-  useEffect(() => {
-    setUserScrolledAway(false);
-    if (resumeTimerRef.current) {
-      clearTimeout(resumeTimerRef.current);
-      resumeTimerRef.current = null;
-    }
-  }, [activeTab, activeLyricsTrack?.identifier]);
-
   useEffect(() => {
     return () => {
-      if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+      stopTouchDragSession();
       if (dragClearTimerRef.current) clearTimeout(dragClearTimerRef.current);
+      if (dismissResetTimerRef.current) clearTimeout(dismissResetTimerRef.current);
     };
-  }, []);
-
-  const scrollActiveLyricIntoView = useCallback(
-    (index: number, behavior: ScrollBehavior = "smooth") => {
-      const container = lyricsContainerRef.current;
-      const lineEl = lyricLineRefs.current[index];
-      if (!container || !lineEl) return;
-      const containerRect = container.getBoundingClientRect();
-      const lineRect = lineEl.getBoundingClientRect();
-      const offsetInContainer = lineRect.top - containerRect.top + container.scrollTop;
-      const targetTop = Math.max(
-        0,
-        offsetInContainer - container.clientHeight * 0.36 + lineEl.clientHeight / 2
-      );
-      container.scrollTo({ top: targetTop, behavior });
-    },
-    []
-  );
-
-  useEffect(() => {
-    if (
-      activeTab !== "lyrics" ||
-      !lyricsAutoScroll ||
-      userScrolledAway ||
-      activeSyncedIndex < 0
-    ) {
-      return;
-    }
-    scrollActiveLyricIntoView(activeSyncedIndex, "smooth");
-  }, [
-    activeSyncedIndex,
-    activeTab,
-    lyricsAutoScroll,
-    scrollActiveLyricIntoView,
-    userScrolledAway,
-  ]);
-
-  const handleManualLyricsScroll = useCallback(() => {
-    if (!lyricsAutoScroll) return;
-    setUserScrolledAway(true);
-    if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
-    resumeTimerRef.current = setTimeout(() => {
-      setUserScrolledAway(false);
-    }, 5000);
-  }, [lyricsAutoScroll]);
+  }, [stopTouchDragSession]);
 
   const loadRelated = useCallback(async (seed: TrackDTO, force = false) => {
     if (!force && relatedCache[seed.identifier]) return;
@@ -704,21 +1148,7 @@ export function NowPlayingView({
   const relatedTracks = activeRelatedTrack ? relatedCache[activeRelatedTrack.identifier] ?? [] : [];
   const duration = current?.duration || 0;
   const canSeekCurrent = Boolean(current && !current.isStream && duration > 0);
-  const clampedMobilePos =
-    mobileScrub !== null
-      ? mobileScrub
-      : duration > 0
-        ? Math.min(duration, Math.max(0, displayPosition))
-        : 0;
-  const mobileProgressPct =
-    duration > 0 ? Math.min(100, Math.max(0, (clampedMobilePos / duration) * 100)) : 0;
   const mobileVolumePct = Math.min(100, Math.max(0, mobileVol.localVolume));
-  const commitMobileSeek = () => {
-    if (mobileScrub === null) return;
-    const target = Math.round(mobileScrub);
-    setMobileScrub(null);
-    onSeek(target);
-  };
   const cycleRepeat = () => {
     const mode = playerState?.repeatMode ?? "off";
     const next: RepeatModeType = mode === "off" ? "queue" : mode === "queue" ? "track" : "off";
@@ -775,27 +1205,72 @@ export function NowPlayingView({
   const writeSheetMetrics = useCallback(
     (metrics: MobileSheetMetrics) => {
       currentSheetYRef.current = metrics.sheetY;
-      const root = rootRef.current;
-      if (!root) return;
-      root.style.setProperty("--mobile-sheet-y", `${metrics.sheetY}px`);
-      root.style.setProperty("--np-controls-bottom-y", `${metrics.controlsBottomY}px`);
-      root.style.setProperty("--np-art-base", `${sheetBounds.artBaseSize}px`);
-      root.style.setProperty("--np-art-x", `${metrics.artX}px`);
-      root.style.setProperty("--np-art-y", `${metrics.artY}px`);
-      root.style.setProperty("--np-art-scale", String(metrics.artScale));
-      root.style.setProperty("--np-art-clip-x", `${metrics.artClipX}px`);
-      root.style.setProperty("--np-art-clip-b", `${metrics.artClipB}px`);
-      root.style.setProperty("--np-art-clip-r", `${metrics.artClipR}px`);
-      root.style.setProperty("--np-scrim-opacity", String(metrics.scrimOpacity));
-      root.style.setProperty("--np-hero-ui-opacity", String(metrics.heroUiOpacity));
-      root.style.setProperty("--np-hero-ui-y", `${metrics.heroUiOffsetY}px`);
-      root.style.setProperty("--np-mini-opacity", String(metrics.miniBarOpacity));
-      root.style.setProperty("--np-pills-opacity", String(metrics.pillsOpacity));
-      root.style.setProperty("--np-pills-scale", String(metrics.pillsScale));
-      root.style.setProperty("--np-title-drop-y", `${metrics.titleDropY}px`);
+      if (rootSize.width >= 1024) {
+        if (sheetRef.current) {
+          sheetRef.current.style.removeProperty("transform");
+          sheetRef.current.style.removeProperty("padding-bottom");
+        }
+        return;
+      }
+
+      if (sheetRef.current) {
+        sheetRef.current.style.transform = `translate3d(0, ${metrics.sheetY}px, 0)`;
+      }
+      if (artRef.current) {
+        artRef.current.style.transform = `translate3d(${metrics.artX}px, ${metrics.artY}px, 0) scale(${metrics.artScale})`;
+        artRef.current.style.opacity = String(metrics.artOpacity);
+      }
+      if (scrimRef.current) {
+        scrimRef.current.style.opacity = String(metrics.scrimOpacity);
+      }
+      if (heroUiRef.current) {
+        heroUiRef.current.style.opacity = String(metrics.heroUiOpacity);
+        heroUiRef.current.style.transform = `translate3d(0, ${metrics.heroUiOffsetY}px, 0)`;
+      }
+      if (controlsRef.current) {
+        controlsRef.current.style.transform = `translate3d(0, calc(${metrics.controlsBottomY}px - 100%), 0)`;
+      }
+      if (titleBlockRef.current) {
+        titleBlockRef.current.style.transform = `translate3d(0, ${metrics.titleDropY}px, 0)`;
+      }
+      if (pillsWrapRef.current) {
+        pillsWrapRef.current.style.opacity = String(metrics.pillsOpacity);
+        pillsWrapRef.current.style.transform = `scale(${metrics.pillsScale})`;
+      }
+      if (miniBarRef.current) {
+        miniBarRef.current.style.opacity = String(metrics.miniBarOpacity);
+      }
+      if (miniBarBgRef.current) {
+        miniBarBgRef.current.style.opacity = String(metrics.miniBarOpacity);
+      }
+      if (miniArtRef.current) {
+        miniArtRef.current.style.opacity = String(metrics.miniArtOpacity);
+      }
     },
-    [sheetBounds.artBaseSize]
+    [rootSize.width]
   );
+
+  useLayoutEffect(() => {
+    if (rootSize.width >= 1024) {
+      if (sheetRef.current) {
+        sheetRef.current.style.removeProperty("transform");
+        sheetRef.current.style.removeProperty("padding-bottom");
+      }
+      return;
+    }
+    if (artRef.current) {
+      artRef.current.style.width = `${sheetBounds.artBaseSize}px`;
+      artRef.current.style.height = `${sheetBounds.artBaseSize}px`;
+    }
+    if (scrimRef.current) {
+      scrimRef.current.style.height = `${sheetBounds.halfY}px`;
+    }
+    if (sheetRef.current) {
+      sheetRef.current.style.paddingBottom = `${
+        mobileSheetState === "full" ? MOBILE_SHEET_FULL_Y : sheetBounds.halfY
+      }px`;
+    }
+  }, [current, mobileSheetState, rootSize.width, sheetBounds]);
 
   const cancelSheetAnim = useCallback(() => {
     if (animFrameRef.current !== null) {
@@ -813,7 +1288,7 @@ export function NowPlayingView({
   useEffect(() => () => cancelSheetAnim(), [cancelSheetAnim]);
 
   const animateSheetTo = useCallback(
-    (targetY: number, durationMs = 240) => {
+    (targetY: number, durationMs = 200) => {
       cancelSheetAnim();
       const clampedTarget = Math.max(
         sheetBounds.fullY,
@@ -838,7 +1313,7 @@ export function NowPlayingView({
       const step = (now: number) => {
         const elapsed = now - startTime;
         const t = Math.min(1, elapsed / Math.max(1, durationMs));
-        const eased = 1 - Math.pow(1 - t, 4);
+        const eased = 1 - Math.pow(1 - t, 3);
         const y = startY + (clampedTarget - startY) * eased;
         writeSheetMetrics(computeMobileSheetMetrics(y, sheetBounds));
         if (t < 1) {
@@ -854,7 +1329,7 @@ export function NowPlayingView({
     [cancelSheetAnim, restSheetY, sheetBounds, writeSheetMetrics]
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const stateChanged = prevSheetStateRef.current !== mobileSheetState;
     prevSheetStateRef.current = mobileSheetState;
 
@@ -865,7 +1340,7 @@ export function NowPlayingView({
     }
 
     if (stateChanged) {
-      animateSheetTo(restSheetY, 240);
+      animateSheetTo(restSheetY, 200);
     } else {
       cancelSheetAnim();
       writeSheetMetrics(computeMobileSheetMetrics(restSheetY, sheetBounds));
@@ -888,6 +1363,7 @@ export function NowPlayingView({
 
   const beginSheetDrag = useCallback(
     (clientY: number) => {
+      setMobileQueueReady(true);
       cancelSheetAnim();
       const fallbackOffset =
         mobileSheetState === "full"
@@ -943,7 +1419,7 @@ export function NowPlayingView({
 
       if (!start || typeof clientY !== "number") {
         setIsDraggingSheet(false);
-        animateSheetTo(restSheetY, 210);
+        animateSheetTo(restSheetY, 190);
         return;
       }
 
@@ -1026,6 +1502,13 @@ export function NowPlayingView({
   const handleListTouchStart = useCallback(
     (e: ReactTouchEvent<HTMLElement>) => {
       if (!isSheetOpen || e.touches.length !== 1) return;
+      if (
+        touchDragSourceRef.current !== null ||
+        (e.target as HTMLElement | null)?.closest("[data-drag-handle='true']")
+      ) {
+        listPullRef.current = null;
+        return;
+      }
       const t = e.touches[0];
       listPullRef.current = { startX: t.clientX, startY: t.clientY, engaged: false };
     },
@@ -1034,6 +1517,10 @@ export function NowPlayingView({
 
   const handleListTouchMove = useCallback(
     (e: ReactTouchEvent<HTMLElement>) => {
+      if (touchDragSourceRef.current !== null) {
+        listPullRef.current = null;
+        return;
+      }
       const pull = listPullRef.current;
       if (!pull || e.touches.length !== 1) return;
       const t = e.touches[0];
@@ -1066,72 +1553,87 @@ export function NowPlayingView({
     [endSheetDrag]
   );
 
-  const liveY =
-    (isDraggingSheet || animFrameRef.current !== null) && currentSheetYRef.current > 0
-      ? currentSheetYRef.current
-      : restSheetY;
-  const liveMetrics = useMemo(
-    () => computeMobileSheetMetrics(liveY, sheetBounds),
-    [liveY, sheetBounds]
+  const finishRootDismissGesture = useCallback(
+    (shouldClose: boolean) => {
+      const root = rootRef.current;
+      if (dismissResetTimerRef.current) {
+        clearTimeout(dismissResetTimerRef.current);
+        dismissResetTimerRef.current = null;
+      }
+      if (shouldClose) {
+        if (root) {
+          root.style.transition = "transform 160ms cubic-bezier(0.2, 0.9, 0.25, 1)";
+          root.style.transform = "translate3d(0, 100%, 0)";
+        }
+        onCloseMobile?.();
+        return;
+      }
+      if (root) {
+        root.style.transition = "transform 180ms cubic-bezier(0.2, 0.9, 0.25, 1)";
+        root.style.transform = "translate3d(0, 0, 0)";
+        dismissResetTimerRef.current = setTimeout(() => {
+          dismissResetTimerRef.current = null;
+          if (rootRef.current) {
+            rootRef.current.style.removeProperty("transition");
+            rootRef.current.style.removeProperty("transform");
+          }
+        }, 190);
+      }
+    },
+    [onCloseMobile]
   );
-  const mobileRootStyle = {
-    "--mobile-sheet-y": `${liveMetrics.sheetY}px`,
-    "--np-controls-bottom-y": `${liveMetrics.controlsBottomY}px`,
-    "--np-art-base": `${sheetBounds.artBaseSize}px`,
-    "--np-art-x": `${liveMetrics.artX}px`,
-    "--np-art-y": `${liveMetrics.artY}px`,
-    "--np-art-scale": String(liveMetrics.artScale),
-    "--np-art-clip-x": `${liveMetrics.artClipX}px`,
-    "--np-art-clip-b": `${liveMetrics.artClipB}px`,
-    "--np-art-clip-r": `${liveMetrics.artClipR}px`,
-    "--np-scrim-opacity": String(liveMetrics.scrimOpacity),
-    "--np-hero-ui-opacity": String(liveMetrics.heroUiOpacity),
-    "--np-hero-ui-y": `${liveMetrics.heroUiOffsetY}px`,
-    "--np-mini-opacity": String(liveMetrics.miniBarOpacity),
-    "--np-pills-opacity": String(liveMetrics.pillsOpacity),
-    "--np-pills-scale": String(liveMetrics.pillsScale),
-    "--np-title-drop-y": `${liveMetrics.titleDropY}px`,
-    "--mobile-sheet-pad-b":
-      mobileSheetState === "full" ? `${MOBILE_SHEET_FULL_Y}px` : `${sheetBounds.halfY}px`,
-  } as CSSProperties;
 
   return (
     <div
       ref={rootRef}
-      style={mobileRootStyle}
       data-dragging={isDraggingSheet ? "true" : "false"}
       className="mobile-np-root relative mx-auto flex h-full min-h-0 w-full max-w-7xl flex-col lg:grid lg:grid-cols-12 lg:gap-10"
     >
-      {ambienceMode && current && !isSheetOpen && (
-        <div className="pointer-events-none absolute inset-0 -z-0 overflow-hidden opacity-25 blur-3xl">
-          <TrackArtwork track={current} className="h-full w-full scale-110" iconClassName="h-24 w-24" />
-        </div>
-      )}
-      {ambienceMode && current && isSheetOpen && (
-        <div className="pointer-events-none absolute inset-0 -z-0 hidden overflow-hidden opacity-25 blur-3xl lg:block">
-          <TrackArtwork track={current} className="h-full w-full scale-110" iconClassName="h-24 w-24" />
-        </div>
+      {ambienceMode && current && (
+        <>
+          <div className="pointer-events-none absolute inset-0 -z-0 hidden overflow-hidden opacity-25 blur-3xl lg:block">
+            <TrackArtwork track={current} className="h-full w-full scale-110" iconClassName="h-24 w-24" />
+          </div>
+          <div className="pointer-events-none absolute inset-0 -z-0 flex items-center justify-center overflow-hidden opacity-30 [contain:strict] lg:hidden">
+            <div className="h-32 w-32 scale-[6] blur-xl will-change-transform">
+              <TrackArtwork track={current} className="h-full w-full" iconClassName="h-10 w-10" />
+            </div>
+          </div>
+        </>
       )}
 
       {/* Fullscreen Compact Top Mini-Player Background (mobileSheetState -> full) */}
       {current && (
-        <div className="mobile-np-mini-bar-bg pointer-events-none absolute inset-x-0 top-0 z-20 h-[68px] border-b border-white/10 bg-[#111111] lg:hidden" />
+        <div
+          ref={miniBarBgRef}
+          className="mobile-np-mini-bar-bg pointer-events-none absolute inset-x-0 top-0 z-20 h-[68px] border-b border-white/10 bg-[#111111] lg:hidden"
+        />
       )}
 
       {/* Single Continuous Morphing Mobile Artwork (collapsed card -> half full-bleed -> full 44x44 mini-art) */}
       {current && (
         <div
+          ref={artRef}
           aria-hidden="true"
-          className="mobile-np-art-morph pointer-events-none absolute left-0 top-0 z-[22] overflow-hidden bg-[#181818] shadow-2xl ring-1 ring-white/10 lg:hidden"
+          style={{ borderRadius: `${MOBILE_ART_BASE_RADIUS}px` }}
+          className="mobile-np-art-morph pointer-events-none absolute left-0 top-0 z-[22] overflow-hidden bg-[#181818] lg:hidden"
         >
           <TrackArtwork track={current} className="h-full w-full" iconClassName="h-16 w-16" />
-          <div className="mobile-np-art-scrim pointer-events-none absolute inset-0 bg-gradient-to-b from-black/25 via-black/45 to-[#111111]" />
         </div>
+      )}
+
+      {current && (
+        <div
+          ref={scrimRef}
+          aria-hidden="true"
+          className="mobile-np-art-scrim pointer-events-none absolute inset-x-0 top-0 z-[23] bg-gradient-to-b from-black/25 via-black/45 to-[#111111] lg:hidden"
+        />
       )}
 
       {/* Fullscreen Compact Top Mini-Player Interactive Foreground (mobileSheetState === "full") */}
       {current && (
         <div
+          ref={miniBarRef}
           onTouchStart={handleSheetHandleTouchStart}
           onTouchMove={handleSheetHandleTouchMove}
           onTouchEnd={handleSheetHandleTouchEnd}
@@ -1153,8 +1655,13 @@ export function NowPlayingView({
             aria-label="Return to full artwork player"
             className="flex min-w-0 flex-1 items-center gap-3 text-left"
           >
-            {/* Transparent 44x44 spacer so the single morphed artwork sits inside cleanly */}
-            <span className="h-11 w-11 shrink-0" aria-hidden="true" />
+            <span
+              ref={miniArtRef}
+              aria-hidden="true"
+              className="h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-[#181818]"
+            >
+              <TrackArtwork track={current} className="h-full w-full" iconClassName="h-4 w-4" />
+            </span>
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-semibold text-white">{current.title}</p>
               <p className="truncate text-xs text-zinc-400">
@@ -1192,6 +1699,7 @@ export function NowPlayingView({
       {/* Left Clean Artwork Column (Desktop) + Smooth 3-State Mobile Hero UI (< lg) */}
       <div className="mobile-np-hero relative z-25 min-h-0 min-w-0 flex-1 overflow-hidden lg:col-span-7 lg:flex lg:flex-initial lg:flex-col lg:justify-center lg:overflow-visible">
         <div
+          ref={heroUiRef}
           className={`mobile-np-hero-ui max-lg:absolute max-lg:inset-0 max-lg:z-25 max-lg:flex max-lg:flex-col lg:hidden ${
             mobileSheetState === "full" && !isDraggingSheet
               ? "max-lg:pointer-events-none"
@@ -1204,6 +1712,10 @@ export function NowPlayingView({
             onTouchStart={(e) => {
               const y = e.touches[0]?.clientY;
               if (typeof y !== "number") return;
+              if (dismissResetTimerRef.current) {
+                clearTimeout(dismissResetTimerRef.current);
+                dismissResetTimerRef.current = null;
+              }
               if (isSheetOpen) {
                 sheetDraggedRef.current = false;
                 beginSheetDrag(y);
@@ -1239,7 +1751,7 @@ export function NowPlayingView({
               if (rootRef.current) {
                 const dy = Math.max(0, y - st.startY);
                 rootRef.current.style.transition = "none";
-                rootRef.current.style.setProperty("--np-dismiss-y", `${dy}px`);
+                rootRef.current.style.transform = `translate3d(0, ${dy}px, 0)`;
               }
             }}
             onTouchEnd={(e) => {
@@ -1249,16 +1761,10 @@ export function NowPlayingView({
                 endSheetDrag(e.changedTouches[0]?.clientY);
                 return;
               }
-              if (rootRef.current) {
-                rootRef.current.style.removeProperty("transition");
-                rootRef.current.style.removeProperty("--np-dismiss-y");
-              }
               const endY = e.changedTouches[0]?.clientY;
-              if (!st || typeof endY !== "number") return;
-              const dy = endY - st.startY;
-              if (dy > 36 || st.vy > 0.35) {
-                onCloseMobile?.();
-              }
+              const shouldClose =
+                Boolean(st && typeof endY === "number" && (endY - st.startY > 36 || st.vy > 0.35));
+              finishRootDismissGesture(shouldClose);
             }}
             onTouchCancel={() => {
               const st = topBarDismissRef.current;
@@ -1267,10 +1773,7 @@ export function NowPlayingView({
                 endSheetDrag(undefined);
                 return;
               }
-              if (rootRef.current) {
-                rootRef.current.style.removeProperty("transition");
-                rootRef.current.style.removeProperty("--np-dismiss-y");
-              }
+              finishRootDismissGesture(false);
             }}
             className="mobile-np-top-bar relative z-20 flex shrink-0 touch-none items-center justify-between gap-2 px-4 pt-2 pb-1 lg:hidden"
           >
@@ -1331,6 +1834,10 @@ export function NowPlayingView({
             }
             const y = e.touches[0]?.clientY;
             if (typeof y !== "number" || isSheetOpen) return;
+            if (dismissResetTimerRef.current) {
+              clearTimeout(dismissResetTimerRef.current);
+              dismissResetTimerRef.current = null;
+            }
             topBarDismissRef.current = {
               startY: y,
               lastY: y,
@@ -1363,7 +1870,7 @@ export function NowPlayingView({
               updateSheetDrag(y);
             } else if (rootRef.current) {
               rootRef.current.style.transition = "none";
-              rootRef.current.style.setProperty("--np-dismiss-y", `${Math.max(0, dy)}px`);
+              rootRef.current.style.transform = `translate3d(0, ${Math.max(0, dy)}px, 0)`;
             }
           }}
           onTouchEnd={(e) => {
@@ -1374,14 +1881,10 @@ export function NowPlayingView({
               endSheetDrag(e.changedTouches[0]?.clientY);
               return;
             }
-            if (rootRef.current) {
-              rootRef.current.style.removeProperty("transition");
-              rootRef.current.style.removeProperty("--np-dismiss-y");
-            }
             const endY = e.changedTouches[0]?.clientY;
-            if (typeof endY === "number" && (endY - st.startY > 44 || st.vy > 0.38)) {
-              onCloseMobile?.();
-            }
+            const shouldClose =
+              Boolean(typeof endY === "number" && (endY - st.startY > 44 || st.vy > 0.38));
+            finishRootDismissGesture(shouldClose);
           }}
           onTouchCancel={() => {
             const st = topBarDismissRef.current;
@@ -1390,20 +1893,23 @@ export function NowPlayingView({
               endSheetDrag(undefined);
               return;
             }
-            if (rootRef.current) {
-              rootRef.current.style.removeProperty("transition");
-              rootRef.current.style.removeProperty("--np-dismiss-y");
-            }
+            finishRootDismissGesture(false);
           }}
           className={`flex-1 touch-none lg:hidden ${isSheetOpen ? "pointer-events-none" : ""}`}
         />
 
           {/* Mobile Controls (< lg) anchored 4px above the sliding queue sheet between collapsed and half */}
-          <div className="mobile-np-controls pointer-events-none max-lg:absolute max-lg:inset-x-0 max-lg:top-0 max-lg:z-20 max-lg:px-5 max-lg:pb-2 lg:hidden">
+          <div
+            ref={controlsRef}
+            className="mobile-np-controls pointer-events-none max-lg:absolute max-lg:inset-x-0 max-lg:top-0 max-lg:z-20 max-lg:px-5 max-lg:pb-2 lg:hidden"
+          >
             {current ? (
               <>
                 {/* Title & Artist */}
-                <div className="mobile-np-title-block pointer-events-auto min-w-0 text-left">
+                <div
+                  ref={titleBlockRef}
+                  className="mobile-np-title-block pointer-events-auto min-w-0 text-left"
+                >
                   <button
                     type="button"
                     data-inline-btn="true"
@@ -1423,6 +1929,7 @@ export function NowPlayingView({
 
                 {/* Horizontal Pill Actions Strip (fades & scales cleanly on GPU as pHalf -> 1) */}
                 <div
+                  ref={pillsWrapRef}
                   className={`mobile-np-pills-wrap mt-3 ${
                     isSheetOpen ? "pointer-events-none" : "pointer-events-auto"
                   }`}
@@ -1575,35 +2082,14 @@ export function NowPlayingView({
                 )}
 
                 {/* Mobile seek slider */}
-                <div className="space-y-1">
-                  <input
-                    type="range"
-                    min={0}
-                    max={Math.max(1, duration)}
-                    value={clampedMobilePos}
-                    disabled={!canSeekCurrent}
-                    onChange={(e) => setMobileScrub(Number(e.target.value))}
-                    onPointerUp={commitMobileSeek}
-                    onTouchEnd={commitMobileSeek}
-                    onMouseUp={commitMobileSeek}
-                    onBlur={commitMobileSeek}
-                    onKeyUp={(e) => {
-                      if (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End") {
-                        commitMobileSeek();
-                      }
-                    }}
-                    aria-label="Seek track position"
-                    style={{
-                      accentColor: "var(--cadence-accent)",
-                      background: `linear-gradient(to right, var(--cadence-accent) ${mobileProgressPct}%, rgba(255,255,255,0.25) ${mobileProgressPct}%)`,
-                    }}
-                    className="cadence-range h-1 w-full cursor-pointer rounded-full disabled:opacity-40"
-                  />
-                  <div className="flex items-center justify-between text-[11px] tabular-nums text-zinc-300">
-                    <span>{current.isStream ? "LIVE" : formatMs(clampedMobilePos)}</span>
-                    <span>{current.isStream ? "LIVE" : formatMs(duration)}</span>
-                  </div>
-                </div>
+                <MobileSeekBar
+                  duration={duration}
+                  isStream={Boolean(current.isStream)}
+                  canSeek={canSeekCurrent}
+                  playbackAnchor={playbackAnchor}
+                  fallbackPosition={displayPosition}
+                  onSeek={onSeek}
+                />
 
                 {/* Mobile transport buttons */}
                 <div className="flex items-center justify-between px-1">
@@ -1767,7 +2253,8 @@ export function NowPlayingView({
 
       {/* Right Queue / Lyrics / Related Column (Desktop sidebar + 3-state Sliding Mobile Sheet: collapsed <-> half <-> full) */}
       <div
-        className={`mobile-queue-sheet flex min-h-0 min-w-0 flex-col max-lg:absolute max-lg:inset-0 max-lg:z-30 max-lg:border-t max-lg:border-white/10 max-lg:bg-[#121212] max-lg:px-4 max-lg:pt-0.5 max-lg:will-change-transform lg:static lg:z-10 lg:col-span-5 ${
+        ref={sheetRef}
+        className={`mobile-queue-sheet flex min-h-0 min-w-0 flex-col max-lg:absolute max-lg:inset-0 max-lg:z-30 max-lg:border-t max-lg:border-white/10 max-lg:bg-[#121212] max-lg:px-4 max-lg:pt-0.5 lg:static lg:z-10 lg:col-span-5 ${
           mobileSheetState === "full" && !isDraggingSheet
             ? "max-lg:rounded-none"
             : "max-lg:rounded-t-2xl"
@@ -1789,6 +2276,7 @@ export function NowPlayingView({
                 sheetDraggedRef.current = false;
                 return;
               }
+              setMobileQueueReady(true);
               if (mobileSheetState === "collapsed") {
                 onTabChange("upnext");
                 setMobileSheetState("half");
@@ -1823,6 +2311,7 @@ export function NowPlayingView({
                       sheetDraggedRef.current = false;
                       return;
                     }
+                    setMobileQueueReady(true);
                     onTabChange(item.id);
                     if (mobileSheetState === "collapsed") {
                       setMobileSheetState("half");
@@ -1901,6 +2390,8 @@ export function NowPlayingView({
               onTouchCancel={handleListTouchEnd}
               className="min-h-0 min-w-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain pr-1"
             >
+              {mobileQueueReady && (
+                <>
               {!current && queue.length === 0 && previousEntries.length === 0 && (
                 <div className="mb-3 rounded-xl border border-dashed border-white/10 p-6 text-center text-sm text-zinc-400">
                   Nothing in the queue yet. Search or click a song to play.
@@ -1972,7 +2463,7 @@ export function NowPlayingView({
                       onTrackContextMenu(e, track, { previousIndex: prevIndex })
                     }
                     className={`group relative flex cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 opacity-65 transition hover:bg-white/[0.06] hover:opacity-100 ${
-                      isDragging ? "opacity-35" : ""
+                      isDragging ? "bg-white/[0.12] ring-1 ring-white/25 opacity-75" : ""
                     }`}
                   >
                     {isOver && dragOverPosition === "above" && (
@@ -1995,9 +2486,6 @@ export function NowPlayingView({
                         onPointerDown={(e) =>
                           handleTouchDragStart(e, { section: "previous", prevIndex, displayIdx })
                         }
-                        onPointerMove={handleTouchDragMove}
-                        onPointerUp={handleTouchDragEnd}
-                        onPointerCancel={handleTouchDragEnd}
                         aria-label="Drag track to reorder"
                         className="hidden touch-none shrink-0 cursor-grab rounded p-1 text-zinc-500 transition hover:text-zinc-200 active:cursor-grabbing lg:inline-flex"
                       >
@@ -2018,10 +2506,10 @@ export function NowPlayingView({
                         )}
                       </p>
                     </div>
-                    <span className="shrink-0 text-xs tabular-nums text-zinc-400 group-hover:hidden">
+                    <span className="shrink-0 text-xs tabular-nums text-zinc-400 lg:group-hover:hidden">
                       {track.isStream ? "LIVE" : formatMs(track.duration)}
                     </span>
-                    <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+                    <div className="hidden shrink-0 items-center gap-0.5 lg:group-hover:flex">
                       {!track.isStream && (
                         <button
                           type="button"
@@ -2094,16 +2582,20 @@ export function NowPlayingView({
                     {privileged && (
                       <button
                         type="button"
+                        draggable={false}
                         data-drag-handle="true"
+                        data-inline-btn="true"
+                        style={{ WebkitTouchCallout: "none" }}
                         onClick={(e) => e.stopPropagation()}
+                        onTouchStart={(e) => e.stopPropagation()}
+                        onTouchMove={(e) => e.stopPropagation()}
+                        onTouchEnd={(e) => e.stopPropagation()}
+                        onTouchCancel={(e) => e.stopPropagation()}
                         onPointerDown={(e) =>
                           handleTouchDragStart(e, { section: "previous", prevIndex, displayIdx })
                         }
-                        onPointerMove={handleTouchDragMove}
-                        onPointerUp={handleTouchDragEnd}
-                        onPointerCancel={handleTouchDragEnd}
                         aria-label="Drag track to reorder"
-                        className="inline-flex touch-none shrink-0 items-center justify-center rounded p-1.5 text-zinc-400 active:text-white lg:hidden"
+                        className="inline-flex h-10 w-10 -mr-1.5 touch-none select-none shrink-0 items-center justify-center rounded-lg text-zinc-400 active:bg-white/10 active:text-white lg:hidden"
                       >
                         <Equal className="h-4 w-4" />
                       </button>
@@ -2182,7 +2674,7 @@ export function NowPlayingView({
                     onDragEnd={resetDragState}
                     onContextMenu={(e) => onTrackContextMenu(e, current, { isCurrent: true })}
                     className={`group relative flex items-center gap-3 rounded-lg bg-white/[0.10] px-2.5 py-2 ${
-                      isDraggingCurrent ? "opacity-40" : ""
+                      isDraggingCurrent ? "bg-white/[0.12] ring-1 ring-white/25 opacity-75" : ""
                     }`}
                   >
                     {dragTarget?.section === "current" && dragOverPosition === "above" && (
@@ -2203,9 +2695,6 @@ export function NowPlayingView({
                         data-drag-handle="true"
                         onClick={(e) => e.stopPropagation()}
                         onPointerDown={(e) => handleTouchDragStart(e, { section: "current" })}
-                        onPointerMove={handleTouchDragMove}
-                        onPointerUp={handleTouchDragEnd}
-                        onPointerCancel={handleTouchDragEnd}
                         aria-label="Drag active track to reorder"
                         className="hidden touch-none shrink-0 cursor-grab rounded p-1 text-zinc-500 transition hover:text-zinc-200 active:cursor-grabbing lg:inline-flex"
                       >
@@ -2243,10 +2732,10 @@ export function NowPlayingView({
                         )}
                       </p>
                     </div>
-                    <span className="shrink-0 text-xs tabular-nums text-zinc-300 group-hover:hidden">
+                    <span className="shrink-0 text-xs tabular-nums text-zinc-300 lg:group-hover:hidden">
                       {current.isStream ? "LIVE" : formatMs(current.duration)}
                     </span>
-                    <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+                    <div className="hidden shrink-0 items-center gap-0.5 lg:group-hover:flex">
                       {!current.isStream && (
                         <button
                           type="button"
@@ -2305,14 +2794,18 @@ export function NowPlayingView({
                     {privileged && (
                       <button
                         type="button"
+                        draggable={false}
                         data-drag-handle="true"
+                        data-inline-btn="true"
+                        style={{ WebkitTouchCallout: "none" }}
                         onClick={(e) => e.stopPropagation()}
+                        onTouchStart={(e) => e.stopPropagation()}
+                        onTouchMove={(e) => e.stopPropagation()}
+                        onTouchEnd={(e) => e.stopPropagation()}
+                        onTouchCancel={(e) => e.stopPropagation()}
                         onPointerDown={(e) => handleTouchDragStart(e, { section: "current" })}
-                        onPointerMove={handleTouchDragMove}
-                        onPointerUp={handleTouchDragEnd}
-                        onPointerCancel={handleTouchDragEnd}
                         aria-label="Drag active track to reorder"
-                        className="inline-flex touch-none shrink-0 items-center justify-center rounded p-1.5 text-zinc-300 active:text-white lg:hidden"
+                        className="inline-flex h-10 w-10 -mr-1.5 touch-none select-none shrink-0 items-center justify-center rounded-lg text-zinc-300 active:bg-white/10 active:text-white lg:hidden"
                       >
                         <Equal className="h-4 w-4" />
                       </button>
@@ -2380,7 +2873,7 @@ export function NowPlayingView({
                     }}
                     onContextMenu={(e) => onTrackContextMenu(e, track, { queueIndex })}
                     className={`group relative flex cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 transition hover:bg-white/[0.06] ${
-                      isDragging ? "opacity-40" : ""
+                      isDragging ? "bg-white/[0.12] ring-1 ring-white/25 opacity-75" : ""
                     }`}
                   >
                     {isOver && dragOverPosition === "above" && (
@@ -2403,9 +2896,6 @@ export function NowPlayingView({
                         onPointerDown={(e) =>
                           handleTouchDragStart(e, { section: "manual", queueIndex })
                         }
-                        onPointerMove={handleTouchDragMove}
-                        onPointerUp={handleTouchDragEnd}
-                        onPointerCancel={handleTouchDragEnd}
                         aria-label="Drag queued track to reorder"
                         className="hidden touch-none shrink-0 cursor-grab rounded p-1 text-zinc-500 transition hover:text-zinc-200 active:cursor-grabbing lg:inline-flex"
                       >
@@ -2427,11 +2917,11 @@ export function NowPlayingView({
                       </p>
                     </div>
 
-                    <span className="hidden shrink-0 text-xs tabular-nums text-zinc-400 sm:block sm:group-hover:hidden">
+                    <span className="shrink-0 text-xs tabular-nums text-zinc-400 lg:group-hover:hidden">
                       {track.isStream ? "LIVE" : formatMs(track.duration)}
                     </span>
 
-                    <div className="flex shrink-0 items-center gap-0.5 sm:hidden sm:group-hover:flex">
+                    <div className="hidden shrink-0 items-center gap-0.5 lg:group-hover:flex">
                       {!track.isStream && (
                         <button
                           type="button"
@@ -2506,16 +2996,20 @@ export function NowPlayingView({
                     {privileged && (
                       <button
                         type="button"
+                        draggable={false}
                         data-drag-handle="true"
+                        data-inline-btn="true"
+                        style={{ WebkitTouchCallout: "none" }}
                         onClick={(e) => e.stopPropagation()}
+                        onTouchStart={(e) => e.stopPropagation()}
+                        onTouchMove={(e) => e.stopPropagation()}
+                        onTouchEnd={(e) => e.stopPropagation()}
+                        onTouchCancel={(e) => e.stopPropagation()}
                         onPointerDown={(e) =>
                           handleTouchDragStart(e, { section: "manual", queueIndex })
                         }
-                        onPointerMove={handleTouchDragMove}
-                        onPointerUp={handleTouchDragEnd}
-                        onPointerCancel={handleTouchDragEnd}
                         aria-label="Drag queued track to reorder"
-                        className="inline-flex touch-none shrink-0 items-center justify-center rounded p-1.5 text-zinc-400 active:text-white lg:hidden"
+                        className="inline-flex h-10 w-10 -mr-1.5 touch-none select-none shrink-0 items-center justify-center rounded-lg text-zinc-400 active:bg-white/10 active:text-white lg:hidden"
                       >
                         <Equal className="h-4 w-4" />
                       </button>
@@ -2694,7 +3188,7 @@ export function NowPlayingView({
                         }}
                         onContextMenu={(e) => onTrackContextMenu(e, track, { queueIndex })}
                         className={`group relative flex cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 transition hover:bg-white/[0.06] ${
-                          isDragging ? "opacity-40" : ""
+                          isDragging ? "bg-white/[0.12] ring-1 ring-white/25 opacity-75" : ""
                         }`}
                       >
                         {isOver && dragOverPosition === "above" && (
@@ -2717,9 +3211,6 @@ export function NowPlayingView({
                             onPointerDown={(e) =>
                               handleTouchDragStart(e, { section: "autoplay", queueIndex })
                             }
-                            onPointerMove={handleTouchDragMove}
-                            onPointerUp={handleTouchDragEnd}
-                            onPointerCancel={handleTouchDragEnd}
                             aria-label="Drag autoplay track to reorder"
                             className="hidden touch-none shrink-0 cursor-grab rounded p-1 text-zinc-500 transition hover:text-zinc-200 active:cursor-grabbing lg:inline-flex"
                           >
@@ -2741,11 +3232,11 @@ export function NowPlayingView({
                           </p>
                         </div>
 
-                        <span className="shrink-0 text-xs tabular-nums text-zinc-400 group-hover:hidden">
+                        <span className="shrink-0 text-xs tabular-nums text-zinc-400 lg:group-hover:hidden">
                           {track.isStream ? "LIVE" : formatMs(track.duration)}
                         </span>
 
-                        <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+                        <div className="hidden shrink-0 items-center gap-0.5 lg:group-hover:flex">
                           {!track.isStream && (
                             <button
                               type="button"
@@ -2787,16 +3278,20 @@ export function NowPlayingView({
                         {privileged && (
                           <button
                             type="button"
+                            draggable={false}
                             data-drag-handle="true"
+                            data-inline-btn="true"
+                            style={{ WebkitTouchCallout: "none" }}
                             onClick={(e) => e.stopPropagation()}
+                            onTouchStart={(e) => e.stopPropagation()}
+                            onTouchMove={(e) => e.stopPropagation()}
+                            onTouchEnd={(e) => e.stopPropagation()}
+                            onTouchCancel={(e) => e.stopPropagation()}
                             onPointerDown={(e) =>
                               handleTouchDragStart(e, { section: "autoplay", queueIndex })
                             }
-                            onPointerMove={handleTouchDragMove}
-                            onPointerUp={handleTouchDragEnd}
-                            onPointerCancel={handleTouchDragEnd}
                             aria-label="Drag autoplay track to reorder"
-                            className="inline-flex touch-none shrink-0 items-center justify-center rounded p-1.5 text-zinc-400 active:text-white lg:hidden"
+                            className="inline-flex h-10 w-10 -mr-1.5 touch-none select-none shrink-0 items-center justify-center rounded-lg text-zinc-400 active:bg-white/10 active:text-white lg:hidden"
                           >
                             <Equal className="h-4 w-4" />
                           </button>
@@ -2817,6 +3312,8 @@ export function NowPlayingView({
                 <span>Cadence v{appVersion}</span>
                 <span>Up Next Queue</span>
               </div>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -2883,133 +3380,24 @@ export function NowPlayingView({
                   </div>
                 </div>
 
-                <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-                  <div
-                    ref={lyricsContainerRef}
-                    onWheel={handleManualLyricsScroll}
-                    onTouchStart={handleListTouchStart}
-                    onTouchMove={(e) => {
-                      handleManualLyricsScroll();
-                      handleListTouchMove(e);
-                    }}
-                    onTouchEnd={handleListTouchEnd}
-                    onTouchCancel={handleListTouchEnd}
-                    className={`min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1 ${
-                      parsedSynced.length > 0 && userScrolledAway && lyricsAutoScroll
-                        ? "pb-14"
-                        : "pb-8"
-                    }`}
-                  >
-                    {parsedSynced.length > 0 ? (
-                      <div className="space-y-1">
-                        {parsedSynced.map((line, i) => {
-                          const activeLine = i === activeSyncedIndex;
-                          const renderLineContent = () => {
-                            if (activeLine && line.words && line.words.length > 0) {
-                              return (
-                                <span className="flex flex-wrap gap-x-1.5 gap-y-0.5">
-                                  {line.words.map((w, wi) => {
-                                    const spoken = w.timeMs <= displayPosition + 250;
-                                    return (
-                                      <span
-                                        key={`${w.timeMs}-${wi}`}
-                                        className={spoken ? "text-white" : "text-zinc-400"}
-                                      >
-                                        {w.text}
-                                      </span>
-                                    );
-                                  })}
-                                </span>
-                              );
-                            }
-                            return <span>{line.text}</span>;
-                          };
-
-                          if (!canSeekLyrics) {
-                            return (
-                              <div
-                                key={`${line.timeMs}-${i}`}
-                                ref={(el) => {
-                                  lyricLineRefs.current[i] = el;
-                                }}
-                                className="flex items-baseline justify-between gap-3 rounded-lg px-2 py-1 text-base leading-relaxed text-zinc-400"
-                              >
-                                {renderLineContent()}
-                                <span className="shrink-0 text-[11px] tabular-nums text-zinc-600">
-                                  {formatMs(line.timeMs)}
-                                </span>
-                              </div>
-                            );
-                          }
-
-                          return (
-                            <button
-                              key={`${line.timeMs}-${i}`}
-                              ref={(el) => {
-                                lyricLineRefs.current[i] = el;
-                              }}
-                              type="button"
-                              onClick={() => {
-                                if (resumeTimerRef.current) {
-                                  clearTimeout(resumeTimerRef.current);
-                                  resumeTimerRef.current = null;
-                                }
-                                setUserScrolledAway(false);
-                                onSeek(line.timeMs);
-                              }}
-                              title={`Jump to ${formatMs(line.timeMs)}`}
-                              className={`group/line flex w-full items-baseline justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-base leading-relaxed transition ${
-                                activeLine
-                                  ? "bg-white/[0.08] font-semibold text-white"
-                                  : "text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200"
-                              }`}
-                            >
-                              {renderLineContent()}
-                              <span
-                                className={`shrink-0 text-[11px] tabular-nums transition-opacity ${
-                                  activeLine
-                                    ? "text-zinc-300 opacity-100"
-                                    : "text-zinc-400 opacity-0 group-hover/line:opacity-100"
-                                }`}
-                              >
-                                {formatMs(line.timeMs)}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <pre className="whitespace-pre-wrap font-sans text-base leading-8 text-zinc-200">
-                        {stripInlineTags(lyricsState.lyrics!.plainLyrics!)}
-                      </pre>
-                    )}
-
-                    <div className="mt-6 border-t border-white/[0.06] pt-3 text-[11px] text-zinc-500">
-                      Cadence v{appVersion}
-                    </div>
-                  </div>
-
-                  {parsedSynced.length > 0 && userScrolledAway && lyricsAutoScroll && (
-                    <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (resumeTimerRef.current) {
-                            clearTimeout(resumeTimerRef.current);
-                            resumeTimerRef.current = null;
-                          }
-                          setUserScrolledAway(false);
-                          if (activeSyncedIndex >= 0) {
-                            scrollActiveLyricIntoView(activeSyncedIndex, "smooth");
-                          }
-                        }}
-                        className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-zinc-900/90 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur-md transition hover:bg-zinc-800"
-                      >
-                        Sync to current line
-                      </button>
-                    </div>
+                <SyncedLyricsBody
+                  parsedSynced={parsedSynced}
+                  plainLyrics={lyricsState.lyrics?.plainLyrics}
+                  trackId={activeLyricsTrack.identifier}
+                  isActiveTrack={Boolean(
+                    current && current.identifier === activeLyricsTrack.identifier
                   )}
-                </div>
+                  canSeekLyrics={canSeekLyrics}
+                  lyricsAutoScroll={lyricsAutoScroll}
+                  playbackAnchor={playbackAnchor}
+                  fallbackPosition={displayPosition}
+                  appVersion={appVersion}
+                  onSeek={onSeek}
+                  onTouchStart={handleListTouchStart}
+                  onTouchMove={handleListTouchMove}
+                  onTouchEnd={handleListTouchEnd}
+                  onTouchCancel={handleListTouchEnd}
+                />
               </>
             ) : (
               <div className="rounded-xl border border-dashed border-white/10 p-8 text-center text-sm text-zinc-400">

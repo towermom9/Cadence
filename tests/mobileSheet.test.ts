@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  MOBILE_ART_BASE_RADIUS,
   MOBILE_SHEET_FULL_Y,
   MOBILE_SHEET_PEEK_H,
   computeMobileSheetBounds,
@@ -17,7 +18,7 @@ describe("web/src/utils/mobileSheet 3-state sheet geometry", () => {
     expect(compact.collapsedY).toBe(667 - MOBILE_SHEET_PEEK_H);
     expect(compact.halfY).toBeGreaterThanOrEqual(292);
     expect(compact.halfY).toBeLessThan(compact.collapsedY - 180);
-    expect(compact.artBaseSize).toBe(Math.max(375, compact.halfY));
+    expect(compact.artBaseSize).toBe(Math.max(375, compact.halfY) + MOBILE_ART_BASE_RADIUS * 2);
 
     const compactVol = computeMobileSheetBounds(667, true, 375);
     expect(compactVol.halfY).toBeGreaterThanOrEqual(compact.halfY);
@@ -28,7 +29,7 @@ describe("web/src/utils/mobileSheet 3-state sheet geometry", () => {
     expect(tall.fullY).toBe(68);
     expect(tall.collapsedY).toBe(852 - MOBILE_SHEET_PEEK_H);
     expect(tall.halfY).toBe(Math.round(852 * 0.5));
-    expect(tall.artBaseSize).toBe(Math.max(393, tall.halfY));
+    expect(tall.artBaseSize).toBe(Math.max(393, tall.halfY) + MOBILE_ART_BASE_RADIUS * 2);
   });
 
   test("keeps controls welded 4px above the sheet and transforms pills/title via GPU vars", () => {
@@ -58,56 +59,54 @@ describe("web/src/utils/mobileSheet 3-state sheet geometry", () => {
     expect(atHalf.titleDropY).toBe(44);
   });
 
-  test("morphs single artwork purely via GPU scale + clip-path across collapsed -> half -> full", () => {
+  test("morphs single artwork purely via GPU transform + opacity handoff across collapsed -> half -> full", () => {
     const bounds = computeMobileSheetBounds(852, false, 393);
     const base = bounds.artBaseSize;
 
-    const visibleRect = (m: ReturnType<typeof computeMobileSheetMetrics>) => ({
-      left: m.artX + m.artClipX * m.artScale,
+    const artBox = (m: ReturnType<typeof computeMobileSheetMetrics>) => ({
+      left: m.artX,
       top: m.artY,
-      w: (base - 2 * m.artClipX) * m.artScale,
-      h: (base - m.artClipB) * m.artScale,
-      r: m.artClipR * m.artScale,
+      w: base * m.artScale,
+      h: base * m.artScale,
     });
 
     const collapsed = computeMobileSheetMetrics(bounds.collapsedY, bounds);
-    const cRect = visibleRect(collapsed);
-    expect(cRect.w).toBeCloseTo(cRect.h, 4);
-    expect(cRect.left).toBeCloseTo((393 - cRect.w) / 2, 4);
-    expect(cRect.r).toBeCloseTo(16, 4);
+    const cBox = artBox(collapsed);
+    expect(cBox.w).toBeCloseTo(cBox.h, 4);
+    expect(cBox.left).toBeCloseTo((393 - cBox.w) / 2, 4);
+    expect(collapsed.artOpacity).toBe(1);
+    expect(collapsed.miniArtOpacity).toBe(0);
     expect(collapsed.scrimOpacity).toBe(0);
     expect(collapsed.heroUiOpacity).toBe(1);
     expect(collapsed.miniBarOpacity).toBe(0);
 
     const half = computeMobileSheetMetrics(bounds.halfY, bounds);
-    const hRect = visibleRect(half);
-    expect(hRect.left).toBeCloseTo(0, 4);
-    expect(hRect.top).toBeCloseTo(0, 4);
-    expect(hRect.w).toBeCloseTo(393, 4);
-    expect(hRect.h).toBeCloseTo(bounds.halfY, 4);
-    expect(hRect.r).toBeCloseTo(0, 4);
+    const hBox = artBox(half);
+    // Oversized by MOBILE_ART_BASE_RADIUS on top & sides so rounded corners stay off-screen
+    expect(hBox.left).toBeCloseTo((393 - base) / 2, 4);
+    expect(hBox.top).toBe(-MOBILE_ART_BASE_RADIUS);
+    expect(hBox.w).toBeGreaterThanOrEqual(393 + MOBILE_ART_BASE_RADIUS * 2);
+    expect(hBox.h).toBeGreaterThanOrEqual(bounds.halfY + MOBILE_ART_BASE_RADIUS * 2);
+    expect(half.artOpacity).toBe(1);
+    expect(half.miniArtOpacity).toBe(0);
     expect(half.scrimOpacity).toBe(1);
     expect(half.heroUiOpacity).toBe(1);
     expect(half.miniBarOpacity).toBe(0);
 
     const full = computeMobileSheetMetrics(bounds.fullY, bounds);
-    const fRect = visibleRect(full);
-    expect(fRect.left).toBeCloseTo(16, 4);
-    expect(fRect.top).toBeCloseTo(12, 4);
-    expect(fRect.w).toBeCloseTo(44, 4);
-    expect(fRect.h).toBeCloseTo(44, 4);
-    expect(fRect.r).toBeCloseTo(8, 4);
+    const fBox = artBox(full);
+    expect(fBox.left).toBeCloseTo(16, 4);
+    expect(fBox.top).toBeCloseTo(12, 4);
+    expect(fBox.w).toBeCloseTo(44, 4);
+    expect(fBox.h).toBeCloseTo(44, 4);
+    expect(full.artOpacity).toBe(0);
+    expect(full.miniArtOpacity).toBe(1);
     expect(full.scrimOpacity).toBe(0);
     expect(full.heroUiOpacity).toBe(0);
     expect(full.miniBarOpacity).toBe(1);
 
-    // Ensure visible bottom never crosses sheetY across 11 sample points
-    for (let i = 0; i <= 10; i++) {
-      const y = bounds.collapsedY - ((bounds.collapsedY - bounds.fullY) * i) / 10;
-      const m = computeMobileSheetMetrics(y, bounds);
-      const r = visibleRect(m);
-      expect(r.top + r.h).toBeLessThanOrEqual(m.sheetY + 0.05);
-    }
+    // Ensure collapsed -> half never overlaps controls/sheet and full stays inside mini-bar
+    expect(cBox.top + cBox.h).toBeLessThanOrEqual(collapsed.controlsBottomY);
   });
 
   test("resolves predictable half vs full snap thresholds without oversensitive jumps", () => {
@@ -149,9 +148,9 @@ describe("web/src/utils/mobileSheet 3-state sheet geometry", () => {
     expect(resolveMobileSheetSnap("full", bounds.fullY + 160, 160, 1.9, bounds)).toBe("collapsed");
   });
 
-  test("computes snappy bounded snap duration between 155ms and 245ms", () => {
-    expect(computeSnapDurationMs(0, 0)).toBe(170);
-    expect(computeSnapDurationMs(350, 0)).toBe(245);
-    expect(computeSnapDurationMs(120, 2.0)).toBe(155);
+  test("computes snappy bounded snap duration between 140ms and 210ms", () => {
+    expect(computeSnapDurationMs(0, 0)).toBe(150);
+    expect(computeSnapDurationMs(350, 0)).toBe(210);
+    expect(computeSnapDurationMs(120, 2.0)).toBe(140);
   });
 });

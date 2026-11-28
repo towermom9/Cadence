@@ -76,6 +76,73 @@ interface Props {
   onTrackContextMenu: (e: MouseEvent, track: TrackDTO, ctx?: TrackMenuContext) => void;
 }
 
+function PlaybackTimestamp({
+  playbackAnchor,
+  isSeeking,
+  scrubPosition,
+  fallbackPosition,
+  duration,
+}: {
+  playbackAnchor: PlaybackAnchor | null;
+  isSeeking: boolean;
+  scrubPosition: number;
+  fallbackPosition: number;
+  duration: number;
+}) {
+  const computeSec = () => {
+    if (isSeeking) return Math.floor(Math.max(0, scrubPosition) / 1000);
+    if (
+      playbackAnchor &&
+      playbackAnchor.playing &&
+      !playbackAnchor.paused &&
+      !playbackAnchor.isStream &&
+      playbackAnchor.duration > 0
+    ) {
+      const estimated = Math.min(
+        playbackAnchor.duration,
+        Math.max(0, playbackAnchor.position + (performance.now() - playbackAnchor.syncedAt))
+      );
+      return Math.floor(estimated / 1000);
+    }
+    const base = playbackAnchor ? playbackAnchor.position : fallbackPosition;
+    return Math.floor(Math.max(0, duration > 0 ? Math.min(duration, base) : base) / 1000);
+  };
+
+  const [sec, setSec] = useState(computeSec);
+
+  useEffect(() => {
+    setSec(computeSec());
+    if (
+      isSeeking ||
+      !playbackAnchor ||
+      !playbackAnchor.playing ||
+      playbackAnchor.paused ||
+      playbackAnchor.isStream ||
+      playbackAnchor.duration <= 0
+    ) {
+      return;
+    }
+
+    const id = setInterval(() => {
+      const nextSec = computeSec();
+      setSec((prev) => (prev === nextSec ? prev : nextSec));
+    }, 500);
+
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSeeking, scrubPosition, fallbackPosition, duration, playbackAnchor]);
+
+  const displayMs = isSeeking
+    ? scrubPosition
+    : Math.min(duration || sec * 1000, sec * 1000);
+
+  return (
+    <>
+      {formatMs(displayMs)} / {formatMs(duration)}
+    </>
+  );
+}
+
 export function PlayerBar({
   playerState,
   playbackAnchor,
@@ -461,7 +528,13 @@ export function PlayerBar({
                 LIVE
               </span>
             ) : (
-              `${formatMs(effectivePos)} / ${formatMs(duration)}`
+              <PlaybackTimestamp
+                playbackAnchor={playbackAnchor}
+                isSeeking={isSeeking}
+                scrubPosition={scrubPosition}
+                fallbackPosition={clampedPos}
+                duration={duration}
+              />
             )}
           </span>
         </div>

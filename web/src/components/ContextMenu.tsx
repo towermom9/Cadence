@@ -758,7 +758,7 @@ export function ContextMenu({
           if (e.target === e.currentTarget) onClose();
         }}
         onContextMenu={(e) => e.preventDefault()}
-        className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-[2px]"
+        className="fixed inset-0 z-50 flex items-end justify-center bg-black/65"
       >
         <div
           ref={menuRef}

@@ -263,76 +263,59 @@ body,
 
 @keyframes cadence-sheet-in {
   from {
-    transform: translateY(100%);
-    opacity: 0.85;
+    transform: translate3d(0, 100%, 0);
+    opacity: 0.9;
   }
   to {
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
     opacity: 1;
   }
 }
 
 .animate-sheet-in {
-  animation: cadence-sheet-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: cadence-sheet-in 200ms cubic-bezier(0.2, 0.9, 0.25, 1) both;
+  will-change: transform, opacity;
 }
 
 @media (max-width: 1023px) {
   .mobile-np-root {
-    transform: translateY(var(--np-dismiss-y, 0px));
+    will-change: transform;
   }
 
   .mobile-queue-sheet {
-    transform: translate3d(0, var(--mobile-sheet-y, 0px), 0);
-    padding-bottom: var(--mobile-sheet-pad-b, 0px);
     will-change: transform;
-    transition: border-radius 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    contain: layout style;
   }
 
   .mobile-np-art-morph {
-    width: var(--np-art-base, 390px);
-    height: var(--np-art-base, 390px);
     transform-origin: top left;
-    transform: translate3d(var(--np-art-x, 0px), var(--np-art-y, 0px), 0)
-      scale(var(--np-art-scale, 1));
-    clip-path: inset(
-      0px var(--np-art-clip-x, 0px) var(--np-art-clip-b, 0px) var(--np-art-clip-x, 0px)
-      round var(--np-art-clip-r, 16px)
-    );
-    will-change: transform, clip-path;
+    will-change: transform, opacity;
     contain: layout paint;
   }
 
   .mobile-np-art-scrim {
-    opacity: var(--np-scrim-opacity, 0);
     will-change: opacity;
   }
 
   .mobile-np-hero-ui {
-    opacity: var(--np-hero-ui-opacity, 1);
-    transform: translate3d(0, var(--np-hero-ui-y, 0px), 0);
     will-change: transform, opacity;
   }
 
   .mobile-np-controls {
-    transform: translate3d(0, calc(var(--np-controls-bottom-y, 640px) - 100%), 0);
     will-change: transform;
   }
 
   .mobile-np-title-block {
-    transform: translate3d(0, var(--np-title-drop-y, 0px), 0);
     will-change: transform;
   }
 
   .mobile-np-pills-wrap {
-    opacity: var(--np-pills-opacity, 1);
-    transform: scale(var(--np-pills-scale, 1));
     transform-origin: left center;
     will-change: transform, opacity;
   }
 
   .mobile-np-mini-bar,
   .mobile-np-mini-bar-bg {
-    opacity: var(--np-mini-opacity, 0);
     will-change: opacity;
   }
 
@@ -348,6 +331,13 @@ body,
 
   .overflow-x-auto::-webkit-scrollbar {
     display: none;
+  }
+}
+
+@media (min-width: 1024px) {
+  .mobile-queue-sheet {
+    transform: none !important;
+    padding-bottom: 0 !important;
   }
 }
 
