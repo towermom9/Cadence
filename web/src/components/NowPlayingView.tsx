@@ -57,6 +57,8 @@ import {
   MOBILE_SHEET_FULL_Y,
   computeMobileSheetBounds,
   computeMobileSheetMetrics,
+  computeSnapDurationMs,
+  resolveMobileSheetSnap,
   type MobileSheetMetrics,
 } from "../utils/mobileSheet";
 import type { MobileSheetState } from "../utils/navigation";
@@ -223,13 +225,13 @@ export function NowPlayingView({
   const currentSheetYRef = useRef(0);
   const animFrameRef = useRef<number | null>(null);
   const animTargetRef = useRef<number | null>(null);
+  const dragFrameRef = useRef<number | null>(null);
+  const pendingDragYRef = useRef<number | null>(null);
   const prevSheetStateRef = useRef<MobileSheetState>(mobileSheetState);
   const sheetDragStartRef = useRef<{
     startY: number;
-    lastY: number;
-    lastTime: number;
-    vy: number;
     baseOffset: number;
+    samples: { y: number; t: number }[];
   } | null>(null);
 
   useEffect(() => {
@@ -770,38 +772,48 @@ export function NowPlayingView({
         ? sheetBounds.halfY
         : sheetBounds.collapsedY;
 
-  const writeSheetMetrics = useCallback((metrics: MobileSheetMetrics) => {
-    currentSheetYRef.current = metrics.sheetY;
-    const root = rootRef.current;
-    if (!root) return;
-    root.style.setProperty("--mobile-sheet-y", `${metrics.sheetY}px`);
-    root.style.setProperty("--np-controls-bottom-y", `${metrics.controlsBottomY}px`);
-    root.style.setProperty("--np-art-x", `${metrics.artX}px`);
-    root.style.setProperty("--np-art-y", `${metrics.artY}px`);
-    root.style.setProperty("--np-art-w", `${metrics.artW}px`);
-    root.style.setProperty("--np-art-h", `${metrics.artH}px`);
-    root.style.setProperty("--np-art-r", `${metrics.artR}px`);
-    root.style.setProperty("--np-scrim-opacity", String(metrics.scrimOpacity));
-    root.style.setProperty("--np-hero-ui-opacity", String(metrics.heroUiOpacity));
-    root.style.setProperty("--np-hero-ui-y", `${metrics.heroUiOffsetY}px`);
-    root.style.setProperty("--np-mini-opacity", String(metrics.miniBarOpacity));
-    root.style.setProperty("--np-pills-opacity", String(metrics.pillsOpacity));
-    root.style.setProperty("--np-pills-max-h", `${metrics.pillsMaxH}px`);
-    root.style.setProperty("--np-pills-mt", `${metrics.pillsMt}px`);
-  }, []);
+  const writeSheetMetrics = useCallback(
+    (metrics: MobileSheetMetrics) => {
+      currentSheetYRef.current = metrics.sheetY;
+      const root = rootRef.current;
+      if (!root) return;
+      root.style.setProperty("--mobile-sheet-y", `${metrics.sheetY}px`);
+      root.style.setProperty("--np-controls-bottom-y", `${metrics.controlsBottomY}px`);
+      root.style.setProperty("--np-art-base", `${sheetBounds.artBaseSize}px`);
+      root.style.setProperty("--np-art-x", `${metrics.artX}px`);
+      root.style.setProperty("--np-art-y", `${metrics.artY}px`);
+      root.style.setProperty("--np-art-scale", String(metrics.artScale));
+      root.style.setProperty("--np-art-clip-x", `${metrics.artClipX}px`);
+      root.style.setProperty("--np-art-clip-b", `${metrics.artClipB}px`);
+      root.style.setProperty("--np-art-clip-r", `${metrics.artClipR}px`);
+      root.style.setProperty("--np-scrim-opacity", String(metrics.scrimOpacity));
+      root.style.setProperty("--np-hero-ui-opacity", String(metrics.heroUiOpacity));
+      root.style.setProperty("--np-hero-ui-y", `${metrics.heroUiOffsetY}px`);
+      root.style.setProperty("--np-mini-opacity", String(metrics.miniBarOpacity));
+      root.style.setProperty("--np-pills-opacity", String(metrics.pillsOpacity));
+      root.style.setProperty("--np-pills-scale", String(metrics.pillsScale));
+      root.style.setProperty("--np-title-drop-y", `${metrics.titleDropY}px`);
+    },
+    [sheetBounds.artBaseSize]
+  );
 
   const cancelSheetAnim = useCallback(() => {
     if (animFrameRef.current !== null) {
       cancelAnimationFrame(animFrameRef.current);
       animFrameRef.current = null;
     }
+    if (dragFrameRef.current !== null) {
+      cancelAnimationFrame(dragFrameRef.current);
+      dragFrameRef.current = null;
+    }
+    pendingDragYRef.current = null;
     animTargetRef.current = null;
   }, []);
 
   useEffect(() => () => cancelSheetAnim(), [cancelSheetAnim]);
 
   const animateSheetTo = useCallback(
-    (targetY: number, durationMs = 300) => {
+    (targetY: number, durationMs = 240) => {
       cancelSheetAnim();
       const clampedTarget = Math.max(
         sheetBounds.fullY,
@@ -826,7 +838,7 @@ export function NowPlayingView({
       const step = (now: number) => {
         const elapsed = now - startTime;
         const t = Math.min(1, elapsed / Math.max(1, durationMs));
-        const eased = 1 - Math.pow(1 - t, 3);
+        const eased = 1 - Math.pow(1 - t, 4);
         const y = startY + (clampedTarget - startY) * eased;
         writeSheetMetrics(computeMobileSheetMetrics(y, sheetBounds));
         if (t < 1) {
@@ -853,7 +865,7 @@ export function NowPlayingView({
     }
 
     if (stateChanged) {
-      animateSheetTo(restSheetY, 300);
+      animateSheetTo(restSheetY, 240);
     } else {
       cancelSheetAnim();
       writeSheetMetrics(computeMobileSheetMetrics(restSheetY, sheetBounds));
@@ -862,7 +874,14 @@ export function NowPlayingView({
 
   const applyLiveSheetOffset = useCallback(
     (y: number) => {
-      writeSheetMetrics(computeMobileSheetMetrics(y, sheetBounds));
+      pendingDragYRef.current = y;
+      if (dragFrameRef.current !== null) return;
+      dragFrameRef.current = requestAnimationFrame(() => {
+        dragFrameRef.current = null;
+        const latestY = pendingDragYRef.current;
+        if (latestY === null) return;
+        writeSheetMetrics(computeMobileSheetMetrics(latestY, sheetBounds));
+      });
     },
     [sheetBounds, writeSheetMetrics]
   );
@@ -880,10 +899,8 @@ export function NowPlayingView({
         currentSheetYRef.current > 0 ? currentSheetYRef.current : fallbackOffset;
       sheetDragStartRef.current = {
         startY: clientY,
-        lastY: clientY,
-        lastTime: performance.now(),
-        vy: 0,
         baseOffset,
+        samples: [{ y: clientY, t: performance.now() }],
       };
     },
     [cancelSheetAnim, mobileSheetState, sheetBounds]
@@ -894,10 +911,10 @@ export function NowPlayingView({
       const start = sheetDragStartRef.current;
       if (!start) return;
       const now = performance.now();
-      const dt = Math.max(1, now - start.lastTime);
-      start.vy = (clientY - start.lastY) / dt;
-      start.lastY = clientY;
-      start.lastTime = now;
+      start.samples.push({ y: clientY, t: now });
+      if (start.samples.length > 6) {
+        start.samples.shift();
+      }
 
       const dy = clientY - start.startY;
       if (Math.abs(dy) > 6 && !sheetDraggedRef.current) {
@@ -915,49 +932,51 @@ export function NowPlayingView({
     (clientY: number | undefined) => {
       const start = sheetDragStartRef.current;
       sheetDragStartRef.current = null;
+      if (dragFrameRef.current !== null) {
+        cancelAnimationFrame(dragFrameRef.current);
+        dragFrameRef.current = null;
+      }
+      if (pendingDragYRef.current !== null) {
+        writeSheetMetrics(computeMobileSheetMetrics(pendingDragYRef.current, sheetBounds));
+        pendingDragYRef.current = null;
+      }
+
       if (!start || typeof clientY !== "number") {
         setIsDraggingSheet(false);
-        animateSheetTo(restSheetY, 260);
+        animateSheetTo(restSheetY, 210);
         return;
       }
 
+      const now = performance.now();
+      const samples = start.samples;
+      const lastSample = samples[samples.length - 1];
+      let smoothVy = 0;
+      if (lastSample && now - lastSample.t <= 100) {
+        let oldest = samples[0];
+        for (let i = samples.length - 2; i >= 0; i--) {
+          if (lastSample.t - samples[i].t <= 80) {
+            oldest = samples[i];
+          } else {
+            break;
+          }
+        }
+        if (oldest && lastSample !== oldest) {
+          smoothVy = (lastSample.y - oldest.y) / Math.max(16, lastSample.t - oldest.t);
+        }
+      }
+
       const dy = clientY - start.startY;
-      const vy = start.vy;
       const endOffset = Math.max(
         sheetBounds.fullY,
         Math.min(sheetBounds.collapsedY, start.baseOffset + dy)
       );
-      const DIST_THRESHOLD = 28;
-      const VEL_THRESHOLD = 0.32;
-      const flickUp = vy < -VEL_THRESHOLD && dy < -12;
-      const flickDown = vy > VEL_THRESHOLD && dy > 12;
-
-      let nextState: MobileSheetState = mobileSheetState;
-      if (mobileSheetState === "collapsed") {
-        if (
-          endOffset < (sheetBounds.fullY + sheetBounds.halfY) * 0.55 ||
-          (vy < -0.85 && dy < -50)
-        ) {
-          nextState = "full";
-        } else if (dy < -DIST_THRESHOLD || flickUp) {
-          nextState = "half";
-        }
-      } else if (mobileSheetState === "half") {
-        if (dy < -DIST_THRESHOLD || flickUp) {
-          nextState = "full";
-        } else if (dy > DIST_THRESHOLD || flickDown) {
-          nextState = "collapsed";
-        }
-      } else {
-        if (
-          endOffset > (sheetBounds.halfY + sheetBounds.collapsedY) * 0.55 ||
-          (vy > 0.85 && dy > 50)
-        ) {
-          nextState = "collapsed";
-        } else if (dy > DIST_THRESHOLD || flickDown) {
-          nextState = "half";
-        }
-      }
+      const nextState = resolveMobileSheetSnap(
+        mobileSheetState,
+        endOffset,
+        dy,
+        smoothVy,
+        sheetBounds
+      );
 
       const targetY =
         nextState === "full"
@@ -966,15 +985,15 @@ export function NowPlayingView({
             ? sheetBounds.halfY
             : sheetBounds.collapsedY;
       const dist = Math.abs(targetY - currentSheetYRef.current);
-      const adaptiveDuration = Math.max(180, Math.min(320, Math.round(180 + dist * 0.35)));
+      const durationMs = computeSnapDurationMs(dist, Math.abs(smoothVy));
 
-      animateSheetTo(targetY, adaptiveDuration);
+      animateSheetTo(targetY, durationMs);
       setIsDraggingSheet(false);
       if (nextState !== mobileSheetState) {
         setMobileSheetState(nextState);
       }
     },
-    [animateSheetTo, mobileSheetState, restSheetY, setMobileSheetState, sheetBounds]
+    [animateSheetTo, mobileSheetState, restSheetY, setMobileSheetState, sheetBounds, writeSheetMetrics]
   );
 
   const handleSheetHandleTouchStart = useCallback(
@@ -1058,18 +1077,20 @@ export function NowPlayingView({
   const mobileRootStyle = {
     "--mobile-sheet-y": `${liveMetrics.sheetY}px`,
     "--np-controls-bottom-y": `${liveMetrics.controlsBottomY}px`,
+    "--np-art-base": `${sheetBounds.artBaseSize}px`,
     "--np-art-x": `${liveMetrics.artX}px`,
     "--np-art-y": `${liveMetrics.artY}px`,
-    "--np-art-w": `${liveMetrics.artW}px`,
-    "--np-art-h": `${liveMetrics.artH}px`,
-    "--np-art-r": `${liveMetrics.artR}px`,
+    "--np-art-scale": String(liveMetrics.artScale),
+    "--np-art-clip-x": `${liveMetrics.artClipX}px`,
+    "--np-art-clip-b": `${liveMetrics.artClipB}px`,
+    "--np-art-clip-r": `${liveMetrics.artClipR}px`,
     "--np-scrim-opacity": String(liveMetrics.scrimOpacity),
     "--np-hero-ui-opacity": String(liveMetrics.heroUiOpacity),
     "--np-hero-ui-y": `${liveMetrics.heroUiOffsetY}px`,
     "--np-mini-opacity": String(liveMetrics.miniBarOpacity),
     "--np-pills-opacity": String(liveMetrics.pillsOpacity),
-    "--np-pills-max-h": `${liveMetrics.pillsMaxH}px`,
-    "--np-pills-mt": `${liveMetrics.pillsMt}px`,
+    "--np-pills-scale": String(liveMetrics.pillsScale),
+    "--np-title-drop-y": `${liveMetrics.titleDropY}px`,
     "--mobile-sheet-pad-b":
       mobileSheetState === "full" ? `${MOBILE_SHEET_FULL_Y}px` : `${sheetBounds.halfY}px`,
   } as CSSProperties;
@@ -1094,7 +1115,7 @@ export function NowPlayingView({
 
       {/* Fullscreen Compact Top Mini-Player Background (mobileSheetState -> full) */}
       {current && (
-        <div className="mobile-np-mini-bar-bg pointer-events-none absolute inset-x-0 top-0 z-20 h-[68px] border-b border-white/10 bg-[#111111]/95 backdrop-blur-md lg:hidden" />
+        <div className="mobile-np-mini-bar-bg pointer-events-none absolute inset-x-0 top-0 z-20 h-[68px] border-b border-white/10 bg-[#111111] lg:hidden" />
       )}
 
       {/* Single Continuous Morphing Mobile Artwork (collapsed card -> half full-bleed -> full 44x44 mini-art) */}
@@ -1378,11 +1399,11 @@ export function NowPlayingView({
         />
 
           {/* Mobile Controls (< lg) anchored 4px above the sliding queue sheet between collapsed and half */}
-          <div className="mobile-np-controls max-lg:absolute max-lg:inset-x-0 max-lg:top-0 max-lg:z-20 max-lg:px-5 max-lg:pb-2 lg:hidden">
+          <div className="mobile-np-controls pointer-events-none max-lg:absolute max-lg:inset-x-0 max-lg:top-0 max-lg:z-20 max-lg:px-5 max-lg:pb-2 lg:hidden">
             {current ? (
               <>
                 {/* Title & Artist */}
-                <div className="min-w-0 text-left">
+                <div className="mobile-np-title-block pointer-events-auto min-w-0 text-left">
                   <button
                     type="button"
                     data-inline-btn="true"
@@ -1400,8 +1421,12 @@ export function NowPlayingView({
                   </p>
                 </div>
 
-                {/* Horizontal Pill Actions Strip (smoothly collapses & fades out as pHalf -> 1) */}
-                <div className={`mobile-np-pills-wrap ${isSheetOpen ? "pointer-events-none" : ""}`}>
+                {/* Horizontal Pill Actions Strip (fades & scales cleanly on GPU as pHalf -> 1) */}
+                <div
+                  className={`mobile-np-pills-wrap mt-3 ${
+                    isSheetOpen ? "pointer-events-none" : "pointer-events-auto"
+                  }`}
+                >
                 <div className="no-scrollbar -mx-1 flex items-center gap-2 overflow-x-auto px-1 py-0.5">
                     <button
                       type="button"
@@ -1493,7 +1518,7 @@ export function NowPlayingView({
                   </div>
                 </div>
 
-                <div className="mobile-np-transport-group mt-2.5 space-y-2.5">
+                <div className="mobile-np-transport-group pointer-events-auto mt-2.5 space-y-2.5">
                 {/* Collapsible Inline Mobile Volume Control */}
                 {mobileVolumeOpen && (
                   <div className="flex items-center gap-2.5 rounded-xl border border-white/12 bg-black/45 px-3 py-2 backdrop-blur-sm">
@@ -1742,7 +1767,7 @@ export function NowPlayingView({
 
       {/* Right Queue / Lyrics / Related Column (Desktop sidebar + 3-state Sliding Mobile Sheet: collapsed <-> half <-> full) */}
       <div
-        className={`mobile-queue-sheet flex min-h-0 min-w-0 flex-col max-lg:absolute max-lg:inset-0 max-lg:z-30 max-lg:border-t max-lg:border-white/10 max-lg:bg-[#121212]/95 max-lg:px-4 max-lg:pt-0.5 max-lg:backdrop-blur-md max-lg:will-change-transform lg:static lg:z-10 lg:col-span-5 ${
+        className={`mobile-queue-sheet flex min-h-0 min-w-0 flex-col max-lg:absolute max-lg:inset-0 max-lg:z-30 max-lg:border-t max-lg:border-white/10 max-lg:bg-[#121212] max-lg:px-4 max-lg:pt-0.5 max-lg:will-change-transform lg:static lg:z-10 lg:col-span-5 ${
           mobileSheetState === "full" && !isDraggingSheet
             ? "max-lg:rounded-none"
             : "max-lg:rounded-t-2xl"

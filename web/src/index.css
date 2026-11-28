@@ -289,11 +289,16 @@ body,
   }
 
   .mobile-np-art-morph {
-    transform: translate3d(var(--np-art-x, 0px), var(--np-art-y, 0px), 0);
-    width: var(--np-art-w, 300px);
-    height: var(--np-art-h, 300px);
-    border-radius: var(--np-art-r, 16px);
-    will-change: transform, width, height, border-radius;
+    width: var(--np-art-base, 390px);
+    height: var(--np-art-base, 390px);
+    transform-origin: top left;
+    transform: translate3d(var(--np-art-x, 0px), var(--np-art-y, 0px), 0)
+      scale(var(--np-art-scale, 1));
+    clip-path: inset(
+      0px var(--np-art-clip-x, 0px) var(--np-art-clip-b, 0px) var(--np-art-clip-x, 0px)
+      round var(--np-art-clip-r, 16px)
+    );
+    will-change: transform, clip-path;
     contain: layout paint;
   }
 
@@ -313,11 +318,16 @@ body,
     will-change: transform;
   }
 
+  .mobile-np-title-block {
+    transform: translate3d(0, var(--np-title-drop-y, 0px), 0);
+    will-change: transform;
+  }
+
   .mobile-np-pills-wrap {
     opacity: var(--np-pills-opacity, 1);
-    max-height: var(--np-pills-max-h, 44px);
-    margin-top: var(--np-pills-mt, 12px);
-    overflow: hidden;
+    transform: scale(var(--np-pills-scale, 1));
+    transform-origin: left center;
+    will-change: transform, opacity;
   }
 
   .mobile-np-mini-bar,

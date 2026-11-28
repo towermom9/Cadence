@@ -1,3 +1,5 @@
+import type { MobileSheetState } from "./navigation";
+
 export const MOBILE_SHEET_FULL_Y = 68;
 export const MOBILE_SHEET_PEEK_H = 64;
 
@@ -7,6 +9,7 @@ export interface MobileSheetBounds {
   fullY: number;
   halfY: number;
   collapsedY: number;
+  artBaseSize: number;
   volumeOpen: boolean;
 }
 
@@ -17,16 +20,17 @@ export interface MobileSheetMetrics {
   pFull: number;
   artX: number;
   artY: number;
-  artW: number;
-  artH: number;
-  artR: number;
+  artScale: number;
+  artClipX: number;
+  artClipB: number;
+  artClipR: number;
   scrimOpacity: number;
   heroUiOpacity: number;
   heroUiOffsetY: number;
   miniBarOpacity: number;
   pillsOpacity: number;
-  pillsMaxH: number;
-  pillsMt: number;
+  pillsScale: number;
+  titleDropY: number;
 }
 
 function clamp01(val: number): number {
@@ -56,6 +60,7 @@ export function computeMobileSheetBounds(
   const minHalf = Math.min(collapsedY - 180, volumeOpen ? 340 : 292);
   const maxHalf = Math.max(minHalf, Math.min(440, collapsedY - 210));
   const halfY = Math.max(minHalf, Math.min(maxHalf, Math.round(safeHeight * 0.5)));
+  const artBaseSize = Math.max(safeWidth, halfY);
 
   return {
     rootWidth: safeWidth,
@@ -63,6 +68,7 @@ export function computeMobileSheetBounds(
     fullY,
     halfY,
     collapsedY,
+    artBaseSize,
     volumeOpen,
   };
 }
@@ -88,24 +94,40 @@ export function computeMobileSheetMetrics(
   const cArtX = (bounds.rootWidth - cArtSize) / 2;
   const cArtY = topMargin + Math.max(0, (availH - cArtSize) / 2);
 
+  const base = bounds.artBaseSize;
+  const cScale = cArtSize / base;
+  const hScale = 1;
+  const hTx = (bounds.rootWidth - base) / 2;
+  const hTy = 0;
+  const hClipX = Math.max(0, (base - bounds.rootWidth) / 2);
+  const hClipB = Math.max(0, base - bounds.halfY);
+  const fScale = 44 / base;
+  const fTx = 16;
+  const fTy = 12;
+
+  let artScale: number;
   let artX: number;
   let artY: number;
-  let artW: number;
-  let artH: number;
-  let artR: number;
+  let artClipX: number;
+  let artClipB: number;
+  let artClipR: number;
 
   if (pFull <= 0) {
-    artX = lerp(cArtX, 0, pHalf);
-    artY = lerp(cArtY, 0, pHalf);
-    artW = lerp(cArtSize, bounds.rootWidth, pHalf);
-    artH = lerp(cArtSize, bounds.halfY, pHalf);
-    artR = lerp(16, 0, pHalf);
+    artScale = lerp(cScale, hScale, pHalf);
+    artX = lerp(cArtX, hTx, pHalf);
+    artY = lerp(cArtY, hTy, pHalf);
+    artClipX = lerp(0, hClipX, pHalf);
+    artClipB = lerp(0, hClipB, pHalf);
+    artClipR = lerp(16, 0, pHalf) / Math.max(0.05, artScale);
   } else {
-    artX = lerp(0, 16, pFull);
-    artY = lerp(0, 12, pFull);
-    artW = lerp(bounds.rootWidth, 44, pFull);
-    artH = lerp(bounds.halfY, 44, pFull);
-    artR = lerp(0, 8, pFull);
+    artScale = lerp(hScale, fScale, pFull);
+    artX = lerp(hTx, fTx, pFull);
+    artY = lerp(hTy, fTy, pFull);
+    artClipX = lerp(hClipX, 0, pFull);
+    const rawClipB = lerp(hClipB, 0, pFull);
+    const minClipBForSheet = Math.max(0, base - (clampedY - artY) / Math.max(0.05, artScale));
+    artClipB = Math.max(rawClipB, minClipBForSheet);
+    artClipR = lerp(0, 8, pFull) / Math.max(0.05, artScale);
   }
 
   const controlsBottomY =
@@ -118,8 +140,8 @@ export function computeMobileSheetMetrics(
   const heroUiOffsetY = -pFull * 20;
   const miniBarOpacity = clamp01((pFull - 0.35) / 0.65);
   const pillsOpacity = clamp01(1 - pHalf * 1.85);
-  const pillsMaxH = (1 - pHalf) * 44;
-  const pillsMt = (1 - pHalf) * 12;
+  const pillsScale = 0.94 + 0.06 * pillsOpacity;
+  const titleDropY = pHalf * 44;
 
   return {
     sheetY: clampedY,
@@ -128,15 +150,74 @@ export function computeMobileSheetMetrics(
     pFull,
     artX,
     artY,
-    artW,
-    artH,
-    artR,
+    artScale,
+    artClipX,
+    artClipB,
+    artClipR,
     scrimOpacity,
     heroUiOpacity,
     heroUiOffsetY,
     miniBarOpacity,
     pillsOpacity,
-    pillsMaxH,
-    pillsMt,
+    pillsScale,
+    titleDropY,
   };
+}
+
+export function resolveMobileSheetSnap(
+  currentState: MobileSheetState,
+  endOffset: number,
+  dy: number,
+  vy: number,
+  bounds: MobileSheetBounds
+): MobileSheetState {
+  const halfStepUp = Math.max(56, (bounds.collapsedY - bounds.halfY) * 0.22);
+  const halfStepDown = Math.max(56, (bounds.halfY - bounds.fullY) * 0.22);
+  const flickUp = vy < -0.55 && dy < -36;
+  const flickDown = vy > 0.55 && dy > 36;
+
+  if (currentState === "collapsed") {
+    if (
+      endOffset <= (bounds.fullY + bounds.halfY) / 2 ||
+      (vy < -1.65 && dy < -140)
+    ) {
+      return "full";
+    }
+    if (dy <= -halfStepUp || flickUp) {
+      return "half";
+    }
+    return "collapsed";
+  }
+
+  if (currentState === "half") {
+    if (dy <= -halfStepDown || flickUp) {
+      return "full";
+    }
+    if (dy >= halfStepUp || flickDown) {
+      return "collapsed";
+    }
+    return "half";
+  }
+
+  // currentState === "full"
+  if (
+    endOffset >= (bounds.halfY + bounds.collapsedY) / 2 ||
+    (vy > 1.65 && dy > 140)
+  ) {
+    return "collapsed";
+  }
+  if (dy >= halfStepDown || flickDown) {
+    return "half";
+  }
+  return "full";
+}
+
+export function computeSnapDurationMs(
+  distancePx: number,
+  absVelocityPxPerMs: number
+): number {
+  return Math.max(
+    155,
+    Math.min(245, Math.round(170 + distancePx * 0.22 - absVelocityPxPerMs * 35))
+  );
 }
