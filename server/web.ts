@@ -774,6 +774,8 @@ export function createWebApp(
     const trackUri = (c.req.query("trackUri") || "").trim().slice(0, 300) || undefined;
     const trackAuthor = (c.req.query("trackAuthor") || "").trim().slice(0, 200) || undefined;
     const channelUrl = (c.req.query("channelUrl") || "").trim().slice(0, 200) || undefined;
+    const rawBrowseId = (c.req.query("browseId") || "").trim();
+    const browseId = /^UC[A-Za-z0-9_-]{18,32}$/.test(rawBrowseId) ? rawBrowseId : undefined;
 
     const requester = {
       id: session.user.id,
@@ -781,7 +783,7 @@ export function createWebApp(
       avatarUrl: session.user.avatarUrl,
     };
 
-    const seedKey = (channelUrl || trackId || trackUri || "").toLowerCase();
+    const seedKey = (browseId || channelUrl || trackId || trackUri || "").toLowerCase();
     const cacheKey = `${name.toLowerCase()}:${seedKey}:${sort}:${source}`;
 
     try {
@@ -795,6 +797,7 @@ export function createWebApp(
             trackUri,
             trackAuthor,
             channelUrl,
+            browseId,
           }),
         {
           forceRefresh,

@@ -375,14 +375,24 @@ export type EnqueueMode = "end" | "next" | "now" | "replace";
 
 export type ArtistSortMode = "popular" | "recent";
 
+export interface RelatedArtistDTO {
+  name: string;
+  browseId: string;
+  artworkUrl: string | null;
+  subtitle?: string;
+}
+
 export interface ArtistProfileDTO {
   name: string;
   artworkUrl: string | null;
+  browseId?: string | null;
   channelUrl?: string | null;
   channelHandle?: string | null;
+  subtitle?: string | null;
   trackCount: number;
   topSongs: TrackDTO[];
   relatedTracks: TrackDTO[];
+  relatedArtists?: RelatedArtistDTO[];
   sort?: ArtistSortMode;
   source?: SearchSource;
 }

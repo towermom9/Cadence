@@ -155,6 +155,7 @@ export function App() {
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [selectedArtist, setSelectedArtist] = useState("");
   const [selectedArtistTrack, setSelectedArtistTrack] = useState<TrackDTO | null>(null);
+  const [selectedArtistBrowseId, setSelectedArtistBrowseId] = useState<string | null>(null);
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [mobileSheetState, setMobileSheetState] = useState<MobileSheetState>("collapsed");
   const [nowPlayingMounted, setNowPlayingMounted] = useState(false);
@@ -359,7 +360,7 @@ export function App() {
   );
 
   const handleOpenArtist = useCallback(
-    (artistName: string, seedTrack?: TrackDTO | null) => {
+    (artistName: string, seedTrack?: TrackDTO | null, browseId?: string | null) => {
       const clean = artistName.trim();
       if (!clean) return;
       if (activeView !== "artist") {
@@ -368,6 +369,7 @@ export function App() {
       setViewHistory((hist) => pushViewHistory(hist, activeView, "artist"));
       setSelectedArtist(clean);
       setSelectedArtistTrack(seedTrack ?? null);
+      setSelectedArtistBrowseId(browseId ?? null);
       setNowPlayingOpen(false);
       setMobileSheetState("collapsed");
       setActiveView("artist");
@@ -1173,6 +1175,7 @@ export function App() {
                   <ArtistView
                     artistName={selectedArtist}
                     seedTrack={selectedArtistTrack}
+                    browseId={selectedArtistBrowseId}
                     onBack={goBackView}
                     onEnqueue={handleEnqueue}
                     onStartMix={handleStartMix}

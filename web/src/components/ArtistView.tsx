@@ -46,10 +46,15 @@ function formatViewCount(views: number): string {
 interface Props {
   artistName: string;
   seedTrack?: TrackDTO | null;
+  browseId?: string | null;
   onBack: () => void;
   onEnqueue: (tracks: TrackDTO[], mode: EnqueueMode, sourceLabel?: string) => void;
   onStartMix: (track: TrackDTO) => void;
-  onOpenArtist: (artistName: string, seedTrack?: TrackDTO | null) => void;
+  onOpenArtist: (
+    artistName: string,
+    seedTrack?: TrackDTO | null,
+    browseId?: string | null
+  ) => void;
   onOpenSaveModal: (tracks: TrackDTO[]) => void;
   onTrackContextMenu: (e: MouseEvent, track: TrackDTO, ctx?: TrackMenuContext) => void;
 }
@@ -57,6 +62,7 @@ interface Props {
 export function ArtistView({
   artistName,
   seedTrack = null,
+  browseId = null,
   onBack,
   onEnqueue,
   onStartMix,
@@ -79,6 +85,7 @@ export function ArtistView({
   const seedTrackId = seedTrack?.identifier || "";
   const seedTrackUri = seedTrack?.uri || "";
   const seedTrackAuthor = seedTrack?.author || "";
+  const seedBrowseId = browseId || "";
 
   useEffect(() => {
     const clean = artistName.trim();
@@ -90,7 +97,7 @@ export function ArtistView({
       return;
     }
 
-    const artistKey = `${clean.toLowerCase()}::${seedTrackId}`;
+    const artistKey = `${clean.toLowerCase()}::${seedBrowseId || seedTrackId}`;
     const artistChanged = lastArtistKeyRef.current !== artistKey;
     if (artistChanged) {
       lastArtistKeyRef.current = artistKey;
@@ -113,6 +120,7 @@ export function ArtistView({
       sort: sortMode,
       source,
     });
+    if (seedBrowseId) params.set("browseId", seedBrowseId);
     if (seedTrackId) params.set("trackId", seedTrackId);
     if (seedTrackUri) params.set("trackUri", seedTrackUri);
     if (seedTrackAuthor) params.set("trackAuthor", seedTrackAuthor);
@@ -141,7 +149,7 @@ export function ArtistView({
       });
 
     return () => controller.abort();
-  }, [artistName, seedTrackAuthor, seedTrackId, seedTrackUri, sortMode, source]);
+  }, [artistName, seedBrowseId, seedTrackAuthor, seedTrackId, seedTrackUri, sortMode, source]);
 
   const handleShuffle = () => {
     if (!profile || profile.topSongs.length === 0) return;
@@ -254,9 +262,11 @@ export function ArtistView({
                   {profile.name}
                 </h1>
                 <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-zinc-300">
+                  {profile.subtitle && <span>{profile.subtitle}</span>}
+                  {profile.subtitle && <span className="text-zinc-500">•</span>}
                   <span>
                     {profile.topSongs.length}{" "}
-                    {profile.topSongs.length === 1 ? "song" : "songs"} found
+                    {profile.topSongs.length === 1 ? "song" : "songs"}
                   </span>
                   {profile.channelUrl && (
                     <a
@@ -265,7 +275,7 @@ export function ArtistView({
                       rel="noreferrer"
                       className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-medium text-zinc-100 transition hover:bg-white/20"
                     >
-                      <span>{profile.channelHandle || "YouTube Channel"}</span>
+                      <span>{profile.channelHandle || "Channel"}</span>
                       <ExternalLink className="h-3 w-3 opacity-80" />
                     </a>
                   )}
@@ -486,6 +496,46 @@ export function ArtistView({
           </div>
         )}
       </section>
+
+      {/* Fans might also like (Related Artists from YouTube Music artist page) */}
+      {profile.relatedArtists && profile.relatedArtists.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="text-xl font-bold tracking-tight text-white">Fans might also like</h2>
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
+            {profile.relatedArtists.map((rel) => (
+              <button
+                key={rel.browseId}
+                type="button"
+                onClick={() => onOpenArtist(rel.name, null, rel.browseId)}
+                className="group flex flex-col items-center space-y-2 rounded-xl p-2 text-center transition hover:bg-white/[0.05]"
+              >
+                <div className="relative h-28 w-28 overflow-hidden rounded-full bg-[#181818] ring-1 ring-white/10 transition group-hover:ring-white/25">
+                  {rel.artworkUrl ? (
+                    <img
+                      src={`/api/artwork?url=${encodeURIComponent(rel.artworkUrl)}`}
+                      alt={rel.name}
+                      loading="lazy"
+                      className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-2xl font-bold text-zinc-400">
+                      {rel.name.slice(0, 1).toUpperCase()}
+                    </div>
+                  )}
+                </div>
+                <div className="w-full min-w-0">
+                  <p className="truncate text-sm font-semibold text-white group-hover:underline">
+                    {rel.name}
+                  </p>
+                  {rel.subtitle && (
+                    <p className="truncate text-xs text-zinc-400">{rel.subtitle}</p>
+                  )}
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Related / More Tracks */}
       {profile.relatedTracks.length > 0 && (

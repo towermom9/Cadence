@@ -3,6 +3,12 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.2.21] - 2026-11-29
+
+- Reverted the `0.2.19` search-heuristic artist matcher (`doesTrackMatchArtist` / `<artist> - song name` title matching and `"<artist>" - Topic` / `"<artist>" music` video search queries) and replaced it with true **Artist Page** and **YouTube Channel Page** entity resolution.
+- Added native YouTube Music Artist Page browsing in `server/music.ts` (`music.youtube.com/youtubei/v1/next` linked track artist `browseId` extraction, `music.youtube.com/youtubei/v1/search` Artists-only entity resolution when no seed track is present, and `music.youtube.com/youtubei/v1/browse` for the real Artist header, monthly audience / subscriber subtitle, full **Top songs** + **Videos** playlists, and **Fans might also like** related artists) paired with YouTube Channel `/videos` (`Popular` / `Latest`) resolution.
+- Updated `ArtistView` (`web/src/components/ArtistView.tsx`) to display monthly audience / subscriber stats and clickable **Fans might also like** related artist cards that navigate directly by `browseId` to each related artist's real page.
+
 ## [0.2.20] - 2026-11-29
 
 - Fixed Artist pages opening the wrong creator when multiple artists or channels share a name by passing the clicked song's track context (`trackId`, `trackUri`, `trackAuthor`) from every view (`ArtistLinks`, `ContextMenu`, `NowPlayingView`, `PlayerBar`, `HomeView`, `LibraryView`, `ExploreView`, `PlaylistDetailView`, `SearchResultsView`, `TopBar`, `ArtistView`) to `/api/artist`.

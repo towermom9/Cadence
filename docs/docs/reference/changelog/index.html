@@ -68,7 +68,14 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-2-20">v0.2.20 <span class="release-badge">Latest</span> <span class="release-date">2026-11-29</span></h2>
+        <h2 id="v0-2-21">v0.2.21 <span class="release-badge">Latest</span> <span class="release-date">2026-11-29</span></h2>
+        <ul>
+          <li>Reverted the <code>0.2.19</code> search-heuristic artist matcher (<code>doesTrackMatchArtist</code> / <code>&lt;artist&gt; - song name</code> title matching and <code>&quot;&lt;artist&gt;&quot; - Topic</code> / <code>&quot;&lt;artist&gt;&quot; music</code> video search queries) and replaced it with true <strong>Artist Page</strong> and <strong>YouTube Channel Page</strong> entity resolution.</li>
+          <li>Added native YouTube Music Artist Page browsing in <code>server/music.ts</code> (<code>music.youtube.com/youtubei/v1/next</code> linked track artist <code>browseId</code> extraction, <code>music.youtube.com/youtubei/v1/search</code> Artists-only entity resolution when no seed track is present, and <code>music.youtube.com/youtubei/v1/browse</code> for the real Artist header, monthly audience / subscriber subtitle, full <strong>Top songs</strong> + <strong>Videos</strong> playlists, and <strong>Fans might also like</strong> related artists) paired with YouTube Channel <code>/videos</code> (<code>Popular</code> / <code>Latest</code>) resolution.</li>
+          <li>Updated <code>ArtistView</code> (<code>web/src/components/ArtistView.tsx</code>) to display monthly audience / subscriber stats and clickable <strong>Fans might also like</strong> related artist cards that navigate directly by <code>browseId</code> to each related artist's real page.</li>
+        </ul>
+
+        <h2 id="v0-2-20">v0.2.20 <span class="release-date">2026-11-29</span></h2>
         <ul>
           <li>Fixed Artist pages opening the wrong creator when multiple artists or channels share a name by passing the clicked song's track context (<code>trackId</code>, <code>trackUri</code>, <code>trackAuthor</code>) from every view (<code>ArtistLinks</code>, <code>ContextMenu</code>, <code>NowPlayingView</code>, <code>PlayerBar</code>, <code>HomeView</code>, <code>LibraryView</code>, <code>ExploreView</code>, <code>PlaylistDetailView</code>, <code>SearchResultsView</code>, <code>TopBar</code>, <code>ArtistView</code>) to <code>/api/artist</code>.</li>
           <li>Added exact YouTube channel resolution in <code>MusicService.getArtistProfile</code> (resolving the owning YouTube channel via video oEmbed / watch metadata, parsing both modern <code>lockupViewModel</code> and classic channel grids for <strong>Recent</strong> uploads and <strong>Popular</strong> chip continuations, and falling back cleanly on multi-artist collaborations or non-YouTube sources).</li>

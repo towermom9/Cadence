@@ -1,13 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import type { TrackDTO } from "../shared/types";
 import {
-  doesTrackMatchArtist,
   extractChannelPopularContinuationToken,
   extractYouTubeChannelVideos,
   extractYouTubeVideoId,
+  extractYtmArtistPageData,
+  extractYtmNextArtists,
+  extractYtmPlaylistTracks,
   isOfficialMusicVideoTitle,
   matchesTrackBlacklist,
   normalizeYouTubeChannelUrl,
+  parseYouTubeViewCount,
   shouldUseTrackChannelForArtist,
 } from "../server/music";
 
@@ -26,78 +29,219 @@ function makeTrack(overrides: Partial<TrackDTO>): TrackDTO {
   };
 }
 
-describe("server/music matching, YTM video filter & blacklist helpers", () => {
-  test("doesTrackMatchArtist rejects unrelated superstring channels like LimeAndToys or Super Lime for Lime", () => {
-    expect(
-      doesTrackMatchArtist(
-        makeTrack({
-          title: "Color Balls & Sing a Song! | Finger Family Nursery Rhymes",
-          author: "LimeAndToys",
-        }),
-        "Lime"
-      )
-    ).toBe(false);
-
-    expect(
-      doesTrackMatchArtist(
-        makeTrack({
-          title: "Funny hot chocolate pool | Super Lime",
-          author: "LimeAndToys",
-        }),
-        "Lime"
-      )
-    ).toBe(false);
-
-    expect(
-      doesTrackMatchArtist(
-        makeTrack({
-          title: "Sublime Santeria",
-          author: "Sublime",
-        }),
-        "Lime"
-      )
-    ).toBe(false);
+describe("server/music artist page, YTM video filter & blacklist helpers", () => {
+  test("parseYouTubeViewCount parses both views and YouTube Music plays counts", () => {
+    expect(parseYouTubeViewCount("15M plays")).toBe(15_000_000);
+    expect(parseYouTubeViewCount("524K plays")).toBe(524_000);
+    expect(parseYouTubeViewCount("4.3M views")).toBe(4_300_000);
+    expect(parseYouTubeViewCount("92K")).toBe(92_000);
   });
 
-  test("doesTrackMatchArtist accepts exact artist, Topic channels, Official channels, collaborations, and explicit credits", () => {
-    expect(
-      doesTrackMatchArtist(makeTrack({ title: "Babe We're Gonna Love Tonite", author: "Lime" }), "Lime")
-    ).toBe(true);
+  test("extractYtmNextArtists reads linked artist browseIds directly from YTM /next", () => {
+    const nextPayload = {
+      contents: {
+        singleColumnMusicWatchNextResultsRenderer: {
+          tabbedRenderer: {
+            watchNextTabbedResultsRenderer: {
+              tabs: [
+                {
+                  tabRenderer: {
+                    content: {
+                      musicQueueRenderer: {
+                        content: {
+                          playlistPanelRenderer: {
+                            contents: [
+                              {
+                                playlistPanelVideoRenderer: {
+                                  longBylineText: {
+                                    runs: [
+                                      {
+                                        text: "Artist A",
+                                        navigationEndpoint: {
+                                          browseEndpoint: { browseId: "UC1111111111111111111111" },
+                                        },
+                                      },
+                                      { text: " & " },
+                                      {
+                                        text: "Artist B",
+                                        navigationEndpoint: {
+                                          browseEndpoint: { browseId: "UC2222222222222222222222" },
+                                        },
+                                      },
+                                      { text: " • 93K views" },
+                                    ],
+                                  },
+                                },
+                              },
+                            ],
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+    };
+    expect(extractYtmNextArtists(nextPayload)).toEqual([
+      { name: "Artist A", browseId: "UC1111111111111111111111" },
+      { name: "Artist B", browseId: "UC2222222222222222222222" },
+    ]);
+  });
 
-    expect(
-      doesTrackMatchArtist(
-        makeTrack({ title: "Your Love", author: "Lime - Topic" }),
-        "Lime"
-      )
-    ).toBe(true);
+  test("extractYtmArtistPageData and extractYtmPlaylistTracks parse real YTM artist header, songs, and related artists", () => {
+    const artistBrowse = {
+      header: {
+        musicImmersiveHeaderRenderer: {
+          title: { runs: [{ text: "Sample Artist" }] },
+          monthlyListenerCount: { runs: [{ text: "341K monthly audience" }] },
+          thumbnail: {
+            musicThumbnailRenderer: {
+              thumbnail: {
+                thumbnails: [{ url: "https://yt3.googleusercontent.com/artist-img=w544-h544-l90-rj" }],
+              },
+            },
+          },
+        },
+      },
+      contents: {
+        singleColumnBrowseResultsRenderer: {
+          tabs: [
+            {
+              tabRenderer: {
+                content: {
+                  sectionListRenderer: {
+                    contents: [
+                      {
+                        musicShelfRenderer: {
+                          title: { runs: [{ text: "Top songs" }] },
+                          bottomEndpoint: {
+                            browseEndpoint: { browseId: "VLOLAK5uy_sample_top_songs" },
+                          },
+                          contents: [],
+                        },
+                      },
+                      {
+                        musicCarouselShelfRenderer: {
+                          header: {
+                            musicCarouselShelfBasicHeaderRenderer: {
+                              title: { runs: [{ text: "Fans might also like" }] },
+                            },
+                          },
+                          contents: [
+                            {
+                              musicTwoRowItemRenderer: {
+                                title: { runs: [{ text: "Related Creator" }] },
+                                subtitle: { runs: [{ text: "242K monthly audience" }] },
+                                navigationEndpoint: {
+                                  browseEndpoint: { browseId: "UC9999999999999999999999" },
+                                },
+                                thumbnailRenderer: {
+                                  musicThumbnailRenderer: {
+                                    thumbnail: {
+                                      thumbnails: [
+                                        { url: "https://yt3.googleusercontent.com/rel-img=w544-h544" },
+                                      ],
+                                    },
+                                  },
+                                },
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    };
 
-    expect(
-      doesTrackMatchArtist(
-        makeTrack({ title: "Unexpected Lovers", author: "Lime Official" }),
-        "Lime"
-      )
-    ).toBe(true);
+    const page = extractYtmArtistPageData(artistBrowse, "Fallback");
+    expect(page).not.toBeNull();
+    expect(page!.name).toBe("Sample Artist");
+    expect(page!.subtitle).toBe("341K monthly audience");
+    expect(page!.topSongsPlaylistBrowseId).toBe("VLOLAK5uy_sample_top_songs");
+    expect(page!.relatedArtists).toEqual([
+      {
+        name: "Related Creator",
+        browseId: "UC9999999999999999999999",
+        artworkUrl: "https://yt3.googleusercontent.com/rel-img=w544-h544",
+        subtitle: "242K monthly audience",
+      },
+    ]);
 
-    expect(
-      doesTrackMatchArtist(
-        makeTrack({ title: "Collab Song", author: "Lime & LilyPichu" }),
-        "Lime"
-      )
-    ).toBe(true);
+    const playlistBrowse = {
+      contents: {
+        twoColumnBrowseResultsRenderer: {
+          secondaryContents: {
+            sectionListRenderer: {
+              contents: [
+                {
+                  musicPlaylistShelfRenderer: {
+                    contents: [
+                      {
+                        musicResponsiveListItemRenderer: {
+                          playlistItemData: { videoId: "5jbjN0Ai9X4" },
+                          flexColumns: [
+                            {
+                              musicResponsiveListItemFlexColumnRenderer: {
+                                text: { runs: [{ text: "Top Track One" }] },
+                              },
+                            },
+                            {
+                              musicResponsiveListItemFlexColumnRenderer: {
+                                text: { runs: [{ text: "Sample Artist" }] },
+                              },
+                            },
+                            {
+                              musicResponsiveListItemFlexColumnRenderer: {
+                                text: { runs: [{ text: "15M plays" }] },
+                              },
+                            },
+                          ],
+                          fixedColumns: [
+                            {
+                              musicResponsiveListItemFixedColumnRenderer: {
+                                text: { runs: [{ text: "3:18" }] },
+                              },
+                            },
+                          ],
+                          thumbnail: {
+                            musicThumbnailRenderer: {
+                              thumbnail: {
+                                thumbnails: [
+                                  { url: "https://yt3.googleusercontent.com/track-art=w120-h120-l90-rj" },
+                                ],
+                              },
+                            },
+                          },
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+    };
 
-    expect(
-      doesTrackMatchArtist(
-        makeTrack({ title: "Lime - Angel Eyes (Original Mix)", author: "Disco Classics" }),
-        "Lime"
-      )
-    ).toBe(true);
-
-    expect(
-      doesTrackMatchArtist(
-        makeTrack({ title: "Night Drive (feat. Lime)", author: "Synth Artist" }),
-        "Lime"
-      )
-    ).toBe(true);
+    const tracks = extractYtmPlaylistTracks(playlistBrowse, "Sample Artist");
+    expect(tracks.length).toBe(1);
+    expect(tracks[0].identifier).toBe("5jbjN0Ai9X4");
+    expect(tracks[0].title).toBe("Top Track One");
+    expect(tracks[0].author).toBe("Sample Artist");
+    expect(tracks[0].duration).toBe(198_000);
+    expect(tracks[0].viewCount).toBe(15_000_000);
+    expect(tracks[0].sourceName).toBe("youtubemusic");
   });
 
   test("isOfficialMusicVideoTitle detects Official Video / Music Video / MV tags without false positives", () => {

@@ -19,6 +19,7 @@ import type {
   FilterPreset,
   ListenerDTO,
   PlayerStateDTO,
+  RelatedArtistDTO,
   RepeatModeType,
   SearchSource,
   SleepTimerAction,
@@ -91,55 +92,6 @@ export function matchesTrackBlacklist(
   return null;
 }
 
-/**
- * Strict artist matching that prevents substring false positives like "Lime" matching "LimeAndToys"
- * or "Super Lime", while still matching collaborations ("Lime & LilyPichu"), "- Topic", "VEVO",
- * "Artist - Song", and "(feat. Artist)".
- */
-export function doesTrackMatchArtist(
-  dto: Pick<TrackDTO, "title" | "author">,
-  artistName: string
-): boolean {
-  const cleanName = cleanArtistTag(artistName);
-  const needle = cleanName.toLowerCase().trim();
-  if (!needle) return false;
-
-  const escapedNeedle = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const authorClean = cleanArtistTag(dto.author || "").toLowerCase().trim();
-  const artistParts = splitArtists(dto.author || "").map((p) =>
-    cleanArtistTag(p).toLowerCase().trim()
-  );
-
-  if (authorClean === needle || artistParts.includes(needle)) {
-    return true;
-  }
-
-  // Allow official channel suffixes like "Lime Official" or "Lime Music", but NEVER "LimeAndToys" or "Super Lime"
-  const officialSuffixRe = new RegExp(
-    `^${escapedNeedle}(?:\\s+(?:official|music|records|vevo|sound|channel|tv))+$`,
-    "i"
-  );
-  if (officialSuffixRe.test(authorClean)) {
-    return true;
-  }
-
-  const title = (dto.title || "").trim();
-  const titleLeadRe = new RegExp(`^${escapedNeedle}\\s*(?:[-–\\u2014:|]|&|,|x|feat\\.?|ft\\.?)\\s+`, "i");
-  if (needle.length >= 3 && titleLeadRe.test(title)) {
-    return true;
-  }
-
-  const featRe = new RegExp(
-    `\\b(?:feat\\.?|ft\\.?|with)\\s+[^-–\\u2014\\)\\]]*\\b${escapedNeedle}\\b`,
-    "i"
-  );
-  if (featRe.test(title)) {
-    return true;
-  }
-
-  return false;
-}
-
 function isUrl(input: string): boolean {
   return /^https?:\/\/\S+$/i.test(input.trim());
 }
@@ -177,7 +129,7 @@ const YTIMG_PATH_REGEX = /^\/vi(?:_webp)?\/([A-Za-z0-9_-]{11})\/(?:default|mqdef
 
 export function parseYouTubeViewCount(raw: string | undefined | null): number {
   if (!raw) return 0;
-  const cleaned = raw.toLowerCase().replace(/views?|watching/g, "").trim();
+  const cleaned = raw.toLowerCase().replace(/views?|plays?|watching/g, "").trim();
   if (!cleaned || cleaned.includes("no")) return 0;
   const compact = cleaned.match(/^([\d.,]+)\s*([kmb])$/i);
   if (compact) {
@@ -360,9 +312,10 @@ export function shouldUseTrackChannelForArtist(opts: {
   const cleanChannel = cleanArtistTag(opts.channelAuthorName || "").toLowerCase().trim();
   if (cleanChannel) {
     if (cleanChannel === cleanRequested) return true;
-    if (doesTrackMatchArtist({ author: opts.channelAuthorName || "", title: "" }, cleanRequested)) {
-      return true;
-    }
+    const channelParts = splitArtists(opts.channelAuthorName || "").map((p) =>
+      cleanArtistTag(p).toLowerCase().trim()
+    );
+    if (channelParts.includes(cleanRequested)) return true;
   }
 
   const normalizedUrl = normalizeYouTubeChannelUrl(opts.channelUrl);
@@ -806,6 +759,10 @@ async function fetchYouTubeChannelProfile(
     return {
       name: cleanArtistTag(channelName) || channelName,
       artworkUrl: avatarUrl || topSongs[0]?.artworkUrl || null,
+      browseId:
+        typeof (meta as { externalId?: unknown } | undefined)?.externalId === "string"
+          ? ((meta as { externalId?: string }).externalId ?? null)
+          : null,
       channelUrl: canonicalUrl,
       channelHandle,
       trackCount: topSongs.length,
@@ -819,24 +776,687 @@ async function fetchYouTubeChannelProfile(
   }
 }
 
-async function fetchSortedYouTubeSearch(
-  query: string,
-  sort: ArtistSortMode
-): Promise<ParsedYouTubeVideoItem[]> {
-  // YouTube search filter protobufs: CAMSAhAB = Videos sorted by View Count, CAISAhAB = Videos sorted by Upload Date
-  const sp = sort === "recent" ? "CAISAhAB" : "CAMSAhAB";
-  const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&sp=${sp}`;
+const YTM_HEADERS = {
+  "User-Agent": YT_BROWSER_HEADERS["User-Agent"],
+  "Accept-Language": "en-US,en;q=0.9",
+  "Content-Type": "application/json",
+  Origin: "https://music.youtube.com",
+  Referer: "https://music.youtube.com/",
+};
+
+const YTM_CONTEXT = {
+  client: {
+    clientName: "WEB_REMIX",
+    clientVersion: "1.20250101.01.00",
+    hl: "en",
+    gl: "US",
+  },
+};
+
+export interface YtmArtistRef {
+  name: string;
+  browseId: string;
+}
+
+/**
+ * Extracts clickable artist/channel browseIds linked directly to a track from YouTube Music's /next payload.
+ */
+export function extractYtmNextArtists(nextJson: unknown): YtmArtistRef[] {
+  const refs: YtmArtistRef[] = [];
+  const seen = new Set<string>();
+  const root = nextJson as {
+    contents?: {
+      singleColumnMusicWatchNextResultsRenderer?: {
+        tabbedRenderer?: {
+          watchNextTabbedResultsRenderer?: {
+            tabs?: {
+              tabRenderer?: {
+                content?: {
+                  musicQueueRenderer?: {
+                    content?: {
+                      playlistPanelRenderer?: {
+                        contents?: {
+                          playlistPanelVideoRenderer?: {
+                            longBylineText?: { runs?: unknown[] };
+                            shortBylineText?: { runs?: unknown[] };
+                          };
+                        }[];
+                      };
+                    };
+                  };
+                };
+              };
+            }[];
+          };
+        };
+      };
+    };
+  };
+
+  const firstItem =
+    root?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer
+      ?.watchNextTabbedResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.musicQueueRenderer?.content
+      ?.playlistPanelRenderer?.contents?.[0]?.playlistPanelVideoRenderer;
+  const runs = [
+    ...(firstItem?.longBylineText?.runs ?? []),
+    ...(firstItem?.shortBylineText?.runs ?? []),
+  ];
+
+  for (const rawRun of runs) {
+    const run = rawRun as {
+      text?: string;
+      navigationEndpoint?: {
+        browseEndpoint?: {
+          browseId?: string;
+        };
+      };
+    };
+    const browseId = run?.navigationEndpoint?.browseEndpoint?.browseId ?? "";
+    const name = (run?.text ?? "").trim();
+    if (name && /^UC[A-Za-z0-9_-]{18,32}$/.test(browseId) && !seen.has(browseId)) {
+      seen.add(browseId);
+      refs.push({ name, browseId });
+    }
+  }
+  return refs;
+}
+
+async function resolveYouTubeMusicTrackArtists(videoId: string): Promise<YtmArtistRef[]> {
   try {
+    const res = await fetch("https://music.youtube.com/youtubei/v1/next?prettyPrint=false", {
+      method: "POST",
+      signal: AbortSignal.timeout(4500),
+      headers: YTM_HEADERS,
+      body: JSON.stringify({ context: YTM_CONTEXT, videoId }),
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as unknown;
+    return extractYtmNextArtists(json);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Searches YouTube Music's Artists-only entity index (not video search) to resolve an artist's canonical browseId.
+ */
+async function searchYouTubeMusicArtist(artistName: string): Promise<YtmArtistRef | null> {
+  try {
+    const res = await fetch("https://music.youtube.com/youtubei/v1/search?prettyPrint=false", {
+      method: "POST",
+      signal: AbortSignal.timeout(4500),
+      headers: YTM_HEADERS,
+      body: JSON.stringify({
+        context: YTM_CONTEXT,
+        query: artistName,
+        // YouTube Music "Artists" filter protobuf
+        params: "EgWKAQIgAWoKEAkQChADEAUQBA%3D%3D",
+      }),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      contents?: {
+        tabbedSearchResultsRenderer?: {
+          tabs?: {
+            tabRenderer?: {
+              content?: {
+                sectionListRenderer?: {
+                  contents?: {
+                    musicShelfRenderer?: {
+                      contents?: {
+                        musicResponsiveListItemRenderer?: {
+                          navigationEndpoint?: { browseEndpoint?: { browseId?: string } };
+                          flexColumns?: {
+                            musicResponsiveListItemFlexColumnRenderer?: {
+                              text?: { runs?: { text?: string }[] };
+                            };
+                          }[];
+                        };
+                      }[];
+                    };
+                  }[];
+                };
+              };
+            };
+          }[];
+        };
+      };
+    };
+
+    const shelves =
+      json?.contents?.tabbedSearchResultsRenderer?.tabs?.[0]?.tabRenderer?.content
+        ?.sectionListRenderer?.contents ?? [];
+    const candidates: YtmArtistRef[] = [];
+    for (const shelf of shelves) {
+      for (const item of shelf.musicShelfRenderer?.contents ?? []) {
+        const mrl = item.musicResponsiveListItemRenderer;
+        const browseId = mrl?.navigationEndpoint?.browseEndpoint?.browseId ?? "";
+        const name = (
+          mrl?.flexColumns?.[0]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs
+            ?.map((r) => r.text ?? "")
+            .join("") ?? ""
+        ).trim();
+        if (name && /^UC[A-Za-z0-9_-]{18,32}$/.test(browseId)) {
+          candidates.push({ name, browseId });
+        }
+      }
+    }
+    if (candidates.length === 0) return null;
+    const needle = cleanArtistTag(artistName).toLowerCase().trim();
+    const exact = candidates.find(
+      (c) => cleanArtistTag(c.name).toLowerCase().trim() === needle
+    );
+    return exact ?? candidates[0];
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Searches YouTube's Channels-only index (sp=EgIQAg%3D%3D) to resolve an actual channel page URL.
+ */
+async function searchYouTubeChannel(artistName: string): Promise<string | null> {
+  try {
+    const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(
+      artistName
+    )}&sp=EgIQAg%3D%3D&hl=en&gl=US`;
     const res = await fetch(url, {
       signal: AbortSignal.timeout(4500),
       headers: YT_BROWSER_HEADERS,
     });
-    if (!res.ok) return [];
+    if (!res.ok) return null;
     const data = parseYtInitialData(await res.text());
-    if (!data) return [];
-    return extractYouTubeVideoRenderers(data);
+    if (!data) return null;
+
+    const candidates: { title: string; url: string }[] = [];
+    const stack: unknown[] = [data];
+    while (stack.length > 0) {
+      const node = stack.pop();
+      if (!node || typeof node !== "object") continue;
+      if (Array.isArray(node)) {
+        for (let i = node.length - 1; i >= 0; i--) stack.push(node[i]);
+        continue;
+      }
+      const rec = node as Record<string, unknown>;
+      if (rec.channelRenderer && typeof rec.channelRenderer === "object") {
+        const cr = rec.channelRenderer as {
+          channelId?: string;
+          title?: unknown;
+          navigationEndpoint?: { browseEndpoint?: { canonicalBaseUrl?: string } };
+        };
+        const title = readYtText(cr.title).trim();
+        const canonical = cr.navigationEndpoint?.browseEndpoint?.canonicalBaseUrl;
+        const resolved =
+          normalizeYouTubeChannelUrl(canonical ? `https://www.youtube.com${canonical}` : null) ??
+          (cr.channelId && /^UC[A-Za-z0-9_-]{18,32}$/.test(cr.channelId)
+            ? `https://www.youtube.com/channel/${cr.channelId}`
+            : null);
+        if (title && resolved) {
+          candidates.push({ title, url: resolved });
+        }
+        continue;
+      }
+      for (const val of Object.values(rec)) {
+        if (val && typeof val === "object") stack.push(val);
+      }
+    }
+
+    if (candidates.length === 0) return null;
+    const needle = cleanArtistTag(artistName).toLowerCase().trim();
+    const exact = candidates.find(
+      (c) => cleanArtistTag(c.title).toLowerCase().trim() === needle
+    );
+    return (exact ?? candidates[0]).url;
+  } catch {
+    return null;
+  }
+}
+
+function parseYtmResponsiveTrackItem(
+  mrl: Record<string, unknown>,
+  fallbackAuthor: string,
+  requester?: RequesterInfo
+): TrackDTO | null {
+  const playlistItemData = mrl.playlistItemData as { videoId?: string } | undefined;
+  const overlayVid = (
+    (mrl.overlay as Record<string, unknown> | undefined)?.musicItemThumbnailOverlayRenderer as
+      | Record<string, unknown>
+      | undefined
+  )?.content as
+    | {
+        musicPlayButtonRenderer?: {
+          playNavigationEndpoint?: { watchEndpoint?: { videoId?: string } };
+        };
+      }
+    | undefined;
+  const videoId =
+    playlistItemData?.videoId ||
+    overlayVid?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchEndpoint?.videoId ||
+    "";
+  if (!YOUTUBE_ID_REGEX.test(videoId)) return null;
+
+  const flexCols = Array.isArray(mrl.flexColumns) ? mrl.flexColumns : [];
+  const colTexts = flexCols.map((fc) => {
+    const renderer = (fc as { musicResponsiveListItemFlexColumnRenderer?: { text?: unknown } })
+      ?.musicResponsiveListItemFlexColumnRenderer;
+    return readYtText(renderer?.text).trim();
+  });
+
+  const title = colTexts[0] || "";
+  if (!title) return null;
+
+  let author = fallbackAuthor;
+  let viewCount = 0;
+  for (let i = 1; i < colTexts.length; i++) {
+    const col = colTexts[i];
+    if (!col) continue;
+    const segments = col
+      .split(/\s*[•·]\s*/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const seg of segments) {
+      if (/\b(?:plays?|views?)\b/i.test(seg)) {
+        const parsed = parseYouTubeViewCount(seg);
+        if (parsed > 0 && !viewCount) viewCount = parsed;
+      } else if (i === 1 && !/^\d+:\d{2}/.test(seg) && author === fallbackAuthor) {
+        author = seg;
+      }
+    }
+  }
+
+  let durationMs = 0;
+  const fixedCols = Array.isArray(mrl.fixedColumns) ? mrl.fixedColumns : [];
+  for (const fc of fixedCols) {
+    const renderer = (fc as { musicResponsiveListItemFixedColumnRenderer?: { text?: unknown } })
+      ?.musicResponsiveListItemFixedColumnRenderer;
+    const parsed = parseYouTubeDurationMs(readYtText(renderer?.text));
+    if (parsed > 0) {
+      durationMs = parsed;
+      break;
+    }
+  }
+
+  const thumbs = (
+    (mrl.thumbnail as Record<string, unknown> | undefined)?.musicThumbnailRenderer as
+      | { thumbnail?: { thumbnails?: { url?: string }[] } }
+      | undefined
+  )?.thumbnail?.thumbnails;
+  const rawThumb = thumbs?.[thumbs.length - 1]?.url ?? null;
+  const artworkUrl =
+    normalizeArtworkUrl(rawThumb, "youtubemusic", videoId) ??
+    `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+
+  return {
+    encoded: "",
+    identifier: videoId,
+    title,
+    author,
+    duration: durationMs,
+    uri: `https://music.youtube.com/watch?v=${videoId}`,
+    artworkUrl,
+    sourceName: "youtubemusic",
+    isStream: false,
+    viewCount: viewCount > 0 ? viewCount : undefined,
+    requester,
+  };
+}
+
+export interface ParsedYtmArtistPage {
+  name: string;
+  artworkUrl: string | null;
+  subtitle: string | null;
+  topSongsPlaylistBrowseId: string | null;
+  videosPlaylistBrowseId: string | null;
+  inlineSongs: TrackDTO[];
+  inlineVideos: TrackDTO[];
+  relatedArtists: RelatedArtistDTO[];
+}
+
+/**
+ * Parses a YouTube Music Artist /browse JSON response into structured header, songs, videos, and related artists.
+ */
+export function extractYtmArtistPageData(
+  browseJson: unknown,
+  fallbackName: string,
+  requester?: RequesterInfo
+): ParsedYtmArtistPage | null {
+  if (!browseJson || typeof browseJson !== "object") return null;
+  const root = browseJson as {
+    header?: {
+      musicImmersiveHeaderRenderer?: Record<string, unknown>;
+      musicVisualHeaderRenderer?: Record<string, unknown>;
+      musicHeaderRenderer?: Record<string, unknown>;
+    };
+    contents?: {
+      singleColumnBrowseResultsRenderer?: {
+        tabs?: {
+          tabRenderer?: {
+            content?: {
+              sectionListRenderer?: {
+                contents?: Record<string, unknown>[];
+              };
+            };
+          };
+        }[];
+      };
+    };
+  };
+
+  const hdr =
+    root.header?.musicImmersiveHeaderRenderer ??
+    root.header?.musicVisualHeaderRenderer ??
+    root.header?.musicHeaderRenderer;
+  if (!hdr) return null;
+
+  const name = readYtText(hdr.title).trim() || fallbackName;
+  const monthly = readYtText(hdr.monthlyListenerCount).trim();
+  const subs = readYtText(
+    (hdr.subscriptionButton as { subscribeButtonRenderer?: { subscriberCountText?: unknown } } | undefined)
+      ?.subscribeButtonRenderer?.subscriberCountText
+  ).trim();
+  const subtitle = monthly || (subs ? `${subs} subscribers` : null);
+
+  const rawThumb =
+    (
+      (hdr.foregroundThumbnail as Record<string, unknown> | undefined)?.musicThumbnailRenderer as
+        | { thumbnail?: { thumbnails?: { url?: string }[] } }
+        | undefined
+    )?.thumbnail?.thumbnails?.slice(-1)?.[0]?.url ??
+    (
+      (hdr.thumbnail as Record<string, unknown> | undefined)?.musicThumbnailRenderer as
+        | { thumbnail?: { thumbnails?: { url?: string }[] } }
+        | undefined
+    )?.thumbnail?.thumbnails?.slice(-1)?.[0]?.url ??
+    null;
+  const artworkUrl = rawThumb
+    ? rawThumb.startsWith("//")
+      ? `https:${rawThumb}`
+      : rawThumb.replace(/^http:\/\//i, "https://")
+    : null;
+
+  const shelves =
+    root.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content
+      ?.sectionListRenderer?.contents ?? [];
+
+  let topSongsPlaylistBrowseId: string | null = null;
+  let videosPlaylistBrowseId: string | null = null;
+  const inlineSongs: TrackDTO[] = [];
+  const inlineVideos: TrackDTO[] = [];
+  const relatedArtists: RelatedArtistDTO[] = [];
+
+  for (const shelf of shelves) {
+    if (shelf.musicShelfRenderer && typeof shelf.musicShelfRenderer === "object") {
+      const ms = shelf.musicShelfRenderer as {
+        title?: unknown;
+        bottomEndpoint?: { browseEndpoint?: { browseId?: string } };
+        contents?: { musicResponsiveListItemRenderer?: Record<string, unknown> }[];
+      };
+      const shelfTitle = readYtText(ms.title).trim();
+      if (/songs?/i.test(shelfTitle) || inlineSongs.length === 0) {
+        if (ms.bottomEndpoint?.browseEndpoint?.browseId && !topSongsPlaylistBrowseId) {
+          topSongsPlaylistBrowseId = ms.bottomEndpoint.browseEndpoint.browseId;
+        }
+        for (const item of ms.contents ?? []) {
+          if (!item.musicResponsiveListItemRenderer) continue;
+          const dto = parseYtmResponsiveTrackItem(
+            item.musicResponsiveListItemRenderer,
+            name,
+            requester
+          );
+          if (dto) inlineSongs.push(dto);
+        }
+      }
+      continue;
+    }
+
+    if (shelf.musicCarouselShelfRenderer && typeof shelf.musicCarouselShelfRenderer === "object") {
+      const mcs = shelf.musicCarouselShelfRenderer as {
+        header?: {
+          musicCarouselShelfBasicHeaderRenderer?: {
+            title?: unknown;
+            moreContentButton?: {
+              buttonRenderer?: {
+                navigationEndpoint?: { browseEndpoint?: { browseId?: string } };
+              };
+            };
+          };
+        };
+        contents?: { musicTwoRowItemRenderer?: Record<string, unknown> }[];
+      };
+      const headerRenderer = mcs.header?.musicCarouselShelfBasicHeaderRenderer;
+      const shelfTitle = readYtText(headerRenderer?.title).trim();
+      const moreBrowseId =
+        headerRenderer?.moreContentButton?.buttonRenderer?.navigationEndpoint?.browseEndpoint
+          ?.browseId ?? null;
+
+      if (/^videos$/i.test(shelfTitle)) {
+        if (moreBrowseId) videosPlaylistBrowseId = moreBrowseId;
+        for (const item of mcs.contents ?? []) {
+          const mtr = item.musicTwoRowItemRenderer as
+            | {
+                title?: unknown;
+                subtitle?: unknown;
+                navigationEndpoint?: { watchEndpoint?: { videoId?: string } };
+                thumbnailRenderer?: {
+                  musicThumbnailRenderer?: { thumbnail?: { thumbnails?: { url?: string }[] } };
+                };
+              }
+            | undefined;
+          const videoId = mtr?.navigationEndpoint?.watchEndpoint?.videoId ?? "";
+          const title = readYtText(mtr?.title).trim();
+          if (!YOUTUBE_ID_REGEX.test(videoId) || !title) continue;
+          const subText = readYtText(mtr?.subtitle).trim();
+          const viewMatch = subText.match(/([\d.,]+\s*[KMB]?\s*views?)/i);
+          const viewCount = parseYouTubeViewCount(viewMatch?.[1]);
+          inlineVideos.push({
+            encoded: "",
+            identifier: videoId,
+            title,
+            author: name,
+            duration: 0,
+            uri: `https://www.youtube.com/watch?v=${videoId}`,
+            artworkUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+            sourceName: "youtube",
+            isStream: false,
+            viewCount: viewCount > 0 ? viewCount : undefined,
+            requester,
+          });
+        }
+      } else if (/fans might also like|similar artists|related/i.test(shelfTitle)) {
+        for (const item of mcs.contents ?? []) {
+          const mtr = item.musicTwoRowItemRenderer as
+            | {
+                title?: unknown;
+                subtitle?: unknown;
+                navigationEndpoint?: { browseEndpoint?: { browseId?: string } };
+                thumbnailRenderer?: {
+                  musicThumbnailRenderer?: { thumbnail?: { thumbnails?: { url?: string }[] } };
+                };
+              }
+            | undefined;
+          const browseId = mtr?.navigationEndpoint?.browseEndpoint?.browseId ?? "";
+          const relName = readYtText(mtr?.title).trim();
+          if (!relName || !/^UC[A-Za-z0-9_-]{18,32}$/.test(browseId)) continue;
+          const thumb =
+            mtr?.thumbnailRenderer?.musicThumbnailRenderer?.thumbnail?.thumbnails?.slice(-1)?.[0]
+              ?.url ?? null;
+          relatedArtists.push({
+            name: relName,
+            browseId,
+            artworkUrl: thumb ? thumb.replace(/^http:\/\//i, "https://") : null,
+            subtitle: readYtText(mtr?.subtitle).trim() || undefined,
+          });
+        }
+      }
+    }
+  }
+
+  return {
+    name,
+    artworkUrl,
+    subtitle,
+    topSongsPlaylistBrowseId,
+    videosPlaylistBrowseId,
+    inlineSongs,
+    inlineVideos,
+    relatedArtists: relatedArtists.slice(0, 12),
+  };
+}
+
+/**
+ * Extracts all tracks from a YouTube Music playlist /browse response (e.g. an artist's Top Songs VLOLAK playlist).
+ */
+export function extractYtmPlaylistTracks(
+  playlistJson: unknown,
+  fallbackAuthor: string,
+  requester?: RequesterInfo
+): TrackDTO[] {
+  if (!playlistJson || typeof playlistJson !== "object") return [];
+  const root = playlistJson as {
+    contents?: {
+      twoColumnBrowseResultsRenderer?: {
+        secondaryContents?: {
+          sectionListRenderer?: {
+            contents?: {
+              musicPlaylistShelfRenderer?: {
+                contents?: { musicResponsiveListItemRenderer?: Record<string, unknown> }[];
+              };
+            }[];
+          };
+        };
+      };
+      singleColumnBrowseResultsRenderer?: {
+        tabs?: {
+          tabRenderer?: {
+            content?: {
+              sectionListRenderer?: {
+                contents?: {
+                  musicPlaylistShelfRenderer?: {
+                    contents?: { musicResponsiveListItemRenderer?: Record<string, unknown> }[];
+                  };
+                }[];
+              };
+            };
+          };
+        }[];
+      };
+    };
+  };
+
+  const shelves = [
+    ...(root.contents?.twoColumnBrowseResultsRenderer?.secondaryContents?.sectionListRenderer
+      ?.contents ?? []),
+    ...(root.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content
+      ?.sectionListRenderer?.contents ?? []),
+  ];
+
+  const tracks: TrackDTO[] = [];
+  const seen = new Set<string>();
+  for (const shelf of shelves) {
+    for (const item of shelf.musicPlaylistShelfRenderer?.contents ?? []) {
+      if (!item.musicResponsiveListItemRenderer) continue;
+      const dto = parseYtmResponsiveTrackItem(
+        item.musicResponsiveListItemRenderer,
+        fallbackAuthor,
+        requester
+      );
+      if (dto && !seen.has(dto.identifier)) {
+        seen.add(dto.identifier);
+        tracks.push(dto);
+      }
+    }
+  }
+  return tracks;
+}
+
+async function fetchYtmPlaylistBrowse(
+  playlistBrowseId: string,
+  fallbackAuthor: string,
+  requester?: RequesterInfo
+): Promise<TrackDTO[]> {
+  try {
+    const res = await fetch("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false", {
+      method: "POST",
+      signal: AbortSignal.timeout(5000),
+      headers: YTM_HEADERS,
+      body: JSON.stringify({ context: YTM_CONTEXT, browseId: playlistBrowseId }),
+    });
+    if (!res.ok) return [];
+    return extractYtmPlaylistTracks(await res.json(), fallbackAuthor, requester);
   } catch {
     return [];
+  }
+}
+
+async function fetchYouTubeMusicArtistProfile(
+  browseId: string,
+  fallbackName: string,
+  sort: ArtistSortMode,
+  source: SearchSource,
+  requester?: RequesterInfo,
+  channelMeta?: { channelUrl?: string | null; channelHandle?: string | null }
+): Promise<ArtistProfileDTO | null> {
+  try {
+    const res = await fetch("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false", {
+      method: "POST",
+      signal: AbortSignal.timeout(5000),
+      headers: YTM_HEADERS,
+      body: JSON.stringify({ context: YTM_CONTEXT, browseId }),
+    });
+    if (!res.ok) return null;
+    const parsed = extractYtmArtistPageData(await res.json(), fallbackName, requester);
+    if (!parsed) return null;
+
+    const [fullSongs, fullVideos] = await Promise.all([
+      parsed.topSongsPlaylistBrowseId
+        ? fetchYtmPlaylistBrowse(parsed.topSongsPlaylistBrowseId, parsed.name, requester)
+        : Promise.resolve<TrackDTO[]>([]),
+      source === "auto" && parsed.videosPlaylistBrowseId
+        ? fetchYtmPlaylistBrowse(parsed.videosPlaylistBrowseId, parsed.name, requester)
+        : Promise.resolve<TrackDTO[]>([]),
+    ]);
+
+    const seen = new Set<string>();
+    const combined: TrackDTO[] = [];
+    const primaryList = fullSongs.length > 0 ? fullSongs : parsed.inlineSongs;
+    for (const t of primaryList) {
+      if (seen.has(t.identifier)) continue;
+      seen.add(t.identifier);
+      combined.push(t);
+    }
+
+    // Append artist's official Videos playlist entries on Auto if not already in Top Songs
+    if (source === "auto") {
+      const videoList = fullVideos.length > 0 ? fullVideos : parsed.inlineVideos;
+      for (const v of videoList) {
+        if (seen.has(v.identifier)) continue;
+        seen.add(v.identifier);
+        combined.push(v);
+      }
+    }
+
+    if (combined.length === 0) return null;
+
+    const resolvedChannelUrl =
+      channelMeta?.channelUrl ?? `https://music.youtube.com/channel/${browseId}`;
+    const handleMatch = channelMeta?.channelUrl?.match(/\/(@[^/]+)$/);
+
+    return {
+      name: cleanArtistTag(parsed.name) || parsed.name,
+      artworkUrl: parsed.artworkUrl || combined[0]?.artworkUrl || null,
+      browseId,
+      channelUrl: resolvedChannelUrl,
+      channelHandle: channelMeta?.channelHandle ?? handleMatch?.[1] ?? null,
+      subtitle: parsed.subtitle,
+      trackCount: combined.length,
+      topSongs: combined.slice(0, 60),
+      relatedTracks: [],
+      relatedArtists: parsed.relatedArtists,
+      sort,
+      source,
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -1757,6 +2377,7 @@ export class MusicService {
       trackUri?: string;
       trackAuthor?: string;
       channelUrl?: string;
+      browseId?: string;
     }
   ): Promise<ArtistProfileDTO> {
     const cleanName = cleanArtistTag(artistName);
@@ -1767,43 +2388,182 @@ export class MusicService {
     const sort: ArtistSortMode = options?.sort === "recent" ? "recent" : "popular";
     const source: SearchSource = options?.source ?? "auto";
     const currentYear = new Date().getFullYear();
-    const prevYear = currentYear - 1;
 
-    // 1. Exact YouTube channel resolution from the song the user clicked (no ambiguous text guessing)
+    // 1. Resolve the ACTUAL Artist Page / YouTube Channel entity (never plain video search)
     if (source === "auto" || source === "ytsearch" || source === "ytmsearch") {
+      let ytmBrowseId =
+        options?.browseId && /^UC[A-Za-z0-9_-]{18,32}$/.test(options.browseId)
+          ? options.browseId
+          : null;
       let targetChannelUrl = normalizeYouTubeChannelUrl(options?.channelUrl);
+      const needle = cleanName.toLowerCase().trim();
 
-      if (!targetChannelUrl) {
+      // 1a. If opened from a song, read the exact artist/channel linked to that video directly
+      if (!ytmBrowseId && !targetChannelUrl) {
         const videoId = extractYouTubeVideoId(options?.trackId, options?.trackUri);
         if (videoId) {
-          const resolved = await resolveYouTubeVideoChannel(videoId);
+          const [ytmArtists, ytChannel] = await Promise.all([
+            resolveYouTubeMusicTrackArtists(videoId),
+            resolveYouTubeVideoChannel(videoId),
+          ]);
+
+          if (ytmArtists.length > 0) {
+            const exactRef = ytmArtists.find(
+              (a) => cleanArtistTag(a.name).toLowerCase().trim() === needle
+            );
+            if (exactRef) {
+              ytmBrowseId = exactRef.browseId;
+            } else if (
+              ytmArtists.length === 1 &&
+              (!options?.trackAuthor ||
+                (splitArtists(options.trackAuthor).length <= 1 &&
+                  cleanArtistTag(options.trackAuthor).toLowerCase().trim() === needle))
+            ) {
+              ytmBrowseId = ytmArtists[0].browseId;
+            }
+          }
+
           if (
-            resolved &&
+            ytChannel &&
             shouldUseTrackChannelForArtist({
               requestedArtist: cleanName,
               trackAuthor: options?.trackAuthor,
-              channelAuthorName: resolved.authorName,
-              channelUrl: resolved.channelUrl,
+              channelAuthorName: ytChannel.authorName,
+              channelUrl: ytChannel.channelUrl,
             })
           ) {
-            targetChannelUrl = resolved.channelUrl;
+            targetChannelUrl = ytChannel.channelUrl;
           }
         }
       }
 
-      if (targetChannelUrl) {
-        const channelProfile = await fetchYouTubeChannelProfile(
-          targetChannelUrl,
-          cleanName,
-          sort,
-          source,
-          requester
-        );
-        if (channelProfile && channelProfile.topSongs.length > 0) {
-          return channelProfile;
+      // 1b. If opened without a seed track (e.g. Wrapped or a collaborator without a direct link),
+      //     resolve the canonical Artist entity on YouTube Music (or Channel entity on YouTube)
+      if (!ytmBrowseId && (source === "auto" || source === "ytmsearch")) {
+        const artistEntity = await searchYouTubeMusicArtist(cleanName);
+        if (artistEntity) {
+          ytmBrowseId = artistEntity.browseId;
+        }
+      }
+      if (!targetChannelUrl && source === "ytsearch") {
+        targetChannelUrl =
+          (await searchYouTubeChannel(cleanName)) ??
+          (ytmBrowseId ? `https://www.youtube.com/channel/${ytmBrowseId}` : null);
+      }
+
+      // 1c. Fetch the actual Channel / Artist Page
+      if (source === "ytsearch") {
+        const urlToLoad =
+          targetChannelUrl ??
+          (ytmBrowseId ? `https://www.youtube.com/channel/${ytmBrowseId}` : null);
+        if (urlToLoad) {
+          const channelProfile = await fetchYouTubeChannelProfile(
+            urlToLoad,
+            cleanName,
+            sort,
+            source,
+            requester
+          );
+          if (channelProfile && channelProfile.topSongs.length > 0) {
+            return channelProfile;
+          }
+        }
+      } else if (source === "ytmsearch") {
+        if (ytmBrowseId) {
+          const ytmProfile = await fetchYouTubeMusicArtistProfile(
+            ytmBrowseId,
+            cleanName,
+            sort,
+            source,
+            requester,
+            { channelUrl: targetChannelUrl }
+          );
+          if (ytmProfile && ytmProfile.topSongs.length > 0) {
+            return ytmProfile;
+          }
+        }
+        if (targetChannelUrl) {
+          const channelProfile = await fetchYouTubeChannelProfile(
+            targetChannelUrl,
+            cleanName,
+            sort,
+            source,
+            requester
+          );
+          if (channelProfile && channelProfile.topSongs.length > 0) {
+            return channelProfile;
+          }
+        }
+      } else {
+        // source === "auto": combine the best of the actual YouTube Channel & YouTube Music Artist Page
+        if (sort === "recent" && targetChannelUrl) {
+          const [channelProfile, ytmProfile] = await Promise.all([
+            fetchYouTubeChannelProfile(targetChannelUrl, cleanName, "recent", "auto", requester),
+            ytmBrowseId
+              ? fetchYouTubeMusicArtistProfile(ytmBrowseId, cleanName, "popular", "auto", requester, {
+                  channelUrl: targetChannelUrl,
+                })
+              : Promise.resolve(null),
+          ]);
+          if (channelProfile && channelProfile.topSongs.length > 0) {
+            return {
+              ...channelProfile,
+              browseId: ytmBrowseId ?? channelProfile.browseId ?? null,
+              subtitle: ytmProfile?.subtitle ?? channelProfile.subtitle ?? null,
+              relatedArtists: ytmProfile?.relatedArtists ?? [],
+            };
+          }
+          if (ytmProfile && ytmProfile.topSongs.length > 0) {
+            return ytmProfile;
+          }
+        } else {
+          if (ytmBrowseId) {
+            const ytmProfile = await fetchYouTubeMusicArtistProfile(
+              ytmBrowseId,
+              cleanName,
+              sort,
+              "auto",
+              requester,
+              { channelUrl: targetChannelUrl }
+            );
+            if (ytmProfile && ytmProfile.topSongs.length > 0) {
+              return ytmProfile;
+            }
+          }
+          if (targetChannelUrl) {
+            const channelProfile = await fetchYouTubeChannelProfile(
+              targetChannelUrl,
+              cleanName,
+              sort,
+              "auto",
+              requester
+            );
+            if (channelProfile && channelProfile.topSongs.length > 0) {
+              return channelProfile;
+            }
+          }
         }
       }
     }
+
+    // 2. External non-YouTube providers (Spotify / SoundCloud / Deezer) or offline fallback
+    const node = this.getConnectedNode();
+    const effectivePlatform: SearchPlatform =
+      source === "auto" ? "ytmsearch" : (source as SearchPlatform);
+    const searchSpecs: { query: string; source: SearchPlatform }[] =
+      sort === "recent"
+        ? [
+            { query: `${cleanName} ${currentYear}`, source: effectivePlatform },
+            { query: cleanName, source: effectivePlatform },
+          ]
+        : [
+            { query: cleanName, source: effectivePlatform },
+            { query: `${cleanName} top songs`, source: effectivePlatform },
+          ];
+
+    const searches = await Promise.allSettled(
+      searchSpecs.map((spec) => node.search(spec, requester))
+    );
 
     const normalizeTitleKey = (title: string, duration: number) => {
       const stripped = title
@@ -1815,114 +2575,14 @@ export class MusicService {
       return `${stripped}:${Math.round(duration / 3000)}`;
     };
 
-    const isArtistMatch = (dto: Pick<TrackDTO, "title" | "author">) =>
-      doesTrackMatchArtist(dto, cleanName);
-
-    // For YouTube / Auto / YT Music, use YouTube's true View Count (Popular) and Upload Date (Recent) sort params
-    // Note: Official Videos / Music Videos are intentionally preserved in Artist Popular songs even when ytmHideMusicVideos is enabled.
-    if (source === "auto" || source === "ytsearch" || source === "ytmsearch") {
-      const ytQueries =
-        sort === "recent"
-          ? [`"${cleanName}" - Topic`, `"${cleanName}" official audio`, `"${cleanName}" music`]
-          : [`"${cleanName}" - Topic`, `"${cleanName}" music`, `"${cleanName}" official`];
-      const ytResults = await Promise.all(
-        ytQueries.map((q) => fetchSortedYouTubeSearch(q, sort))
-      );
-
-      const ytExact: TrackDTO[] = [];
-      const ytFallback: TrackDTO[] = [];
-      const seenYtIds = new Set<string>();
-      const seenYtTitleDur = new Set<string>();
-
-      for (const batch of ytResults) {
-        for (const item of batch) {
-          if (seenYtIds.has(item.videoId)) continue;
-          // Skip very short clips (<35s) and long multi-hour compilations (>20m)
-          if (item.durationMs < 35_000 || item.durationMs > 20 * 60_000) continue;
-          seenYtIds.add(item.videoId);
-
-          const titleDurKey = normalizeTitleKey(item.title, item.durationMs);
-          if (titleDurKey && seenYtTitleDur.has(titleDurKey)) continue;
-          if (titleDurKey) seenYtTitleDur.add(titleDurKey);
-
-          const dto: TrackDTO = {
-            encoded: "",
-            identifier: item.videoId,
-            title: item.title,
-            author: item.author,
-            duration: item.durationMs,
-            uri: `https://www.youtube.com/watch?v=${item.videoId}`,
-            artworkUrl: `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg`,
-            sourceName: source === "ytmsearch" ? "youtubemusic" : "youtube",
-            isStream: false,
-            viewCount: item.viewCount > 0 ? item.viewCount : undefined,
-            publishedText: item.publishedText,
-            requester,
-          };
-
-          if (isArtistMatch(dto)) {
-            ytExact.push(dto);
-          } else {
-            ytFallback.push(dto);
-          }
-        }
-      }
-
-      if (sort === "popular") {
-        ytExact.sort((a, b) => (b.viewCount ?? 0) - (a.viewCount ?? 0));
-        ytFallback.sort((a, b) => (b.viewCount ?? 0) - (a.viewCount ?? 0));
-      }
-
-      if (ytExact.length >= 4) {
-        const topSongs = ytExact.slice(0, 60);
-        const usedIds = new Set(topSongs.map((t) => t.identifier));
-        const relatedTracks = ytFallback
-          .filter((t) => !usedIds.has(t.identifier))
-          .slice(0, 18);
-        return {
-          name: cleanName,
-          artworkUrl: topSongs[0]?.artworkUrl ?? null,
-          trackCount: topSongs.length,
-          topSongs,
-          relatedTracks,
-          sort,
-          source,
-        };
-      }
-    }
-
-    const node = this.getConnectedNode();
-    const searchSpecs: { query: string; source: SearchPlatform }[] =
-      source === "auto"
-        ? sort === "recent"
-          ? [
-              { query: `${cleanName} new songs ${currentYear}`, source: "ytmsearch" },
-              { query: `${cleanName} latest release`, source: "ytmsearch" },
-              { query: `${cleanName} new music ${currentYear}`, source: "ytsearch" },
-              { query: `${cleanName} ${prevYear} ${currentYear} official`, source: "ytsearch" },
-            ]
-          : [
-              { query: cleanName, source: "ytmsearch" },
-              { query: `${cleanName} top songs`, source: "ytmsearch" },
-              { query: `${cleanName} - Topic`, source: "ytsearch" },
-              { query: `${cleanName} official music`, source: "ytsearch" },
-            ]
-        : sort === "recent"
-          ? [
-              { query: `${cleanName} new ${currentYear}`, source: source as SearchPlatform },
-              { query: `${cleanName} latest release`, source: source as SearchPlatform },
-              { query: `${cleanName} new songs`, source: source as SearchPlatform },
-              { query: cleanName, source: source as SearchPlatform },
-            ]
-          : [
-              { query: cleanName, source: source as SearchPlatform },
-              { query: `${cleanName} top songs`, source: source as SearchPlatform },
-              { query: `${cleanName} hits`, source: source as SearchPlatform },
-            ];
-
-    const searches = await Promise.allSettled(
-      searchSpecs.map((spec) => node.search(spec, requester))
-    );
+    const needle = cleanName.toLowerCase().trim();
+    const matchesAuthorOnly = (dto: Pick<TrackDTO, "author">) => {
+      const authorClean = cleanArtistTag(dto.author || "").toLowerCase().trim();
+      if (authorClean === needle) return true;
+      return splitArtists(dto.author || "")
+        .map((p) => cleanArtistTag(p).toLowerCase().trim())
+        .includes(needle);
+    };
 
     const exactMatches: TrackDTO[] = [];
     const fallbackTracks: TrackDTO[] = [];
@@ -1941,7 +2601,7 @@ export class MusicService {
         if (titleDurKey && seenTitleDur.has(titleDurKey)) continue;
         if (titleDurKey) seenTitleDur.add(titleDurKey);
 
-        if (isArtistMatch(dto)) {
+        if (matchesAuthorOnly(dto)) {
           exactMatches.push(dto);
         } else {
           fallbackTracks.push(dto);
@@ -1950,9 +2610,7 @@ export class MusicService {
     }
 
     const topSongs =
-      exactMatches.length >= 4
-        ? exactMatches.slice(0, 60)
-        : [...exactMatches, ...fallbackTracks].slice(0, 60);
+      exactMatches.length > 0 ? exactMatches.slice(0, 60) : fallbackTracks.slice(0, 60);
     const usedIds = new Set(topSongs.map((t) => t.identifier));
     const relatedTracks = fallbackTracks
       .filter((t) => !usedIds.has(t.identifier))
