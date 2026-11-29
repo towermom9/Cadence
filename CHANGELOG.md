@@ -3,6 +3,11 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.2.16] - 2026-11-29
+
+- Enabled global mobile touch long-press (`useGlobalLongPress`) across the entire dashboard so holding any track, playlist, card, search result, history entry, sidebar playlist, mobile mini-player bar, or mobile Now Playing cover art behaves just like desktop right-click and opens Cadence's action sheet using your configured **Long-Press Detector Delay** (`200ms - 1200ms`).
+- Preserved queue row swipe-to-remove and drag-handle coordination without double-firing, suppressed trailing tap clicks and native browser image callouts after long-press, and added unit tests (`tests/longPress.test.ts`).
+
 ## [0.2.15] - 2026-11-29
 
 - Fixed the **Current song** jump button flickering and disappearing after scrolling stops by switching to `IntersectionObserver`, keeping the button mounted with CSS transitions, removing `content-visibility: auto` from queue rows, and preventing viewport height resizes from re-triggering auto-scroll.

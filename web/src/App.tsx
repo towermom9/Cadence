@@ -30,6 +30,7 @@ import { Sidebar, type MainView } from "./components/Sidebar";
 import { ToastStack } from "./components/ToastStack";
 import { TopBar } from "./components/TopBar";
 import { useCadenceSocket } from "./hooks/useCadenceSocket";
+import { useGlobalLongPress } from "./hooks/useGlobalLongPress";
 import { I18nProvider, useI18n } from "./i18n";
 import {
   computeBackDepth,
@@ -226,6 +227,7 @@ export function App() {
   }, [loadSession]);
 
   const socket = useCadenceSocket(Boolean(user), initialPreferences);
+  useGlobalLongPress(socket.preferences.longPressMs, Boolean(user));
 
   // Auto-select saved/mutual guild with the bot if server didn't preselect one
   useEffect(() => {

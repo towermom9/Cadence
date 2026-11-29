@@ -68,7 +68,13 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-2-15">v0.2.15 <span class="release-badge">Latest</span> <span class="release-date">2026-11-29</span></h2>
+        <h2 id="v0-2-16">v0.2.16 <span class="release-badge">Latest</span> <span class="release-date">2026-11-29</span></h2>
+        <ul>
+          <li>Enabled global mobile touch long-press (<code>useGlobalLongPress</code>) across the entire dashboard so holding any track, playlist, card, search result, history entry, sidebar playlist, mobile mini-player bar, or mobile Now Playing cover art behaves just like desktop right-click and opens Cadence's action sheet using your configured <strong>Long-Press Detector Delay</strong> (<code>200ms - 1200ms</code>).</li>
+          <li>Preserved queue row swipe-to-remove and drag-handle coordination without double-firing, suppressed trailing tap clicks and native browser image callouts after long-press, and added unit tests (<code>tests/longPress.test.ts</code>).</li>
+        </ul>
+
+        <h2 id="v0-2-15">v0.2.15 <span class="release-date">2026-11-29</span></h2>
         <ul>
           <li>Fixed the <strong>Current song</strong> jump button flickering and disappearing after scrolling stops by switching to <code>IntersectionObserver</code>, keeping the button mounted with CSS transitions, removing <code>content-visibility: auto</code> from queue rows, and preventing viewport height resizes from re-triggering auto-scroll.</li>
           <li>Updated <strong>Save</strong> queue (both the web Now Playing view and Discord <code>/playlist savequeue</code>) to save the entire manual queue timeline in chronological order (previous tracks, current track, and upcoming manual tracks) while excluding Autoplay recommendations and live streams.</li>

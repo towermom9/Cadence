@@ -375,3 +375,9 @@ body,
   content-visibility: auto;
   contain-intrinsic-size: auto 56px;
 }
+
+@media (pointer: coarse) {
+  img {
+    -webkit-touch-callout: none;
+  }
+}

@@ -1931,6 +1931,10 @@ export function NowPlayingView({
 
         {/* Mobile Artwork Drag / Dismiss Gesture Capture Zone (rendered behind morph art on collapsed) */}
         <div
+          onContextMenu={(e) => {
+            if (!current) return;
+            onTrackContextMenu(e, current, { isCurrent: true });
+          }}
           onTouchStart={(e) => {
             if (
               typeof window !== "undefined" &&

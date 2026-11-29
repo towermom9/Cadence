@@ -407,6 +407,10 @@ export const PlayerBar = memo(function PlayerBar({
         <button
           type="button"
           onClick={onToggleDrawer}
+          onContextMenu={(e) => {
+            if (!track) return;
+            onTrackContextMenu(e, track, { isCurrent: true });
+          }}
           className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
         >
           <TrackArtwork

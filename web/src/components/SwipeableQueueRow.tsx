@@ -225,6 +225,7 @@ export function SwipeableQueueRow({
   return (
     <div
       ref={containerRef}
+      data-swipe-longpress="true"
       style={{ WebkitTouchCallout: "none" }}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
