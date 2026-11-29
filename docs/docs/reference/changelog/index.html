@@ -68,7 +68,18 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-2-16">v0.2.16 <span class="release-badge">Latest</span> <span class="release-date">2026-11-29</span></h2>
+        <h2 id="v0-2-17">v0.2.17 <span class="release-badge">Latest</span> <span class="release-date">2026-11-29</span></h2>
+        <ul>
+          <li>Added per-server <strong>Community Playlists</strong> (<code>guild_playlists</code> table, real-time WebSocket sync, <strong>Library -&gt; Community</strong> tab, and <strong>Save to playlist</strong> modal support) where members of a Discord server can collaborate on shared playlists and see contributor attribution (<code>Added by &lt;username&gt;</code>) on every track.</li>
+          <li>Added a <strong>Sleep Timer</strong> across Discord (<code>/sleeptimer</code> slash command + <code>?sleeptimer</code>/<code>?sleep</code> prefix command) and the web dashboard (PlayerBar popover + Mobile Now Playing controls) supporting countdown durations (<code>1 - 480</code> min) or <strong>End of current song</strong>, with selectable <strong>Pause</strong> or <strong>Disconnect</strong> actions and live countdown badges.</li>
+          <li>Fixed <strong>Artist</strong> view <strong>Popular</strong> (most watched) and <strong>Recent</strong> (upload date) sorting by querying YouTube search directly with view-count (<code>sp=CAMSAhAB</code>) and upload-date (<code>sp=CAISAhAB</code>) sort parameters and displaying formatted view counts and publish dates on artist tracks.</li>
+          <li>Expanded localization coverage across all 6 supported languages (<code>en</code>, <code>es</code>, <code>ja</code>, <code>id</code>, <code>de</code>, <code>fr</code>) from 46 to 96 keys in <code>shared/i18n/locales/</code>, wiring translated strings into PlayerBar, Now Playing, Library, Community Playlists, Playlist Detail, Save to Playlist modal, and Artist views.</li>
+          <li>Fixed the GitHub Pages documentation site's right-side <strong>On this page</strong> table of contents (<code>docs/assets/site.js</code>) so bottom headings highlight accurately when scrolled to the bottom of a page and active TOC links stay scrolled into view.</li>
+          <li>Fixed wrong/unrelated track thumbnails (<code>TrackArtwork.tsx</code>, <code>server/music.ts</code>) by restricting YouTube video ID fallback strictly to genuine YouTube / YT Music tracks and resetting artwork candidate indices synchronously whenever the active track changes.</li>
+          <li>Fixed Discord <code>/play</code> autocomplete &quot;Loading options failed&quot; timeouts and &quot;Command is outdated&quot; prompts after restarts by adding a 60s autocomplete cache with tight timeout guards + guaranteed fallback option, and skipping redundant global <code>commands.set()</code> overwrites when live command schemas already match.</li>
+        </ul>
+
+        <h2 id="v0-2-16">v0.2.16 <span class="release-date">2026-11-29</span></h2>
         <ul>
           <li>Enabled global mobile touch long-press (<code>useGlobalLongPress</code>) across the entire dashboard so holding any track, playlist, card, search result, history entry, sidebar playlist, mobile mini-player bar, or mobile Now Playing cover art behaves just like desktop right-click and opens Cadence's action sheet using your configured <strong>Long-Press Detector Delay</strong> (<code>200ms - 1200ms</code>).</li>
           <li>Preserved queue row swipe-to-remove and drag-handle coordination without double-firing, suppressed trailing tap clicks and native browser image callouts after long-press, and added unit tests (<code>tests/longPress.test.ts</code>).</li>

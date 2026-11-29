@@ -19,6 +19,7 @@ import {
   ListPlus,
   Loader2,
   MessageSquareText,
+  Moon,
   MoreVertical,
   Pause,
   PhoneOff,
@@ -48,11 +49,14 @@ import type {
   LyricsDTO,
   PlayerStateDTO,
   RepeatModeType,
+  SleepTimerAction,
+  SleepTimerMode,
   TrackDTO,
   UserPreferencesDTO,
 } from "@shared/types";
 import type { PlaybackAnchor } from "../hooks/useCadenceSocket";
 import { useVolumeControl } from "../hooks/useVolumeControl";
+import { useI18n } from "../i18n";
 import { formatMs, sourceLabel } from "../utils/format";
 import { parseSyncedLyrics, stripInlineTags, type SyncedLine } from "../utils/lrc";
 import {
@@ -520,6 +524,7 @@ interface Props {
   onPrevious: () => void;
   onRepeat: (mode: RepeatModeType) => void;
   onVolume: (vol: number) => void;
+  onSetSleepTimer: (mode: SleepTimerMode | "off", minutes?: number, action?: SleepTimerAction) => void;
   onStop: () => void;
   onSeek: (ms: number) => void;
   onSeekBy: (deltaMs: number) => void;
@@ -571,6 +576,7 @@ export function NowPlayingView({
   onPrevious,
   onRepeat,
   onVolume,
+  onSetSleepTimer,
   onStop,
   onSeek,
   onSeekBy,
@@ -598,6 +604,7 @@ export function NowPlayingView({
   onTrackContextMenu,
   appVersion = __CADENCE_VERSION__,
 }: Props) {
+  const { t } = useI18n();
   const [relatedCache, setRelatedCache] = useState<Record<string, TrackDTO[]>>({});
   const [relatedLoading, setRelatedLoading] = useState(false);
   const [internalSheetState, setInternalSheetState] = useState<MobileSheetState>("collapsed");
@@ -614,6 +621,7 @@ export function NowPlayingView({
   );
   const isSheetOpen = mobileSheetState !== "collapsed";
   const [mobileVolumeOpen, setMobileVolumeOpen] = useState(false);
+  const [mobileSleepOpen, setMobileSleepOpen] = useState(false);
   const [dragSource, setDragSource] = useState<DragTimelineItem | null>(null);
   const [dragTarget, setDragTarget] = useState<DragTimelineItem | null>(null);
   const [dragOverPosition, setDragOverPosition] = useState<"above" | "below" | null>(null);
@@ -2087,7 +2095,33 @@ export function NowPlayingView({
                     <button
                       type="button"
                       disabled={!privileged}
-                      onClick={() => setMobileVolumeOpen((v) => !v)}
+                      onClick={() => {
+                        setMobileVolumeOpen(false);
+                        setMobileSleepOpen((v) => !v);
+                      }}
+                      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 px-3.5 py-1.5 text-xs font-medium transition disabled:opacity-40 ${
+                        mobileSleepOpen || playerState?.sleepTimer
+                          ? "bg-white text-black"
+                          : "bg-white/[0.08] text-zinc-100 hover:bg-white/15"
+                      }`}
+                    >
+                      <Moon className="h-3.5 w-3.5" />
+                      <span>
+                        {playerState?.sleepTimer?.mode === "end_of_track"
+                          ? "Sleep: End"
+                          : playerState?.sleepTimer?.endsAt
+                            ? `Sleep: ${Math.max(1, Math.ceil((playerState.sleepTimer.endsAt - Date.now()) / 60_000))}m`
+                            : "Sleep"}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!privileged}
+                      onClick={() => {
+                        setMobileSleepOpen(false);
+                        setMobileVolumeOpen((v) => !v);
+                      }}
                       className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 px-3.5 py-1.5 text-xs font-medium transition disabled:opacity-40 ${
                         mobileVolumeOpen
                           ? "bg-white text-black"
@@ -2137,6 +2171,46 @@ export function NowPlayingView({
 
                 <div className="mobile-np-transport-group pointer-events-auto mt-2.5 space-y-2.5">
                 {/* Collapsible Inline Mobile Volume Control */}
+                {mobileSleepOpen && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 rounded-2xl border border-white/10 bg-white/[0.08] px-3 py-2 backdrop-blur-md">
+                    {[15, 30, 45, 60].map((mins) => (
+                      <button
+                        key={mins}
+                        type="button"
+                        onClick={() => {
+                          onSetSleepTimer("duration", mins, "pause");
+                          setMobileSleepOpen(false);
+                        }}
+                        className="rounded-full bg-white/10 px-2.5 py-1 text-xs font-medium text-white hover:bg-white/20"
+                      >
+                        {mins}m
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSetSleepTimer("end_of_track", undefined, "pause");
+                        setMobileSleepOpen(false);
+                      }}
+                      className="rounded-full bg-white/10 px-2.5 py-1 text-xs font-medium text-white hover:bg-white/20"
+                    >
+                      End of song
+                    </button>
+                    {playerState?.sleepTimer && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSetSleepTimer("off");
+                          setMobileSleepOpen(false);
+                        }}
+                        className="ml-auto rounded-full bg-rose-500/20 px-2.5 py-1 text-xs font-medium text-rose-200 hover:bg-rose-500/30"
+                      >
+                        Off
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {mobileVolumeOpen && (
                   <div className="flex items-center gap-2.5 rounded-xl border border-white/12 bg-black/45 px-3 py-2 backdrop-blur-sm">
                     <button
@@ -2405,9 +2479,9 @@ export function NowPlayingView({
           <div className="flex shrink-0 items-center border-b border-white/10">
             {(
               [
-                { id: "upnext", label: "Up next" },
-                { id: "lyrics", label: "Lyrics" },
-                { id: "related", label: "Related" },
+                { id: "upnext", label: t("np.upNext") },
+                { id: "lyrics", label: t("np.lyrics") },
+                { id: "related", label: t("np.related") },
               ] as const
             ).map((item) => {
               const active = activeTab === item.id;
@@ -2450,7 +2524,7 @@ export function NowPlayingView({
             {/* Horizontal Mood Filter Pills on Mobile & Playing From Header */}
             <div className="mb-2.5 flex shrink-0 items-center justify-between gap-3">
               <div className="min-w-0">
-                <p className="text-[11px] text-zinc-400">Playing from</p>
+                <p className="text-[11px] text-zinc-400">{t("np.playingFrom")}</p>
                 <p className="truncate text-sm font-semibold text-white">
                   {resolvedQueueName}
                 </p>
@@ -2486,7 +2560,7 @@ export function NowPlayingView({
                   className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-40"
                 >
                   <ListPlus className="h-3.5 w-3.5" />
-                  Save
+                  {t("np.saveQueue")}
                 </button>
               </div>
             </div>
@@ -3447,7 +3521,7 @@ export function NowPlayingView({
                   }`}
                 >
                   <Volume2 className="h-3.5 w-3.5" style={{ color: "var(--cadence-accent)" }} />
-                  <span>Current song</span>
+                  <span>{t("player.currentSong")}</span>
                 </button>
               </div>
             )}

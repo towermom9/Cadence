@@ -15,6 +15,7 @@ import {
   Plus,
   RefreshCw,
   Trash2,
+  Users,
 } from "lucide-react";
 import type {
   EnqueueMode,
@@ -25,6 +26,7 @@ import type {
 } from "@shared/types";
 import { formatMs, sourceLabel } from "../utils/format";
 import { PLAYLIST_SORT_OPTIONS, playlistSortLabel } from "../utils/playlists";
+import { useI18n } from "../i18n";
 import { ArtistLinks } from "./ArtistLinks";
 import type { TrackMenuContext } from "./ContextMenu";
 import { PlaylistArtwork } from "./PlaylistArtwork";
@@ -32,19 +34,23 @@ import { TrackArtwork } from "./TrackArtwork";
 
 interface Props {
   playlists: PlaylistDTO[];
+  communityPlaylists?: PlaylistDTO[];
+  guildName?: string;
   playlistSort: PlaylistSortMode;
   history: HistoryEntryDTO[];
   historyTotal?: number;
   historyHasMore?: boolean;
   loadingMoreHistory?: boolean;
-  initialTab?: "playlists" | "history";
+  initialTab?: "playlists" | "community" | "history";
   onCreatePlaylist: (name: string) => void;
+  onCreateCommunityPlaylist?: (name: string) => void;
   onImportPlaylist: (url: string, name?: string) => void;
   onSetPlaylistSort: (sort: PlaylistSortMode) => void;
   onReorderPlaylists: (playlistIds: string[]) => void;
   onTogglePinPlaylist: (playlistId: string) => void;
   onSelectPlaylist: (playlistId: string) => void;
   onPlayPlaylist: (playlistId: string) => void;
+  onPlayCommunityPlaylist?: (playlistId: string) => void;
   onEnqueue: (tracks: TrackDTO[], mode: EnqueueMode, sourceLabel?: string) => void;
   onLoadMoreHistory?: () => void;
   onClearHistory: () => void;
@@ -59,6 +65,8 @@ type HistoryDisplayItem =
 
 export function LibraryView({
   playlists,
+  communityPlaylists = [],
+  guildName,
   playlistSort,
   history,
   historyTotal,
@@ -66,12 +74,14 @@ export function LibraryView({
   loadingMoreHistory = false,
   initialTab = "playlists",
   onCreatePlaylist,
+  onCreateCommunityPlaylist,
   onImportPlaylist,
   onSetPlaylistSort,
   onReorderPlaylists,
   onTogglePinPlaylist,
   onSelectPlaylist,
   onPlayPlaylist,
+  onPlayCommunityPlaylist,
   onEnqueue,
   onLoadMoreHistory,
   onClearHistory,
@@ -79,8 +89,10 @@ export function LibraryView({
   onTrackContextMenu,
   onPlaylistContextMenu,
 }: Props) {
-  const [tab, setTab] = useState<"playlists" | "history">(initialTab);
+  const { t } = useI18n();
+  const [tab, setTab] = useState<"playlists" | "community" | "history">(initialTab);
   const [newName, setNewName] = useState("");
+  const [newCommunityName, setNewCommunityName] = useState("");
   const [importOpen, setImportOpen] = useState(false);
   const [importUrl, setImportUrl] = useState("");
   const [importName, setImportName] = useState("");
@@ -164,6 +176,13 @@ export function LibraryView({
     setNewName("");
   };
 
+  const handleCreateCommunity = (e: FormEvent) => {
+    e.preventDefault();
+    if (!newCommunityName.trim() || !onCreateCommunityPlaylist) return;
+    onCreateCommunityPlaylist(newCommunityName.trim());
+    setNewCommunityName("");
+  };
+
   const handleImportSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!importUrl.trim()) return;
@@ -217,7 +236,19 @@ export function LibraryView({
                 : "bg-white/[0.06] text-zinc-300 hover:bg-white/12"
             }`}
           >
-            Playlists ({playlists.length})
+            {t("library.playlists")} ({playlists.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("community")}
+            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-medium transition ${
+              tab === "community"
+                ? "bg-white text-black"
+                : "bg-white/[0.06] text-zinc-300 hover:bg-white/12"
+            }`}
+          >
+            <Users className="h-3.5 w-3.5" />
+            {t("library.community")} ({communityPlaylists.length})
           </button>
           <button
             type="button"
@@ -228,7 +259,7 @@ export function LibraryView({
                 : "bg-white/[0.06] text-zinc-300 hover:bg-white/12"
             }`}
           >
-            History ({resolvedHistoryTotal})
+            {t("library.history")} ({resolvedHistoryTotal})
           </button>
         </div>
 
@@ -287,7 +318,7 @@ export function LibraryView({
               }`}
             >
               <Link2 className="h-4 w-4" />
-              Import URL
+              {t("library.importUrl")}
             </button>
 
             <form onSubmit={handleCreate} className="flex items-center gap-2">
@@ -295,7 +326,7 @@ export function LibraryView({
                 type="text"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="New playlist name..."
+                placeholder={t("library.newPlaylistPlaceholder")}
                 className="rounded-full border border-white/15 bg-[#121212] px-4 py-1.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-white/40"
               />
               <button
@@ -304,10 +335,30 @@ export function LibraryView({
                 className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-sm font-medium text-black transition hover:bg-zinc-200 disabled:opacity-40"
               >
                 <Plus className="h-4 w-4" />
-                Create
+                {t("common.create")}
               </button>
             </form>
           </div>
+        )}
+
+        {tab === "community" && onCreateCommunityPlaylist && (
+          <form onSubmit={handleCreateCommunity} className="flex items-center gap-2">
+            <input
+              type="text"
+              value={newCommunityName}
+              onChange={(e) => setNewCommunityName(e.target.value)}
+              placeholder={t("library.newCommunityPlaceholder")}
+              className="rounded-full border border-white/15 bg-[#121212] px-4 py-1.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-white/40"
+            />
+            <button
+              type="submit"
+              disabled={!newCommunityName.trim()}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-sm font-medium text-black transition hover:bg-zinc-200 disabled:opacity-40"
+            >
+              <Plus className="h-4 w-4" />
+              {t("common.create")}
+            </button>
+          </form>
         )}
 
         {tab === "history" && history.length > 0 && (
@@ -317,7 +368,7 @@ export function LibraryView({
             className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-4 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-200"
           >
             <Trash2 className="h-3.5 w-3.5" />
-            Clear history
+            {t("home.clearHistory")}
           </button>
         )}
       </div>
@@ -501,6 +552,78 @@ export function LibraryView({
                   </div>
                 );
               })}
+            </div>
+          )}
+        </>
+      )}
+
+      {tab === "community" && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/8 bg-white/[0.03] px-4 py-3 text-xs text-zinc-300">
+            <span className="inline-flex items-center gap-2">
+              <Users className="h-4 w-4 text-zinc-400" />
+              <span>
+                Shared playlists for <strong className="text-white">{guildName || "this server"}</strong> - everyone in this server can contribute songs and see who added each track.
+              </span>
+            </span>
+          </div>
+
+          {communityPlaylists.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-white/10 bg-[#121212] p-12 text-center">
+              <Users className="mx-auto h-10 w-10 text-zinc-600" />
+              <p className="mt-3 text-sm font-medium text-white">No community playlists yet</p>
+              <p className="mt-1 text-xs text-zinc-400">
+                Create a shared playlist above so anyone in {guildName || "this server"} can add songs together.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+              {communityPlaylists.map((pl) => (
+                <div
+                  key={pl.id}
+                  onClick={() => onSelectPlaylist(pl.id)}
+                  onContextMenu={(e) => onPlaylistContextMenu(e, pl)}
+                  className="group cursor-pointer space-y-2.5 rounded-xl transition"
+                >
+                  <div className="relative aspect-square overflow-hidden rounded-lg bg-[#181818] ring-1 ring-white/10">
+                    <PlaylistArtwork
+                      playlist={pl}
+                      className="h-full w-full transition duration-300 group-hover:brightness-75"
+                    />
+                    <span
+                      title="Community playlist"
+                      className="absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded-full bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-zinc-100 shadow"
+                    >
+                      <Users className="h-3 w-3" />
+                      Server
+                    </span>
+                    {pl.tracks.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (onPlayCommunityPlaylist) {
+                            onPlayCommunityPlaylist(pl.id);
+                          } else {
+                            onPlayPlaylist(pl.id);
+                          }
+                        }}
+                        title="Play playlist"
+                        className="absolute bottom-2.5 right-2.5 flex h-10 w-10 items-center justify-center rounded-full bg-black/80 text-white opacity-0 shadow-lg transition hover:scale-105 group-hover:opacity-100"
+                      >
+                        <Play className="ml-0.5 h-5 w-5 fill-current" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-white">{pl.name}</p>
+                    <p className="truncate text-xs text-zinc-400">
+                      {pl.tracks.length} {pl.tracks.length === 1 ? "track" : "tracks"}
+                      {pl.createdBy ? ` • by ${pl.createdBy.username}` : ""}
+                    </p>
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </>

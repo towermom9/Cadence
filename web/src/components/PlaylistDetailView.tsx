@@ -11,9 +11,11 @@ import {
   RefreshCw,
   Shuffle,
   Trash2,
+  Users,
   X,
 } from "lucide-react";
 import type { PlaylistDTO, TrackDTO } from "@shared/types";
+import { useI18n } from "../i18n";
 import { formatMs, formatRelativeTime, sourceLabel } from "../utils/format";
 import { ArtistLinks } from "./ArtistLinks";
 import type { TrackMenuContext } from "./ContextMenu";
@@ -47,6 +49,7 @@ export function PlaylistDetailView({
   onOpenArtist,
   onTrackContextMenu,
 }: Props) {
+  const { t } = useI18n();
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [linkingUrl, setLinkingUrl] = useState(false);
@@ -109,7 +112,7 @@ export function PlaylistDetailView({
         className="inline-flex items-center gap-2 text-xs font-medium text-zinc-400 transition hover:text-white"
       >
         <ArrowLeft className="h-4 w-4" />
-        Back to Library
+        {t("common.backToLibrary")}
       </button>
 
       {/* Hero Header */}
@@ -121,8 +124,14 @@ export function PlaylistDetailView({
         <div className="min-w-0 flex-1 space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              Playlist
+              {playlist.isCommunity ? t("library.communityPlaylist") : t("home.playlistLabel")}
             </span>
+            {playlist.isCommunity && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-zinc-100">
+                <Users className="h-3 w-3" />
+                {playlist.createdBy ? `${t("library.createdBy")} ${playlist.createdBy.username}` : t("library.community")}
+              </span>
+            )}
             {playlist.isLiked && (
               <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-zinc-200">
                 <Pin className="h-3 w-3 fill-current" />
@@ -206,7 +215,7 @@ export function PlaylistDetailView({
               className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2 text-sm font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-40"
             >
               <Play className="h-4 w-4 fill-current" />
-              Play
+              {t("common.play")}
             </button>
             <button
               type="button"
@@ -215,10 +224,10 @@ export function PlaylistDetailView({
               className="inline-flex items-center gap-2 rounded-full bg-white/10 px-5 py-2 text-sm font-medium text-white transition hover:bg-white/20 disabled:opacity-40"
             >
               <Shuffle className="h-4 w-4" />
-              Shuffle
+              {t("common.shuffle")}
             </button>
 
-            {!playlist.isLiked && (
+            {!playlist.isLiked && !playlist.isCommunity && (
               <button
                 type="button"
                 onClick={() => onTogglePinPlaylist(playlist.id)}
@@ -233,7 +242,7 @@ export function PlaylistDetailView({
               </button>
             )}
 
-            {!playlist.isLiked && (
+            {!playlist.isLiked && !playlist.isCommunity && (
               playlist.sourceUrl ? (
                 <button
                   type="button"
@@ -392,9 +401,21 @@ export function PlaylistDetailView({
               />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium text-white">{track.title}</p>
-                <p className="truncate text-xs text-zinc-400">
+                <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 truncate text-xs text-zinc-400">
                   <ArtistLinks author={track.author} onOpenArtist={onOpenArtist} />
-                  <span> • {sourceLabel(track.sourceName)}</span>
+                  <span>• {sourceLabel(track.sourceName)}</span>
+                  {playlist.isCommunity && track.addedBy && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.07] px-2 py-0.5 text-[10px] font-medium text-zinc-200">
+                      {track.addedBy.avatarUrl && (
+                        <img
+                          src={track.addedBy.avatarUrl}
+                          alt=""
+                          className="h-3.5 w-3.5 rounded-full object-cover"
+                        />
+                      )}
+                      {t("library.addedBy")} {track.addedBy.username}
+                    </span>
+                  )}
                 </p>
               </div>
               <span className="hidden text-xs tabular-nums text-zinc-400 sm:inline">

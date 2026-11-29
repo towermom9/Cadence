@@ -205,6 +205,11 @@ export class CadenceWsHub {
         type: "playerState",
         state: this.bot.music.serializePlayer(selectedGuildId, session.user.id),
       });
+      this.send(rawWs, {
+        type: "communityPlaylists",
+        guildId: selectedGuildId,
+        playlists: this.db.getGuildPlaylists(selectedGuildId),
+      });
       if (this.bot.isGuildAdmin(selectedGuildId, session.user.id)) {
         const settings = this.db.getGuildSettings(selectedGuildId);
         this.send(rawWs, {
@@ -225,6 +230,22 @@ export class CadenceWsHub {
     for (const [rawWs, meta] of this.clients.entries()) {
       if (meta.session.user.id === userId) {
         this.sendPlaylists(rawWs, userId);
+      }
+    }
+  }
+
+  broadcastGuildPlaylists(guildId: string): void {
+    let serialized: string | null = null;
+    for (const [rawWs, meta] of this.clients.entries()) {
+      if (meta.selectedGuildId === guildId) {
+        if (!serialized) {
+          serialized = JSON.stringify({
+            type: "communityPlaylists",
+            guildId,
+            playlists: this.db.getGuildPlaylists(guildId),
+          } satisfies WsServerMessage);
+        }
+        this.sendRaw(rawWs, serialized);
       }
     }
   }
@@ -403,6 +424,11 @@ export class CadenceWsHub {
           this.send(ws, {
             type: "playerState",
             state: this.bot.music.serializePlayer(msg.guildId, user.id),
+          });
+          this.send(ws, {
+            type: "communityPlaylists",
+            guildId: msg.guildId,
+            playlists: this.db.getGuildPlaylists(msg.guildId),
           });
           if (this.bot.isGuildAdmin(msg.guildId, user.id)) {
             const settings = this.db.getGuildSettings(msg.guildId);
@@ -650,6 +676,34 @@ export class CadenceWsHub {
           return;
         }
 
+        case "setSleepTimer": {
+          await this.requireSameVoice(msg.guildId, user.id);
+          this.requirePrivileged(msg.guildId, user.id);
+          const timer = this.bot.music.setSleepTimer(msg.guildId, {
+            mode: msg.mode,
+            minutes: msg.minutes,
+            action: msg.action,
+            setBy: user.globalName || user.username,
+          });
+          if (!timer) {
+            this.sendToast(ws, "info", "Sleep timer turned off");
+          } else if (timer.mode === "end_of_track") {
+            this.sendToast(
+              ws,
+              "info",
+              `Sleep timer: end of current song (${timer.action === "disconnect" ? "disconnect" : "pause"})`
+            );
+          } else {
+            const mins = Math.max(1, Math.round(msg.minutes ?? 30));
+            this.sendToast(
+              ws,
+              "info",
+              `Sleep timer set for ${mins}m (${timer.action === "disconnect" ? "disconnect" : "pause"})`
+            );
+          }
+          return;
+        }
+
         case "getLyrics": {
           const state = this.bot.music.serializePlayer(msg.guildId, user.id);
           const title = msg.title || state.current?.title;
@@ -718,6 +772,164 @@ export class CadenceWsHub {
 
         case "getPlaylists": {
           this.sendPlaylists(ws, user.id);
+          return;
+        }
+
+        case "getCommunityPlaylists": {
+          await this.ensureMemberInGuild(msg.guildId, user.id);
+          this.send(ws, {
+            type: "communityPlaylists",
+            guildId: msg.guildId,
+            playlists: this.db.getGuildPlaylists(msg.guildId),
+          });
+          return;
+        }
+
+        case "createCommunityPlaylist": {
+          await this.ensureMemberInGuild(msg.guildId, user.id);
+          const created = this.db.createGuildPlaylist(
+            msg.guildId,
+            msg.name,
+            requester,
+            msg.tracks ?? []
+          );
+          this.broadcastGuildPlaylists(msg.guildId);
+          this.sendToast(
+            ws,
+            "success",
+            created.tracks.length > 0
+              ? `Created community playlist "${created.name}" (${created.tracks.length} tracks)`
+              : `Created community playlist "${created.name}"`
+          );
+          return;
+        }
+
+        case "renameCommunityPlaylist": {
+          await this.ensureMemberInGuild(msg.guildId, user.id);
+          const existing = this.db.getGuildPlaylist(msg.guildId, msg.playlistId);
+          if (!existing) throw new Error("Community playlist not found.");
+          if (
+            existing.createdBy?.id !== user.id &&
+            !this.bot.music.isPrivileged(msg.guildId, user.id) &&
+            !this.bot.isGuildAdmin(msg.guildId, user.id)
+          ) {
+            throw new Error("Only the playlist creator, DJs, or admins can rename this community playlist.");
+          }
+          const updated = this.db.renameGuildPlaylist(msg.guildId, msg.playlistId, msg.name);
+          if (!updated) throw new Error("Community playlist not found.");
+          this.broadcastGuildPlaylists(msg.guildId);
+          this.sendToast(ws, "success", `Renamed community playlist to "${updated.name}"`);
+          return;
+        }
+
+        case "deleteCommunityPlaylist": {
+          await this.ensureMemberInGuild(msg.guildId, user.id);
+          const existing = this.db.getGuildPlaylist(msg.guildId, msg.playlistId);
+          if (!existing) throw new Error("Community playlist not found.");
+          if (
+            existing.createdBy?.id !== user.id &&
+            !this.bot.music.isPrivileged(msg.guildId, user.id) &&
+            !this.bot.isGuildAdmin(msg.guildId, user.id)
+          ) {
+            throw new Error("Only the playlist creator, DJs, or admins can delete this community playlist.");
+          }
+          this.db.deleteGuildPlaylist(msg.guildId, msg.playlistId);
+          this.broadcastGuildPlaylists(msg.guildId);
+          this.sendToast(ws, "info", `Deleted community playlist "${existing.name}"`);
+          return;
+        }
+
+        case "addTracksToCommunityPlaylist": {
+          await this.ensureMemberInGuild(msg.guildId, user.id);
+          const res = this.db.addTracksToGuildPlaylist(
+            msg.guildId,
+            msg.playlistId,
+            msg.tracks,
+            requester
+          );
+          if (!res) throw new Error("Community playlist not found.");
+          this.broadcastGuildPlaylists(msg.guildId);
+          this.sendToast(
+            ws,
+            res.added > 0 ? "success" : "info",
+            res.added > 0
+              ? `Added ${res.added} track${res.added === 1 ? "" : "s"} to "${res.playlist.name}"`
+              : `Already in "${res.playlist.name}"`
+          );
+          return;
+        }
+
+        case "removeTrackFromCommunityPlaylist": {
+          await this.ensureMemberInGuild(msg.guildId, user.id);
+          const existing = this.db.getGuildPlaylist(msg.guildId, msg.playlistId);
+          if (!existing) throw new Error("Community playlist not found.");
+          const targetTrack = existing.tracks[msg.index];
+          if (!targetTrack) throw new Error("Track not found in community playlist.");
+          const canRemove =
+            targetTrack.addedBy?.id === user.id ||
+            existing.createdBy?.id === user.id ||
+            this.bot.music.isPrivileged(msg.guildId, user.id) ||
+            this.bot.isGuildAdmin(msg.guildId, user.id);
+          if (!canRemove) {
+            throw new Error("Only the person who added this song, the creator, DJs, or admins can remove it.");
+          }
+          const res = this.db.removeTrackFromGuildPlaylist(msg.guildId, msg.playlistId, msg.index);
+          if (!res) throw new Error("Failed to remove track.");
+          this.broadcastGuildPlaylists(msg.guildId);
+          this.sendToast(ws, "info", `Removed "${res.removed.title}" from "${res.playlist.name}"`);
+          return;
+        }
+
+        case "reorderCommunityPlaylistTracks": {
+          await this.ensureMemberInGuild(msg.guildId, user.id);
+          this.db.reorderGuildPlaylistTracks(
+            msg.guildId,
+            msg.playlistId,
+            msg.fromIndex,
+            msg.toIndex
+          );
+          this.broadcastGuildPlaylists(msg.guildId);
+          return;
+        }
+
+        case "playCommunityPlaylist": {
+          await this.ensureMemberInGuild(msg.guildId, user.id);
+          const playlist = this.db.getGuildPlaylist(msg.guildId, msg.playlistId);
+          if (!playlist) throw new Error("Community playlist not found.");
+          if (playlist.tracks.length === 0) throw new Error("Community playlist is empty.");
+          const vcId = await this.requireSameVoice(msg.guildId, user.id);
+          const tracks = [...playlist.tracks];
+          if (msg.shuffle) {
+            for (let i = tracks.length - 1; i > 0; i--) {
+              const j = Math.floor(Math.random() * (i + 1));
+              [tracks[i], tracks[j]] = [tracks[j], tracks[i]];
+            }
+          }
+          this.db.markGuildPlaylistPlayed(msg.guildId, playlist.id);
+          const startIndex =
+            !msg.shuffle &&
+            typeof msg.startIndex === "number" &&
+            msg.startIndex > 0 &&
+            msg.startIndex < tracks.length
+              ? msg.startIndex
+              : 0;
+          const res = await this.bot.music.enqueue(
+            msg.guildId,
+            vcId,
+            startIndex > 0 ? tracks.slice(startIndex) : tracks,
+            "replace",
+            requester,
+            undefined,
+            {
+              ...(startIndex > 0 ? { previousTracks: tracks.slice(0, startIndex) } : {}),
+              queueName: playlist.name,
+            }
+          );
+          this.sendToast(
+            ws,
+            "success",
+            `Playing community playlist "${playlist.name}" (${res.added} track${res.added === 1 ? "" : "s"})`
+          );
           return;
         }
 

@@ -76,11 +76,12 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
     const names = definitions.map((d) => d.name);
 
     expect(new Set(names).size).toBe(definitions.length);
-    expect(definitions.length).toBe(38);
+    expect(definitions.length).toBe(39);
     expect(names).toContain("play");
     expect(names).toContain("playnow");
     expect(names).toContain("playnext");
     expect(names).toContain("related");
+    expect(names).toContain("sleeptimer");
     expect(names).toContain("settings");
     expect(names).toContain("volume");
 
@@ -229,6 +230,7 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
       client: {
         application: {
           commands: {
+            fetch?: () => Promise<Map<string, { name: string; description: string; options?: unknown[] }>>;
             set: (payload: { name: string }[]) => Promise<Map<string, { name: string }>>;
           };
         };
@@ -245,6 +247,7 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
     try {
       internal.client.application = {
         commands: {
+          fetch: async () => new Map(),
           set: async (payload) => {
             attempts += 1;
             if (attempts === 1) {
@@ -259,11 +262,37 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
 
       const synced = await bot.registerSlashCommands(3, 1);
       expect(attempts).toBe(2);
-      expect(synced.length).toBe(38);
+      expect(synced.length).toBe(39);
       expect(synced).toContain("related");
+      expect(synced).toContain("sleeptimer");
       expect(syncedPayload.map((c) => c.name)).toContain("related");
+      expect(syncedPayload.map((c) => c.name)).toContain("sleeptimer");
       expect(staleGuildCleared).toBe(true);
       expect(cleanGuildTouched).toBe(false);
+
+      // When live commands already match identically, skip redundant commands.set()
+      let redundantSetCalled = false;
+      const liveMap = new Map(
+        CadenceBot.buildSlashCommandDefinitions().map((b, idx) => {
+          const json = b.toJSON();
+          return [
+            String(idx),
+            { name: json.name, description: json.description, options: json.options ?? [] },
+          ];
+        })
+      );
+      internal.client.application = {
+        commands: {
+          fetch: async () => liveMap,
+          set: async () => {
+            redundantSetCalled = true;
+            return new Map();
+          },
+        },
+      };
+      const skipped = await bot.registerSlashCommands(3, 1);
+      expect(redundantSetCalled).toBe(false);
+      expect(skipped.length).toBe(39);
     } finally {
       internal.client.application = originalApp;
       internal.client.guilds.cache.values = originalValues;

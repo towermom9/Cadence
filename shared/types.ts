@@ -76,6 +76,12 @@ export type FilterPreset =
   | "tremolo"
   | "vibrato";
 
+export interface TrackContributorDTO {
+  id: string;
+  username: string;
+  avatarUrl: string | null;
+}
+
 export interface TrackDTO {
   encoded: string;
   identifier: string;
@@ -87,11 +93,21 @@ export interface TrackDTO {
   sourceName: string;
   isStream: boolean;
   isAutoplay?: boolean;
-  requester?: {
-    id: string;
-    username: string;
-    avatarUrl: string | null;
-  };
+  viewCount?: number;
+  publishedText?: string;
+  requester?: TrackContributorDTO;
+  addedBy?: TrackContributorDTO;
+  addedAt?: number;
+}
+
+export type SleepTimerMode = "duration" | "end_of_track";
+export type SleepTimerAction = "pause" | "disconnect";
+
+export interface SleepTimerDTO {
+  mode: SleepTimerMode;
+  action: SleepTimerAction;
+  endsAt: number | null;
+  setBy?: string | null;
 }
 
 export interface ListenerDTO {
@@ -117,6 +133,7 @@ export interface PlayerStateDTO {
   autoplay: boolean;
   autoplayMood: AutoplayMood;
   activeFilter: FilterPreset;
+  sleepTimer?: SleepTimerDTO | null;
   current: TrackDTO | null;
   queue: TrackDTO[];
   previous: TrackDTO[];
@@ -171,6 +188,9 @@ export interface PlaylistDTO {
   id: string;
   name: string;
   tracks: TrackDTO[];
+  guildId?: string | null;
+  isCommunity?: boolean;
+  createdBy?: TrackContributorDTO | null;
   sourceUrl?: string | null;
   lastSyncedAt?: number | null;
   lastPlayedAt?: number | null;
@@ -348,6 +368,13 @@ export type WsClientMessage =
   | { type: "toggleAutoplay"; guildId: string; enabled: boolean }
   | { type: "setAutoplayMood"; guildId: string; mood: AutoplayMood }
   | { type: "setFilter"; guildId: string; preset: FilterPreset }
+  | {
+      type: "setSleepTimer";
+      guildId: string;
+      mode: SleepTimerMode | "off";
+      minutes?: number;
+      action?: SleepTimerAction;
+    }
   | { type: "getLyrics"; guildId: string; title?: string; artist?: string; duration?: number }
   | { type: "getSettings"; guildId: string }
   | {
@@ -357,6 +384,26 @@ export type WsClientMessage =
       silent?: boolean;
     }
   | { type: "getPlaylists" }
+  | { type: "getCommunityPlaylists"; guildId: string }
+  | { type: "createCommunityPlaylist"; guildId: string; name: string; tracks?: TrackDTO[] }
+  | { type: "renameCommunityPlaylist"; guildId: string; playlistId: string; name: string }
+  | { type: "deleteCommunityPlaylist"; guildId: string; playlistId: string }
+  | { type: "addTracksToCommunityPlaylist"; guildId: string; playlistId: string; tracks: TrackDTO[] }
+  | { type: "removeTrackFromCommunityPlaylist"; guildId: string; playlistId: string; index: number }
+  | {
+      type: "reorderCommunityPlaylistTracks";
+      guildId: string;
+      playlistId: string;
+      fromIndex: number;
+      toIndex: number;
+    }
+  | {
+      type: "playCommunityPlaylist";
+      guildId: string;
+      playlistId: string;
+      shuffle?: boolean;
+      startIndex?: number;
+    }
   | { type: "createPlaylist"; name: string }
   | { type: "createPlaylistWithTracks"; name: string; tracks: TrackDTO[]; pin?: boolean }
   | { type: "importPlaylist"; url: string; name?: string }
@@ -410,6 +457,7 @@ export type WsServerMessage =
   | { type: "lyrics"; guildId: string; lyrics: LyricsDTO | null; title?: string; artist?: string }
   | { type: "settings"; settings: GuildSettingsDTO }
   | { type: "playlists"; playlists: PlaylistDTO[]; playlistSort?: PlaylistSortMode }
+  | { type: "communityPlaylists"; guildId: string; playlists: PlaylistDTO[] }
   | { type: "pinnedTracks"; tracks: PinnedTrackDTO[] }
   | { type: "preferences"; preferences: UserPreferencesDTO }
   | { type: "history"; entries: HistoryEntryDTO[]; total?: number; hasMore?: boolean }

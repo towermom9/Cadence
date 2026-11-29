@@ -12,6 +12,7 @@ import {
   ChevronDown,
   ChevronUp,
   ListPlus,
+  Moon,
   Pause,
   PhoneOff,
   Play,
@@ -31,10 +32,13 @@ import type {
   FilterPreset,
   PlayerStateDTO,
   RepeatModeType,
+  SleepTimerAction,
+  SleepTimerMode,
   TrackDTO,
 } from "@shared/types";
 import type { PlaybackAnchor } from "../hooks/useCadenceSocket";
 import { useVolumeControl } from "../hooks/useVolumeControl";
+import { useI18n } from "../i18n";
 import { formatMs, sourceLabel } from "../utils/format";
 import { ArtistLinks } from "./ArtistLinks";
 import type { TrackMenuContext } from "./ContextMenu";
@@ -68,6 +72,7 @@ interface Props {
   onRepeat: (mode: RepeatModeType) => void;
   onShuffle: () => void;
   onSetFilter: (preset: FilterPreset) => void;
+  onSetSleepTimer: (mode: SleepTimerMode | "off", minutes?: number, action?: SleepTimerAction) => void;
   onStop: () => void;
   onToggleLike: (track: TrackDTO) => void;
   onOpenSaveModal: (tracks: TrackDTO[]) => void;
@@ -158,16 +163,20 @@ export const PlayerBar = memo(function PlayerBar({
   onRepeat,
   onShuffle,
   onSetFilter,
+  onSetSleepTimer,
   onStop,
   onToggleLike,
   onOpenSaveModal,
   onOpenArtist,
   onTrackContextMenu,
 }: Props) {
+  const { t } = useI18n();
   const [isSeeking, setIsSeeking] = useState(false);
   const [scrubPosition, setScrubPosition] = useState(0);
   const [hoverInfo, setHoverInfo] = useState<{ pct: number; ms: number } | null>(null);
   const [effectsOpen, setEffectsOpen] = useState(false);
+  const [sleepOpen, setSleepOpen] = useState(false);
+  const [sleepAction, setSleepAction] = useState<SleepTimerAction>("pause");
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const barRef = useRef<HTMLDivElement>(null);
@@ -176,6 +185,7 @@ export const PlayerBar = memo(function PlayerBar({
   const scrubPosRef = useRef(0);
   const isSeekingRef = useRef(false);
   const effectsRef = useRef<HTMLDivElement>(null);
+  const sleepRef = useRef<HTMLDivElement>(null);
 
   const track = playerState?.current ?? null;
   const duration = track?.duration || 0;
@@ -195,18 +205,34 @@ export const PlayerBar = memo(function PlayerBar({
   });
 
   const emptyVcPauseAt = playerState?.emptyVcPauseAt ?? null;
+  const sleepTimer = playerState?.sleepTimer ?? null;
   const countingDownEmptyVc = Boolean(
     emptyVcPauseAt && !playerState?.paused && emptyVcPauseAt > Date.now()
   );
+  const needsClockTick = Boolean(
+    (emptyVcPauseAt && !playerState?.paused) ||
+      (sleepTimer?.mode === "duration" && sleepTimer.endsAt)
+  );
 
   useEffect(() => {
-    if (!emptyVcPauseAt || playerState?.paused) return;
+    if (!needsClockTick) return;
     setNowMs(Date.now());
     const id = setInterval(() => {
       setNowMs(Date.now());
     }, 1000);
     return () => clearInterval(id);
-  }, [emptyVcPauseAt, playerState?.paused]);
+  }, [needsClockTick]);
+
+  const sleepRemainingSec =
+    sleepTimer?.mode === "duration" && sleepTimer.endsAt
+      ? Math.max(0, Math.ceil((sleepTimer.endsAt - nowMs) / 1000))
+      : 0;
+  const sleepCountdownText =
+    sleepTimer?.mode === "end_of_track"
+      ? "End"
+      : sleepRemainingSec > 0
+        ? `${Math.floor(sleepRemainingSec / 60)}:${String(sleepRemainingSec % 60).padStart(2, "0")}`
+        : null;
 
   const emptyVcRemainingSec =
     emptyVcPauseAt && !playerState?.paused
@@ -332,15 +358,18 @@ export const PlayerBar = memo(function PlayerBar({
   };
 
   useEffect(() => {
-    if (!effectsOpen) return;
+    if (!effectsOpen && !sleepOpen) return;
     const onDocClick = (e: globalThis.MouseEvent) => {
-      if (effectsRef.current && !effectsRef.current.contains(e.target as Node)) {
+      if (effectsOpen && effectsRef.current && !effectsRef.current.contains(e.target as Node)) {
         setEffectsOpen(false);
+      }
+      if (sleepOpen && sleepRef.current && !sleepRef.current.contains(e.target as Node)) {
+        setSleepOpen(false);
       }
     };
     document.addEventListener("mousedown", onDocClick);
     return () => document.removeEventListener("mousedown", onDocClick);
-  }, [effectsOpen]);
+  }, [effectsOpen, sleepOpen]);
 
   const cycleRepeat = () => {
     const current = playerState?.repeatMode ?? "off";
@@ -420,7 +449,7 @@ export const PlayerBar = memo(function PlayerBar({
           />
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium text-white">
-              {track ? track.title : "Nothing playing"}
+              {track ? track.title : t("player.nothingPlaying")}
             </p>
             <p className="truncate text-xs text-zinc-400">
               {track ? (
@@ -588,7 +617,7 @@ export const PlayerBar = memo(function PlayerBar({
                 ) : playerState?.voiceChannelName ? (
                   `Connected to #${playerState.voiceChannelName}`
                 ) : (
-                  "Search or pick a track to play"
+                  t("player.queuePrompt")
                 )}
               </p>
             </div>
@@ -670,13 +699,115 @@ export const PlayerBar = memo(function PlayerBar({
             </div>
           </div>
 
+          {/* Sleep Timer Popover */}
+          <div ref={sleepRef} className="relative hidden sm:block">
+            <button
+              type="button"
+              disabled={!hasPlayer || !privileged}
+              onClick={() => {
+                setEffectsOpen(false);
+                setSleepOpen((v) => !v);
+              }}
+              title={sleepTimer ? `${t("player.sleepTimer")}: ${sleepCountdownText || "Active"}` : t("player.sleepTimer")}
+              style={sleepTimer ? { color: "var(--cadence-accent)" } : undefined}
+              className={`inline-flex items-center gap-1 rounded-full p-2 transition hover:bg-white/10 disabled:opacity-40 ${
+                sleepTimer ? "" : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              <Moon className="h-4 w-4" />
+              {sleepCountdownText && (
+                <span className="text-[11px] font-semibold tabular-nums">
+                  {sleepCountdownText}
+                </span>
+              )}
+            </button>
+
+            {sleepOpen && (
+              <div className="absolute bottom-11 right-0 z-50 w-56 rounded-xl border border-white/12 bg-[#212121] p-2 shadow-2xl">
+                <div className="flex items-center justify-between px-2 py-1">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                    {t("player.sleepTimer")}
+                  </span>
+                  {sleepTimer && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSetSleepTimer("off");
+                        setSleepOpen(false);
+                      }}
+                      className="text-[11px] font-medium text-rose-300 hover:text-rose-200"
+                    >
+                      {t("player.sleepTimerOff")}
+                    </button>
+                  )}
+                </div>
+                <div className="mt-1.5 flex rounded-lg border border-white/10 bg-[#141414] p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setSleepAction("pause")}
+                    className={`flex-1 rounded-md py-1 font-medium transition ${
+                      sleepAction === "pause"
+                        ? "bg-white text-black"
+                        : "text-zinc-400 hover:text-white"
+                    }`}
+                  >
+                    {t("player.actionPause")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSleepAction("disconnect")}
+                    className={`flex-1 rounded-md py-1 font-medium transition ${
+                      sleepAction === "disconnect"
+                        ? "bg-white text-black"
+                        : "text-zinc-400 hover:text-white"
+                    }`}
+                  >
+                    {t("player.actionDisconnect")}
+                  </button>
+                </div>
+                <div className="mt-1.5 grid grid-cols-3 gap-1">
+                  {[5, 15, 30, 45, 60, 90].map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() => {
+                        onSetSleepTimer("duration", mins, sleepAction);
+                        setSleepOpen(false);
+                      }}
+                      className="rounded-lg bg-white/[0.06] px-2 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/15 hover:text-white"
+                    >
+                      {mins}m
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSetSleepTimer("end_of_track", undefined, sleepAction);
+                    setSleepOpen(false);
+                  }}
+                  className={`mt-1.5 flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
+                    sleepTimer?.mode === "end_of_track"
+                      ? "bg-white/15 font-semibold text-white"
+                      : "text-zinc-300 hover:bg-white/10"
+                  }`}
+                >
+                  <span>{t("player.endOfSong")}</span>
+                  {sleepTimer?.mode === "end_of_track" && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+
           {/* DSP Audio Effects Popover */}
           <div ref={effectsRef} className="relative hidden sm:block">
             <button
               type="button"
               disabled={!isConnected || !privileged}
               onClick={() => setEffectsOpen((v) => !v)}
-              title="Audio effects"
+              title={t("player.audioEffects")}
               style={activeFilter !== "none" ? { color: "var(--cadence-accent)" } : undefined}
               className={`rounded-full p-2 transition hover:bg-white/10 disabled:opacity-40 ${
                 activeFilter !== "none" ? "" : "text-zinc-400 hover:text-white"
@@ -689,7 +820,7 @@ export const PlayerBar = memo(function PlayerBar({
               <div className="absolute bottom-11 right-0 z-50 w-52 rounded-xl border border-white/12 bg-[#212121] p-1.5 shadow-2xl">
                 <div className="flex items-center justify-between px-2.5 py-1">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                    Audio effects
+                    {t("player.audioEffects")}
                   </span>
                   {activeFilter !== "none" && (
                     <button

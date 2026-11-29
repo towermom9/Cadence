@@ -3,6 +3,16 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.2.17] - 2026-11-29
+
+- Added per-server **Community Playlists** (`guild_playlists` table, real-time WebSocket sync, **Library -> Community** tab, and **Save to playlist** modal support) where members of a Discord server can collaborate on shared playlists and see contributor attribution (`Added by <username>`) on every track.
+- Added a **Sleep Timer** across Discord (`/sleeptimer` slash command + `?sleeptimer`/`?sleep` prefix command) and the web dashboard (PlayerBar popover + Mobile Now Playing controls) supporting countdown durations (`1 - 480` min) or **End of current song**, with selectable **Pause** or **Disconnect** actions and live countdown badges.
+- Fixed **Artist** view **Popular** (most watched) and **Recent** (upload date) sorting by querying YouTube search directly with view-count (`sp=CAMSAhAB`) and upload-date (`sp=CAISAhAB`) sort parameters and displaying formatted view counts and publish dates on artist tracks.
+- Expanded localization coverage across all 6 supported languages (`en`, `es`, `ja`, `id`, `de`, `fr`) from 46 to 96 keys in `shared/i18n/locales/`, wiring translated strings into PlayerBar, Now Playing, Library, Community Playlists, Playlist Detail, Save to Playlist modal, and Artist views.
+- Fixed the GitHub Pages documentation site's right-side **On this page** table of contents (`docs/assets/site.js`) so bottom headings highlight accurately when scrolled to the bottom of a page and active TOC links stay scrolled into view.
+- Fixed wrong/unrelated track thumbnails (`TrackArtwork.tsx`, `server/music.ts`) by restricting YouTube video ID fallback strictly to genuine YouTube / YT Music tracks and resetting artwork candidate indices synchronously whenever the active track changes.
+- Fixed Discord `/play` autocomplete "Loading options failed" timeouts and "Command is outdated" prompts after restarts by adding a 60s autocomplete cache with tight timeout guards + guaranteed fallback option, and skipping redundant global `commands.set()` overwrites when live command schemas already match.
+
 ## [0.2.16] - 2026-11-29
 
 - Enabled global mobile touch long-press (`useGlobalLongPress`) across the entire dashboard so holding any track, playlist, card, search result, history entry, sidebar playlist, mobile mini-player bar, or mobile Now Playing cover art behaves just like desktop right-click and opens Cadence's action sheet using your configured **Long-Press Detector Delay** (`200ms - 1200ms`).

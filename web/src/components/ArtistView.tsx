@@ -21,6 +21,7 @@ import type {
   TrackDTO,
 } from "@shared/types";
 import { formatMs, sourceLabel } from "../utils/format";
+import { useI18n } from "../i18n";
 import { ArtistLinks } from "./ArtistLinks";
 import type { TrackMenuContext } from "./ContextMenu";
 import { TrackArtwork } from "./TrackArtwork";
@@ -33,6 +34,13 @@ const ARTIST_SOURCES: { id: SearchSource; label: string }[] = [
   { id: "scsearch", label: "SoundCloud" },
   { id: "dzsearch", label: "Deezer" },
 ];
+
+function formatViewCount(views: number): string {
+  if (views >= 1_000_000_000) return `${(views / 1_000_000_000).toFixed(1).replace(/\.0$/, "")}B views`;
+  if (views >= 1_000_000) return `${(views / 1_000_000).toFixed(1).replace(/\.0$/, "")}M views`;
+  if (views >= 1_000) return `${(views / 1_000).toFixed(1).replace(/\.0$/, "")}K views`;
+  return `${views} views`;
+}
 
 interface Props {
   artistName: string;
@@ -53,6 +61,7 @@ export function ArtistView({
   onOpenSaveModal,
   onTrackContextMenu,
 }: Props) {
+  const { t } = useI18n();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -236,7 +245,7 @@ export function ArtistView({
                 className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2 text-sm font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-40"
               >
                 <Shuffle className="h-4 w-4" />
-                Shuffle
+                {t("common.shuffle")}
               </button>
 
               <button
@@ -246,7 +255,7 @@ export function ArtistView({
                 className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2 text-sm font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-40"
               >
                 <Radio className="h-4 w-4" />
-                Mix
+                {t("artist.mix")}
               </button>
 
               <button
@@ -256,7 +265,7 @@ export function ArtistView({
                 className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-black/50 px-5 py-2 text-sm font-medium text-white backdrop-blur-md transition hover:bg-white/15 disabled:opacity-40"
               >
                 <Play className="h-4 w-4 fill-current" />
-                Play all
+                {t("artist.playAll")}
               </button>
             </div>
           </div>
@@ -268,7 +277,7 @@ export function ArtistView({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <h2 className="text-xl font-bold tracking-tight text-white">
-              {sortMode === "recent" ? "Recent songs" : "Popular songs"} ({profile.topSongs.length})
+              {sortMode === "recent" ? t("artist.recentSongs") : t("artist.popularSongs")} ({profile.topSongs.length})
             </h2>
             {refreshing && <Loader2 className="h-4 w-4 animate-spin text-zinc-400" />}
           </div>
@@ -291,7 +300,7 @@ export function ArtistView({
                 }`}
               >
                 <Flame className="h-3.5 w-3.5" />
-                Popular
+                {t("artist.popular")}
               </button>
               <button
                 type="button"
@@ -304,7 +313,7 @@ export function ArtistView({
                 }`}
               >
                 <Clock className="h-3.5 w-3.5" />
-                Recent
+                {t("artist.recent")}
               </button>
             </div>
 
@@ -317,7 +326,7 @@ export function ArtistView({
             >
               {ARTIST_SOURCES.map((opt) => (
                 <option key={opt.id} value={opt.id} className="bg-[#181818] text-white">
-                  Source: {opt.label}
+                  {t("artist.source")}: {opt.label}
                 </option>
               ))}
             </select>
@@ -367,6 +376,10 @@ export function ArtistView({
                   <p className="truncate text-xs text-zinc-400">
                     <ArtistLinks author={track.author} onOpenArtist={onOpenArtist} />
                     <span> • {sourceLabel(track.sourceName)}</span>
+                    {track.viewCount && track.viewCount > 0 ? (
+                      <span> • {formatViewCount(track.viewCount)}</span>
+                    ) : null}
+                    {track.publishedText ? <span> • {track.publishedText}</span> : null}
                   </p>
                 </div>
                 <span className="hidden text-xs tabular-nums text-zinc-400 sm:inline">
@@ -425,12 +438,12 @@ export function ArtistView({
               {showAllSongs ? (
                 <>
                   <ChevronUp className="h-3.5 w-3.5" />
-                  Show less
+                  {t("artist.showLess")}
                 </>
               ) : (
                 <>
                   <ChevronDown className="h-3.5 w-3.5" />
-                  Show all ({filteredSongs.length})
+                  {t("artist.showAll")} ({filteredSongs.length})
                 </>
               )}
             </button>

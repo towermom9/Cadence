@@ -151,7 +151,7 @@ export function App() {
   const [activeView, setActiveView] = useState<MainView>("home");
   const [viewHistory, setViewHistory] = useState<MainView[]>([]);
   const prevViewRef = useRef<MainView>("home");
-  const [libraryTab, setLibraryTab] = useState<"playlists" | "history">("playlists");
+  const [libraryTab, setLibraryTab] = useState<"playlists" | "community" | "history">("playlists");
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [selectedArtist, setSelectedArtist] = useState("");
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
@@ -293,15 +293,68 @@ export function App() {
     [socket]
   );
 
+  const isCommunityPlaylistId = useCallback(
+    (playlistId: string) => socket.communityPlaylists.some((p) => p.id === playlistId),
+    [socket.communityPlaylists]
+  );
+
   const handlePlayPlaylist = useCallback(
     (playlistId: string, shuffle = false, startIndex?: number) => {
-      socket.playPlaylist(playlistId, shuffle, startIndex);
+      if (isCommunityPlaylistId(playlistId)) {
+        socket.playCommunityPlaylist(playlistId, shuffle, startIndex);
+      } else {
+        socket.playPlaylist(playlistId, shuffle, startIndex);
+      }
       setLyricsSubjectTrack(null);
       setRelatedSubjectTrack(null);
       setNowPlayingTab("upnext");
       setNowPlayingOpen(true);
     },
-    [socket]
+    [isCommunityPlaylistId, socket]
+  );
+
+  const handleRenameAnyPlaylist = useCallback(
+    (playlistId: string, name: string) => {
+      if (isCommunityPlaylistId(playlistId)) {
+        socket.renameCommunityPlaylist(playlistId, name);
+      } else {
+        socket.renamePlaylist(playlistId, name);
+      }
+    },
+    [isCommunityPlaylistId, socket]
+  );
+
+  const handleDeleteAnyPlaylist = useCallback(
+    (playlistId: string) => {
+      if (isCommunityPlaylistId(playlistId)) {
+        socket.deleteCommunityPlaylist(playlistId);
+      } else {
+        socket.deletePlaylist(playlistId);
+      }
+    },
+    [isCommunityPlaylistId, socket]
+  );
+
+  const handleRemoveTrackFromAnyPlaylist = useCallback(
+    (playlistId: string, index: number) => {
+      if (isCommunityPlaylistId(playlistId)) {
+        socket.removeTrackFromCommunityPlaylist(playlistId, index);
+      } else {
+        socket.removeTrackFromPlaylist(playlistId, index);
+      }
+    },
+    [isCommunityPlaylistId, socket]
+  );
+
+  const handleReorderAnyPlaylistTracks = useCallback(
+    (playlistId: string, fromIndex: number, toIndex: number) => {
+      if (isCommunityPlaylistId(playlistId)) {
+        socket.reorderCommunityPlaylistTracks(playlistId, fromIndex, toIndex);
+      } else {
+        socket.reorderPlaylistTracks(playlistId, fromIndex, toIndex);
+      }
+    },
+    [isCommunityPlaylistId, socket]
   );
 
   const handleOpenArtist = useCallback(
@@ -874,7 +927,9 @@ export function App() {
 
   const currentGuild = guilds.find((g) => g.id === socket.selectedGuildId) ?? null;
   const activePlaylist =
-    socket.playlists.find((p) => p.id === selectedPlaylistId) ?? null;
+    socket.playlists.find((p) => p.id === selectedPlaylistId) ??
+    socket.communityPlaylists.find((p) => p.id === selectedPlaylistId) ??
+    null;
 
   const currentTrackAnnouncement =
     socket.preferences.screenReaderAnnouncements !== false && socket.playerState?.current
@@ -895,9 +950,13 @@ export function App() {
           <SaveToPlaylistModal
             tracks={saveModalTracks}
             playlists={sortedPlaylists}
+            communityPlaylists={socket.communityPlaylists}
+            guildName={currentGuild?.name}
             onClose={() => setSaveModalTracks(null)}
             onSaveToPlaylist={socket.addTracksToPlaylist}
             onCreatePlaylistWithTracks={socket.createPlaylistWithTracks}
+            onSaveToCommunityPlaylist={socket.addTracksToCommunityPlaylist}
+            onCreateCommunityPlaylistWithTracks={socket.createCommunityPlaylist}
           />
         </Suspense>
       )}
@@ -932,14 +991,14 @@ export function App() {
         onRemoveTrack={socket.removeTrack}
         onRemovePreviousTrack={socket.removePreviousTrack}
         onDismissQueue={socket.dismissQueue}
-        onRemoveFromPlaylist={socket.removeTrackFromPlaylist}
+        onRemoveFromPlaylist={handleRemoveTrackFromAnyPlaylist}
         onRemoveFromHistory={socket.removeHistoryEntry}
         onPlayPlaylist={handlePlayPlaylist}
         onTogglePinPlaylist={socket.togglePinPlaylist}
         onCreatePlaylistWithTracks={socket.createPlaylistWithTracks}
         onSyncPlaylist={(id) => socket.syncPlaylist(id)}
         onDeletePlaylist={(id) => {
-          socket.deletePlaylist(id);
+          handleDeleteAnyPlaylist(id);
           if (selectedPlaylistId === id && activeView === "playlist") {
             navigateTo("library");
           }
@@ -1037,6 +1096,8 @@ export function App() {
                 {activeView === "library" && (
                   <LibraryView
                     playlists={sortedPlaylists}
+                    communityPlaylists={socket.communityPlaylists}
+                    guildName={currentGuild?.name}
                     playlistSort={socket.playlistSort}
                     history={socket.history}
                     historyTotal={socket.historyTotal}
@@ -1044,6 +1105,7 @@ export function App() {
                     loadingMoreHistory={socket.loadingMoreHistory}
                     initialTab={libraryTab}
                     onCreatePlaylist={socket.createPlaylist}
+                    onCreateCommunityPlaylist={socket.createCommunityPlaylist}
                     onImportPlaylist={socket.importPlaylist}
                     onSetPlaylistSort={socket.setPlaylistSort}
                     onReorderPlaylists={socket.reorderPlaylists}
@@ -1053,6 +1115,7 @@ export function App() {
                       navigateTo("playlist");
                     }}
                     onPlayPlaylist={(id) => handlePlayPlaylist(id, false)}
+                    onPlayCommunityPlaylist={(id) => handlePlayPlaylist(id, false)}
                     onEnqueue={handleEnqueue}
                     onLoadMoreHistory={socket.loadMoreHistory}
                     onClearHistory={socket.clearHistory}
@@ -1068,11 +1131,11 @@ export function App() {
                     onBack={goBackView}
                     onPlayPlaylist={handlePlayPlaylist}
                     onTogglePinPlaylist={socket.togglePinPlaylist}
-                    onRenamePlaylist={socket.renamePlaylist}
+                    onRenamePlaylist={handleRenameAnyPlaylist}
                     onSyncPlaylist={socket.syncPlaylist}
-                    onDeletePlaylist={socket.deletePlaylist}
-                    onRemoveTrack={socket.removeTrackFromPlaylist}
-                    onReorderTracks={socket.reorderPlaylistTracks}
+                    onDeletePlaylist={handleDeleteAnyPlaylist}
+                    onRemoveTrack={handleRemoveTrackFromAnyPlaylist}
+                    onReorderTracks={handleReorderAnyPlaylistTracks}
                     onOpenArtist={handleOpenArtist}
                     onTrackContextMenu={handleTrackContextMenu}
                   />
@@ -1165,6 +1228,7 @@ export function App() {
                   onPrevious={socket.previous}
                   onRepeat={socket.setRepeat}
                   onVolume={socket.setVolume}
+                  onSetSleepTimer={socket.setSleepTimer}
                   onStop={socket.stop}
                   onSeek={socket.seek}
                   onSeekBy={socket.seekBy}
@@ -1217,6 +1281,7 @@ export function App() {
         onRepeat={socket.setRepeat}
         onShuffle={socket.shuffle}
         onSetFilter={socket.setFilter}
+        onSetSleepTimer={socket.setSleepTimer}
         onStop={socket.stop}
         onToggleLike={socket.toggleLike}
         onOpenSaveModal={handleOpenSaveModal}

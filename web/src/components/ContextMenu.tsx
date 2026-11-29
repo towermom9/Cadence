@@ -692,7 +692,7 @@ export function ContextMenu({
           </>
         ) : (
           <>
-            {!menu.playlist.isLiked && (
+            {!menu.playlist.isLiked && !menu.playlist.isCommunity && (
               <button
                 type="button"
                 onClick={() => {
@@ -715,7 +715,7 @@ export function ContextMenu({
               </button>
             )}
 
-            {menu.playlist.sourceUrl && (
+            {menu.playlist.sourceUrl && !menu.playlist.isCommunity && (
               <button
                 type="button"
                 onClick={() => {

@@ -20,6 +20,9 @@ import type {
   PlayerStateDTO,
   RepeatModeType,
   SearchSource,
+  SleepTimerAction,
+  SleepTimerDTO,
+  SleepTimerMode,
   ToastLevel,
   TrackDTO,
 } from "@shared/types";
@@ -78,6 +81,148 @@ function extractRequester(raw: unknown): RequesterInfo | undefined {
 const YOUTUBE_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
 const YTIMG_PATH_REGEX = /^\/vi(?:_webp)?\/([A-Za-z0-9_-]{11})\/(?:default|mqdefault|hqdefault|sddefault)\.(?:jpg|webp)$/i;
 
+export function parseYouTubeViewCount(raw: string | undefined | null): number {
+  if (!raw) return 0;
+  const cleaned = raw.toLowerCase().replace(/views?|watching/g, "").trim();
+  if (!cleaned || cleaned.includes("no")) return 0;
+  const compact = cleaned.match(/^([\d.,]+)\s*([kmb])$/i);
+  if (compact) {
+    const num = Number.parseFloat(compact[1].replace(/,/g, ""));
+    if (!Number.isFinite(num)) return 0;
+    const mult =
+      compact[2].toLowerCase() === "b"
+        ? 1_000_000_000
+        : compact[2].toLowerCase() === "m"
+          ? 1_000_000
+          : 1_000;
+    return Math.round(num * mult);
+  }
+  const digits = cleaned.replace(/[^0-9]/g, "");
+  if (!digits) return 0;
+  const parsed = Number.parseInt(digits, 10);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export function parseYouTubeDurationMs(raw: string | undefined | null): number {
+  if (!raw) return 0;
+  const parts = raw
+    .trim()
+    .split(":")
+    .map((p) => Number.parseInt(p, 10));
+  if (parts.length < 2 || parts.length > 3 || parts.some((n) => !Number.isFinite(n) || n < 0)) {
+    return 0;
+  }
+  const seconds =
+    parts.length === 3
+      ? parts[0] * 3600 + parts[1] * 60 + parts[2]
+      : parts[0] * 60 + parts[1];
+  return seconds * 1000;
+}
+
+export interface ParsedYouTubeVideoItem {
+  videoId: string;
+  title: string;
+  author: string;
+  viewCount: number;
+  publishedText?: string;
+  durationMs: number;
+}
+
+function readYtText(field: unknown): string {
+  if (!field || typeof field !== "object") return "";
+  const obj = field as { simpleText?: unknown; runs?: { text?: unknown }[] };
+  if (typeof obj.simpleText === "string") return obj.simpleText;
+  if (Array.isArray(obj.runs)) {
+    return obj.runs.map((r) => (typeof r?.text === "string" ? r.text : "")).join("");
+  }
+  return "";
+}
+
+export function extractYouTubeVideoRenderers(root: unknown): ParsedYouTubeVideoItem[] {
+  const results: ParsedYouTubeVideoItem[] = [];
+  const seen = new Set<string>();
+  const stack: unknown[] = [root];
+
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node || typeof node !== "object") continue;
+    if (Array.isArray(node)) {
+      for (let i = node.length - 1; i >= 0; i--) {
+        stack.push(node[i]);
+      }
+      continue;
+    }
+
+    const record = node as Record<string, unknown>;
+    if (record.videoRenderer && typeof record.videoRenderer === "object") {
+      const vr = record.videoRenderer as Record<string, unknown>;
+      const videoId = typeof vr.videoId === "string" ? vr.videoId : "";
+      const durationMs = parseYouTubeDurationMs(readYtText(vr.lengthText));
+      if (YOUTUBE_ID_REGEX.test(videoId) && !seen.has(videoId) && durationMs > 0) {
+        const title = readYtText(vr.title).trim();
+        const author = (
+          readYtText(vr.ownerText) ||
+          readYtText(vr.longBylineText) ||
+          readYtText(vr.shortBylineText)
+        ).trim();
+        const viewCount = parseYouTubeViewCount(
+          readYtText(vr.viewCountText) || readYtText(vr.shortViewCountText)
+        );
+        const publishedText = readYtText(vr.publishedTimeText).trim() || undefined;
+        if (title) {
+          seen.add(videoId);
+          results.push({
+            videoId,
+            title,
+            author: author || "Unknown Artist",
+            viewCount,
+            publishedText,
+            durationMs,
+          });
+        }
+      }
+      continue;
+    }
+
+    for (const val of Object.values(record)) {
+      if (val && typeof val === "object") {
+        stack.push(val);
+      }
+    }
+  }
+
+  return results;
+}
+
+async function fetchSortedYouTubeSearch(
+  query: string,
+  sort: ArtistSortMode
+): Promise<ParsedYouTubeVideoItem[]> {
+  // YouTube search filter protobufs: CAMSAhAB = Videos sorted by View Count, CAISAhAB = Videos sorted by Upload Date
+  const sp = sort === "recent" ? "CAISAhAB" : "CAMSAhAB";
+  const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&sp=${sp}`;
+  try {
+    const res = await fetch(url, {
+      signal: AbortSignal.timeout(4500),
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9",
+      },
+    });
+    if (!res.ok) return [];
+    const html = await res.text();
+    const match =
+      html.match(/var\s+ytInitialData\s*=\s*(\{[\s\S]*?\});\s*<\/script>/) ||
+      html.match(/window\["ytInitialData"\]\s*=\s*(\{[\s\S]*?\});/);
+    if (!match?.[1]) return [];
+    const data = JSON.parse(match[1]) as unknown;
+    return extractYouTubeVideoRenderers(data);
+  } catch {
+    return [];
+  }
+}
+
 const GOOGLE_IMAGE_HOSTS = new Set([
   "yt3.googleusercontent.com",
   "yt3.ggpht.com",
@@ -117,6 +262,7 @@ export function normalizeArtworkUrl(
 
   const looksLikeYouTube =
     sourceName === "youtube" ||
+    sourceName === "youtubemusic" ||
     Boolean(uri && (uri.includes("youtube.com") || uri.includes("youtu.be")));
   if (looksLikeYouTube && YOUTUBE_ID_REGEX.test(identifier)) {
     return `https://i.ytimg.com/vi/${identifier}/maxresdefault.jpg`;
@@ -174,6 +320,17 @@ export class MusicService {
   private emptyVcPauseAt = new Map<string, number>();
   private autoPausedByEmptyVc = new Set<string>();
   private lastPositionBroadcast = new Map<string, number>();
+  private sleepTimers = new Map<
+    string,
+    {
+      mode: SleepTimerMode;
+      action: SleepTimerAction;
+      endsAt: number | null;
+      setBy: string | null;
+      timer?: ReturnType<typeof setTimeout>;
+    }
+  >();
+  private pendingSleepPause = new Set<string>();
   private onStateChange: (guildId: string) => void;
   private onPositionSync: (
     guildId: string,
@@ -324,11 +481,26 @@ export class MusicService {
       this.stuckRecoveries.delete(player.guildId);
       this.dismissedGuilds.delete(player.guildId);
       this.lastPositionBroadcast.delete(player.guildId);
+      this.clearSleepTimer(player.guildId);
+      this.pendingSleepPause.delete(player.guildId);
       this.onStateChange(player.guildId);
       this.onControllerEvent("playerDestroy", player.guildId);
     });
 
     this.manager.on("trackStart", (player, track) => {
+      if (this.pendingSleepPause.has(player.guildId)) {
+        this.pendingSleepPause.delete(player.guildId);
+        void player
+          .pause()
+          .then(() => {
+            this.onGuildToast(player.guildId, "info", "Sleep timer ended - playback paused.");
+            this.onVoiceStatus(player.guildId, "Sleep timer ended - playback paused.");
+            this.emitStateChange(player.guildId);
+          })
+          .catch(() => {});
+        return;
+      }
+
       this.clearInactivityTimer(player.guildId);
       if (this.getHumanListenerCount(player.guildId) > 0) {
         this.clearEmptyVcTimer(player.guildId);
@@ -386,6 +558,20 @@ export class MusicService {
         void player.queue.utils.save().catch(() => {});
         this.onStateChange(player.guildId);
         return;
+      }
+
+      const activeSleep = this.sleepTimers.get(player.guildId);
+      if (activeSleep?.mode === "end_of_track" && payload?.reason === "finished") {
+        const action = activeSleep.action;
+        this.clearSleepTimer(player.guildId);
+        if (action === "disconnect") {
+          this.onGuildToast(player.guildId, "info", "Sleep timer ended - disconnected from voice.");
+          this.onVoiceStatus(player.guildId, "Sleep timer ended - disconnected from voice channel.");
+          void player.destroy("Sleep timer ended").catch(() => {});
+          return;
+        }
+        // Pause immediately when the next track begins (or if queue ended)
+        this.pendingSleepPause.add(player.guildId);
       }
 
       // If Queue Loop is on and the last manual track just finished, lavalink-client shifted
@@ -734,6 +920,7 @@ export class MusicService {
         title: dto.title,
         author: dto.author,
         uri: dto.uri ?? undefined,
+        identifier: dto.identifier || undefined,
         duration: dto.duration,
         artworkUrl: dto.artworkUrl,
       },
@@ -849,10 +1036,110 @@ export class MusicService {
 
     const sort: ArtistSortMode = options?.sort === "recent" ? "recent" : "popular";
     const source: SearchSource = options?.source ?? "auto";
-    const node = this.getConnectedNode();
     const currentYear = new Date().getFullYear();
     const prevYear = currentYear - 1;
+    const needle = cleanName.toLowerCase();
+    const needleRegex = new RegExp(
+      `(?:^|\\b)${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\b|$)`,
+      "i"
+    );
 
+    const normalizeTitleKey = (title: string, duration: number) => {
+      const stripped = title
+        .replace(/\(.*?\)|\[.*?\]/g, "")
+        .replace(/[^a-z0-9]+/gi, " ")
+        .trim()
+        .toLowerCase();
+      if (!stripped || duration <= 0) return "";
+      return `${stripped}:${Math.round(duration / 3000)}`;
+    };
+
+    const isArtistMatch = (dto: Pick<TrackDTO, "title" | "author">) => {
+      const authorLower = cleanArtistTag(dto.author).toLowerCase();
+      const artistParts = splitArtists(dto.author).map((p) => p.toLowerCase());
+      const titleLower = dto.title.toLowerCase();
+      return (
+        authorLower === needle ||
+        authorLower.includes(needle) ||
+        artistParts.includes(needle) ||
+        (needle.length >= 4 && titleLower.startsWith(`${needle} -`)) ||
+        (/\b(?:feat\.|ft\.)\s+[^-–\u2014]+/i.test(dto.title) && needleRegex.test(dto.title))
+      );
+    };
+
+    // For YouTube / Auto / YT Music, use YouTube's true View Count (Popular) and Upload Date (Recent) sort params
+    if (source === "auto" || source === "ytsearch" || source === "ytmsearch") {
+      const ytQueries =
+        sort === "recent"
+          ? [`${cleanName} official`, `${cleanName} audio`, cleanName]
+          : [cleanName, `${cleanName} official`];
+      const ytResults = await Promise.all(
+        ytQueries.map((q) => fetchSortedYouTubeSearch(q, sort))
+      );
+
+      const ytExact: TrackDTO[] = [];
+      const ytFallback: TrackDTO[] = [];
+      const seenYtIds = new Set<string>();
+      const seenYtTitleDur = new Set<string>();
+
+      for (const batch of ytResults) {
+        for (const item of batch) {
+          if (seenYtIds.has(item.videoId)) continue;
+          // Skip very short clips (<35s) and long multi-hour compilations (>20m)
+          if (item.durationMs < 35_000 || item.durationMs > 20 * 60_000) continue;
+          seenYtIds.add(item.videoId);
+
+          const titleDurKey = normalizeTitleKey(item.title, item.durationMs);
+          if (titleDurKey && seenYtTitleDur.has(titleDurKey)) continue;
+          if (titleDurKey) seenYtTitleDur.add(titleDurKey);
+
+          const dto: TrackDTO = {
+            encoded: "",
+            identifier: item.videoId,
+            title: item.title,
+            author: item.author,
+            duration: item.durationMs,
+            uri: `https://www.youtube.com/watch?v=${item.videoId}`,
+            artworkUrl: `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg`,
+            sourceName: source === "ytmsearch" ? "youtubemusic" : "youtube",
+            isStream: false,
+            viewCount: item.viewCount > 0 ? item.viewCount : undefined,
+            publishedText: item.publishedText,
+            requester,
+          };
+
+          if (isArtistMatch(dto)) {
+            ytExact.push(dto);
+          } else {
+            ytFallback.push(dto);
+          }
+        }
+      }
+
+      if (sort === "popular") {
+        ytExact.sort((a, b) => (b.viewCount ?? 0) - (a.viewCount ?? 0));
+        ytFallback.sort((a, b) => (b.viewCount ?? 0) - (a.viewCount ?? 0));
+      }
+
+      if (ytExact.length >= 4) {
+        const topSongs = ytExact.slice(0, 60);
+        const usedIds = new Set(topSongs.map((t) => t.identifier));
+        const relatedTracks = ytFallback
+          .filter((t) => !usedIds.has(t.identifier))
+          .slice(0, 18);
+        return {
+          name: cleanName,
+          artworkUrl: topSongs[0]?.artworkUrl ?? null,
+          trackCount: topSongs.length,
+          topSongs,
+          relatedTracks,
+          sort,
+          source,
+        };
+      }
+    }
+
+    const node = this.getConnectedNode();
     const searchSpecs: { query: string; source: SearchPlatform }[] =
       source === "auto"
         ? sort === "recent"
@@ -885,25 +1172,10 @@ export class MusicService {
       searchSpecs.map((spec) => node.search(spec, requester))
     );
 
-    const needle = cleanName.toLowerCase();
-    const needleRegex = new RegExp(
-      `(?:^|\\b)${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\b|$)`,
-      "i"
-    );
     const exactMatches: TrackDTO[] = [];
     const fallbackTracks: TrackDTO[] = [];
     const seenIds = new Set<string>();
     const seenTitleDur = new Set<string>();
-
-    const normalizeTitleKey = (title: string, duration: number) => {
-      const stripped = title
-        .replace(/\(.*?\)|\[.*?\]/g, "")
-        .replace(/[^a-z0-9]+/gi, " ")
-        .trim()
-        .toLowerCase();
-      if (!stripped || duration <= 0) return "";
-      return `${stripped}:${Math.round(duration / 3000)}`;
-    };
 
     for (const outcome of searches) {
       if (outcome.status !== "fulfilled" || outcome.value.loadType === "error") continue;
@@ -917,17 +1189,7 @@ export class MusicService {
         if (titleDurKey && seenTitleDur.has(titleDurKey)) continue;
         if (titleDurKey) seenTitleDur.add(titleDurKey);
 
-        const authorLower = cleanArtistTag(dto.author).toLowerCase();
-        const artistParts = splitArtists(dto.author).map((p) => p.toLowerCase());
-        const titleLower = dto.title.toLowerCase();
-
-        const isArtistMatch =
-          authorLower === needle ||
-          artistParts.includes(needle) ||
-          (needle.length >= 4 && titleLower.startsWith(`${needle} -`)) ||
-          /\b(?:feat\.|ft\.)\s+[^-–\u2014]+/i.test(dto.title) && needleRegex.test(dto.title);
-
-        if (isArtistMatch) {
+        if (isArtistMatch(dto)) {
           exactMatches.push(dto);
         } else {
           fallbackTracks.push(dto);
@@ -2168,6 +2430,110 @@ export class MusicService {
     return next;
   }
 
+  getSleepTimer(guildId: string): SleepTimerDTO | null {
+    const entry = this.sleepTimers.get(guildId);
+    if (!entry) return null;
+    return {
+      mode: entry.mode,
+      action: entry.action,
+      endsAt: entry.endsAt,
+      setBy: entry.setBy,
+    };
+  }
+
+  clearSleepTimer(guildId: string): void {
+    const entry = this.sleepTimers.get(guildId);
+    if (entry?.timer) {
+      clearTimeout(entry.timer);
+    }
+    this.sleepTimers.delete(guildId);
+  }
+
+  private async executeSleepTimer(guildId: string): Promise<void> {
+    const entry = this.sleepTimers.get(guildId);
+    if (!entry) return;
+    const action = entry.action;
+    this.clearSleepTimer(guildId);
+
+    const player = this.getPlayer(guildId);
+    if (!player) {
+      this.emitStateChange(guildId);
+      return;
+    }
+
+    if (action === "disconnect") {
+      this.onGuildToast(guildId, "info", "Sleep timer ended - disconnected from voice.");
+      this.onVoiceStatus(guildId, "Sleep timer ended - disconnected from voice channel.");
+      await player.destroy("Sleep timer ended").catch(() => {});
+      this.emitStateChange(guildId);
+      return;
+    }
+
+    if (!player.paused) {
+      await player.pause().catch(() => {});
+    }
+    this.onGuildToast(guildId, "info", "Sleep timer ended - playback paused.");
+    this.onVoiceStatus(guildId, "Sleep timer ended - playback paused.");
+    this.emitStateChange(guildId);
+  }
+
+  setSleepTimer(
+    guildId: string,
+    opts: {
+      mode: SleepTimerMode | "off";
+      minutes?: number;
+      action?: SleepTimerAction;
+      setBy?: string | null;
+    }
+  ): SleepTimerDTO | null {
+    this.clearSleepTimer(guildId);
+    this.pendingSleepPause.delete(guildId);
+
+    if (opts.mode === "off") {
+      this.emitStateChange(guildId);
+      return null;
+    }
+
+    const player = this.getPlayer(guildId);
+    if (!player) {
+      throw new Error("Nothing is playing right now.");
+    }
+
+    const action: SleepTimerAction = opts.action === "disconnect" ? "disconnect" : "pause";
+    const setBy = opts.setBy ?? null;
+
+    if (opts.mode === "end_of_track") {
+      this.sleepTimers.set(guildId, {
+        mode: "end_of_track",
+        action,
+        endsAt: null,
+        setBy,
+      });
+      this.emitStateChange(guildId);
+      return this.getSleepTimer(guildId);
+    }
+
+    const clampedMinutes = Math.max(
+      1,
+      Math.min(480, Math.round(typeof opts.minutes === "number" && Number.isFinite(opts.minutes) ? opts.minutes : 30))
+    );
+    const delayMs = clampedMinutes * 60_000;
+    const endsAt = Date.now() + delayMs;
+    const timer = setTimeout(() => {
+      void this.executeSleepTimer(guildId);
+    }, delayMs);
+
+    this.sleepTimers.set(guildId, {
+      mode: "duration",
+      action,
+      endsAt,
+      setBy,
+      timer,
+    });
+    this.emitStateChange(guildId);
+    return this.getSleepTimer(guildId);
+  }
+
   async clearEffects(guildId: string): Promise<void> {
     await this.applyFilter(guildId, "none");
   }
@@ -2573,6 +2939,7 @@ export class MusicService {
         autoplay: this.isAutoplayEnabled(guildId),
         autoplayMood: this.getAutoplayMood(guildId),
         activeFilter: "none",
+        sleepTimer: null,
         current: null,
         queue: [],
         previous: [],
@@ -2605,6 +2972,7 @@ export class MusicService {
       autoplay: this.isAutoplayEnabled(guildId),
       autoplayMood: this.getAutoplayMood(guildId),
       activeFilter: this.activeFilters.get(guildId) ?? "none",
+      sleepTimer: this.getSleepTimer(guildId),
       current: player.queue.current ? trackToDTO(player.queue.current) : null,
       queue: player.queue.tracks.map(trackToDTO),
       previous: player.queue.previous.map(trackToDTO),
@@ -2624,6 +2992,10 @@ export class MusicService {
     for (const guildId of [...this.emptyVcDisconnectTimers.keys()]) {
       this.clearEmptyVcDisconnectTimer(guildId);
     }
+    for (const guildId of [...this.sleepTimers.keys()]) {
+      this.clearSleepTimer(guildId);
+    }
+    this.pendingSleepPause.clear();
     this.autoPausedByEmptyVc.clear();
     this.queueLoopWrapped.clear();
     this.activePlaylistNames.clear();

@@ -13,6 +13,7 @@ import type {
   SearchSource,
   SupportedLocale,
   ThemeAccentId,
+  TrackContributorDTO,
   TrackDTO,
   UserPreferencesDTO,
   UserProfileDTO,
@@ -192,6 +193,19 @@ interface PinnedTrackRow {
   pinned_at: number;
 }
 
+interface GuildPlaylistRow {
+  id: string;
+  guild_id: string;
+  name: string;
+  tracks_json: string;
+  created_by_id: string;
+  created_by_name: string;
+  created_by_avatar: string | null;
+  last_played_at?: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
 interface HistoryRow {
   id: number;
   user_id: string;
@@ -276,6 +290,21 @@ export class CadenceDatabase {
       );
 
       CREATE INDEX IF NOT EXISTS idx_playlists_user ON playlists(user_id, updated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS guild_playlists (
+        id TEXT PRIMARY KEY,
+        guild_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        tracks_json TEXT NOT NULL DEFAULT '[]',
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_by_avatar TEXT,
+        last_played_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_guild_playlists_guild ON guild_playlists(guild_id, updated_at DESC);
 
       CREATE TABLE IF NOT EXISTS play_history (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1676,6 +1705,212 @@ export class CadenceDatabase {
       ownerUserId: existing?.ownerUserId ?? config.ownerUserId ?? null,
       setupCompleted: existing?.setupCompleted ?? true,
     });
+  }
+
+  private rowToGuildPlaylist(row: GuildPlaylistRow): PlaylistDTO {
+    return {
+      id: row.id,
+      name: row.name,
+      tracks: this.safeParseTracks(row.tracks_json),
+      guildId: row.guild_id,
+      isCommunity: true,
+      createdBy: {
+        id: row.created_by_id,
+        username: row.created_by_name,
+        avatarUrl: row.created_by_avatar ?? null,
+      },
+      lastPlayedAt: row.last_played_at ?? null,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  getGuildPlaylists(guildId: string): PlaylistDTO[] {
+    const rows = this.db
+      .query<GuildPlaylistRow, [string]>(
+        `SELECT id, guild_id, name, tracks_json, created_by_id, created_by_name, created_by_avatar, last_played_at, created_at, updated_at
+         FROM guild_playlists
+         WHERE guild_id = ?
+         ORDER BY updated_at DESC`
+      )
+      .all(guildId);
+    return rows.map((row) => this.rowToGuildPlaylist(row));
+  }
+
+  getGuildPlaylist(guildId: string, playlistId: string): PlaylistDTO | null {
+    const row = this.db
+      .query<GuildPlaylistRow, [string, string]>(
+        `SELECT id, guild_id, name, tracks_json, created_by_id, created_by_name, created_by_avatar, last_played_at, created_at, updated_at
+         FROM guild_playlists
+         WHERE guild_id = ? AND id = ?`
+      )
+      .get(guildId, playlistId);
+    return row ? this.rowToGuildPlaylist(row) : null;
+  }
+
+  createGuildPlaylist(
+    guildId: string,
+    name: string,
+    creator: TrackContributorDTO,
+    initialTracks: TrackDTO[] = []
+  ): PlaylistDTO {
+    const trimmed = name.trim().slice(0, 64);
+    if (!trimmed) {
+      throw new Error("Community playlist name cannot be empty.");
+    }
+    const now = Date.now();
+    const id = `c_${randomUUID()}`;
+    const stamped = initialTracks
+      .filter((t) => !t.isStream)
+      .map((t) => ({
+        ...t,
+        addedBy: t.addedBy ?? creator,
+        addedAt: t.addedAt ?? now,
+      }));
+    this.db
+      .query(
+        `INSERT INTO guild_playlists (id, guild_id, name, tracks_json, created_by_id, created_by_name, created_by_avatar, last_played_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+      )
+      .run(
+        id,
+        guildId,
+        trimmed,
+        JSON.stringify(stamped),
+        creator.id,
+        creator.username,
+        creator.avatarUrl ?? null,
+        now,
+        now
+      );
+
+    return {
+      id,
+      name: trimmed,
+      tracks: stamped,
+      guildId,
+      isCommunity: true,
+      createdBy: creator,
+      lastPlayedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
+  renameGuildPlaylist(guildId: string, playlistId: string, name: string): PlaylistDTO | null {
+    const trimmed = name.trim().slice(0, 64);
+    if (!trimmed) {
+      throw new Error("Community playlist name cannot be empty.");
+    }
+    const now = Date.now();
+    const res = this.db
+      .query(
+        `UPDATE guild_playlists SET name = ?, updated_at = ? WHERE guild_id = ? AND id = ?`
+      )
+      .run(trimmed, now, guildId, playlistId);
+    if (res.changes === 0) return null;
+    return this.getGuildPlaylist(guildId, playlistId);
+  }
+
+  deleteGuildPlaylist(guildId: string, playlistId: string): boolean {
+    const res = this.db
+      .query(`DELETE FROM guild_playlists WHERE guild_id = ? AND id = ?`)
+      .run(guildId, playlistId);
+    return res.changes > 0;
+  }
+
+  addTracksToGuildPlaylist(
+    guildId: string,
+    playlistId: string,
+    tracks: TrackDTO[],
+    addedBy: TrackContributorDTO
+  ): { playlist: PlaylistDTO; added: number } | null {
+    const playlist = this.getGuildPlaylist(guildId, playlistId);
+    if (!playlist) return null;
+
+    const existingIds = new Set(playlist.tracks.map((t) => t.identifier));
+    const now = Date.now();
+    const toAdd: TrackDTO[] = [];
+    for (const track of tracks) {
+      if (track.isStream) continue;
+      if (track.identifier && existingIds.has(track.identifier)) continue;
+      if (track.identifier) existingIds.add(track.identifier);
+      toAdd.push({
+        ...track,
+        addedBy,
+        addedAt: now,
+      });
+    }
+
+    if (toAdd.length === 0) {
+      return { playlist, added: 0 };
+    }
+
+    const updatedTracks = [...playlist.tracks, ...toAdd];
+    this.db
+      .query(
+        `UPDATE guild_playlists SET tracks_json = ?, updated_at = ? WHERE guild_id = ? AND id = ?`
+      )
+      .run(JSON.stringify(updatedTracks), now, guildId, playlistId);
+
+    return {
+      playlist: { ...playlist, tracks: updatedTracks, updatedAt: now },
+      added: toAdd.length,
+    };
+  }
+
+  removeTrackFromGuildPlaylist(
+    guildId: string,
+    playlistId: string,
+    index: number
+  ): { playlist: PlaylistDTO; removed: TrackDTO } | null {
+    const playlist = this.getGuildPlaylist(guildId, playlistId);
+    if (!playlist || index < 0 || index >= playlist.tracks.length) return null;
+    const tracks = [...playlist.tracks];
+    const [removed] = tracks.splice(index, 1);
+    const now = Date.now();
+    this.db
+      .query(
+        `UPDATE guild_playlists SET tracks_json = ?, updated_at = ? WHERE guild_id = ? AND id = ?`
+      )
+      .run(JSON.stringify(tracks), now, guildId, playlistId);
+    return { playlist: { ...playlist, tracks, updatedAt: now }, removed };
+  }
+
+  reorderGuildPlaylistTracks(
+    guildId: string,
+    playlistId: string,
+    fromIndex: number,
+    toIndex: number
+  ): PlaylistDTO | null {
+    const playlist = this.getGuildPlaylist(guildId, playlistId);
+    if (
+      !playlist ||
+      fromIndex < 0 ||
+      fromIndex >= playlist.tracks.length ||
+      toIndex < 0 ||
+      toIndex >= playlist.tracks.length
+    ) {
+      return playlist;
+    }
+    if (fromIndex === toIndex) return playlist;
+    const tracks = [...playlist.tracks];
+    const [moved] = tracks.splice(fromIndex, 1);
+    tracks.splice(toIndex, 0, moved);
+    const now = Date.now();
+    this.db
+      .query(
+        `UPDATE guild_playlists SET tracks_json = ?, updated_at = ? WHERE guild_id = ? AND id = ?`
+      )
+      .run(JSON.stringify(tracks), now, guildId, playlistId);
+    return { ...playlist, tracks, updatedAt: now };
+  }
+
+  markGuildPlaylistPlayed(guildId: string, playlistId: string): void {
+    const now = Date.now();
+    this.db
+      .query(`UPDATE guild_playlists SET last_played_at = ? WHERE guild_id = ? AND id = ?`)
+      .run(now, guildId, playlistId);
   }
 
   close(): void {

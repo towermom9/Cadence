@@ -76,7 +76,7 @@ A free and open-source Discord music bot and real-time web dashboard inspired by
 </details>
 
 <details>
-  <summary><strong>Discord Slash &amp; Prefix Commands (38 Commands)</strong></summary>
+  <summary><strong>Discord Slash &amp; Prefix Commands (39 Commands)</strong></summary>
 
 - **Playback & Search**:
   - `/play <query> [source]` - Queue a song or playlist with live autocomplete from recent history & YouTube suggestions.
@@ -85,13 +85,13 @@ A free and open-source Discord music bot and real-time web dashboard inspired by
   - `/search <query> [source]` - Search and pick from an interactive dropdown menu.
   - `/connect`, `/pause`, `/resume`, `/skip [amount]`, `/skipto <position>`, `/back`, `/replay`, `/seek <seconds>`, `/forward [seconds]`, `/rewind [seconds]`, `/stop`
 - **Audio, Queue & History**:
-  - `/volume <0-100>`, `/loop <off|track|queue>`, `/autoplay`, `/filter <preset>` (9 DSP presets: `bassboost`, `nightcore`, `vaporwave`, `8d`, `karaoke`, `lowpass`, `tremolo`, `vibrato`, `none`), `/speed <0.5-2.0>`, `/pitch <0.5-2.0>`, `/cleareffect`
+  - `/volume <0-100>`, `/loop <off|track|queue>`, `/autoplay`, `/sleeptimer [minutes|end_of_track|off] [action]`, `/filter <preset>` (9 DSP presets: `bassboost`, `nightcore`, `vaporwave`, `8d`, `karaoke`, `lowpass`, `tremolo`, `vibrato`, `none`), `/speed <0.5-2.0>`, `/pitch <0.5-2.0>`, `/cleareffect`
   - `/queue`, `/related`, `/history`, `/nowplaying`, `/grab`, `/shuffle`, `/move <from> <to>`, `/swap <first> <second>`, `/remove <position>`, `/clear`, `/lyrics`
 - **Playlists, Settings & Utility**:
-  - `/playlist <list|view|create|add|savequeue|remove|rename|play|delete>` - Manage and play your personal playlists from Discord.
+  - `/playlist <list|view|create|add|savequeue|remove|rename|play|delete>` - Manage and play your personal playlists from Discord (plus shared per-server **Community Playlists** with contributor attribution in the web dashboard).
   - `/settings <view|volume|247|autoplay|dj|duplicates|prefix|emptyvc|playnext|related|maxhistory|reset>` - Configure server settings (Tier 3 Admin / Owner).
   - `/dashboard`, `/ping`, `/help`
-  - Plus customizable prefix commands (`?play`, `?playnext`, `?connect`, `?skip`, `?skipto`, `?back`, `?replay`, `?forward`, `?rewind`, `?pause`, `?resume`, `?stop`, `?volume`, `?loop`, `?shuffle`, `?move`, `?swap`, `?clear`, `?autoplay`, `?cleareffect`, `?queue`, `?related`, `?history`, `?grab`, `?np`).
+  - Plus customizable prefix commands (`?play`, `?playnext`, `?connect`, `?skip`, `?skipto`, `?back`, `?replay`, `?forward`, `?rewind`, `?pause`, `?resume`, `?stop`, `?volume`, `?loop`, `?shuffle`, `?move`, `?swap`, `?clear`, `?autoplay`, `?sleeptimer`/`?sleep`, `?cleareffect`, `?queue`, `?related`, `?history`, `?grab`, `?np`).
 
 </details>
 

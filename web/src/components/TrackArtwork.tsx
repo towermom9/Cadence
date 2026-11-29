@@ -23,14 +23,27 @@ type ArtworkTrackInput = Pick<TrackDTO, "artworkUrl" | "identifier" | "sourceNam
   title?: string;
 };
 
+function isYouTubeSourceName(sourceName: string | undefined): boolean {
+  const norm = (sourceName || "").toLowerCase().trim();
+  return norm === "youtube" || norm === "youtubemusic" || norm === "ytsearch" || norm === "ytmsearch";
+}
+
+function isYouTubeUri(uri: string | null | undefined): boolean {
+  if (!uri) return false;
+  return /(?:youtube\.com|youtu\.be)/i.test(uri);
+}
+
 export function extractYouTubeId(track: ArtworkTrackInput | null | undefined): string | null {
   if (!track) return null;
   const raw = track.artworkUrl?.trim() || "";
   if (raw) {
     try {
       const parsed = new URL(raw);
-      const match = parsed.pathname.match(YTIMG_PATH_REGEX);
-      if (match) return match[1];
+      const host = parsed.hostname.toLowerCase();
+      if (host.endsWith(".ytimg.com") || host === "img.youtube.com") {
+        const match = parsed.pathname.match(YTIMG_PATH_REGEX);
+        if (match) return match[1];
+      }
     } catch {
       // Ignore malformed raw URL
     }
@@ -39,7 +52,11 @@ export function extractYouTubeId(track: ArtworkTrackInput | null | undefined): s
     const uriMatch = track.uri.match(YT_URI_ID_REGEX);
     if (uriMatch) return uriMatch[1];
   }
-  if (YOUTUBE_ID_REGEX.test(track.identifier || "")) {
+  // Only treat identifier as a YouTube video ID when the track actually originates from YouTube
+  if (
+    (isYouTubeSourceName(track.sourceName) || isYouTubeUri(track.uri)) &&
+    YOUTUBE_ID_REGEX.test(track.identifier || "")
+  ) {
     return track.identifier;
   }
   return null;
@@ -73,10 +90,8 @@ export function buildArtworkCandidates(track: ArtworkTrackInput | null | undefin
     Boolean(ytId) &&
     (isYtImg ||
       isGoogleUserContent ||
-      track.sourceName === "youtube" ||
-      Boolean(track.uri?.includes("youtube")) ||
-      Boolean(track.uri?.includes("youtu.be")) ||
-      !raw);
+      isYouTubeSourceName(track.sourceName) ||
+      isYouTubeUri(track.uri));
 
   if (raw) {
     if (isGoogleUserContent) {
@@ -138,17 +153,30 @@ function TrackArtworkInner({
   className = "h-full w-full",
   iconClassName = "h-1/2 w-1/2",
 }: Props) {
+  const trackKey = track
+    ? `${track.sourceName || ""}|${track.identifier || ""}|${track.artworkUrl || ""}|${track.uri || ""}`
+    : "";
+
   const candidates = useMemo(
     () => buildArtworkCandidates(track),
     [track?.artworkUrl, track?.identifier, track?.sourceName, track?.uri]
   );
-  const [candidateIdx, setCandidateIdx] = useState(0);
-  const [retryRound, setRetryRound] = useState(0);
+
+  const [state, setState] = useState<{ key: string; idx: number; retry: number }>({
+    key: trackKey,
+    idx: 0,
+    retry: 0,
+  });
+
+  // Reset synchronously on track change so a previous song's fallback index never leaks for 1 frame
+  const candidateIdx = state.key === trackKey ? state.idx : 0;
+  const retryRound = state.key === trackKey ? state.retry : 0;
 
   useEffect(() => {
-    setCandidateIdx(0);
-    setRetryRound(0);
-  }, [track?.artworkUrl, track?.identifier, track?.uri]);
+    if (state.key !== trackKey) {
+      setState({ key: trackKey, idx: 0, retry: 0 });
+    }
+  }, [state.key, trackKey]);
 
   const baseSrc = candidates[candidateIdx];
 
@@ -160,20 +188,34 @@ function TrackArtworkInner({
 
     const delay = RETRY_DELAYS_MS[Math.min(retryRound, RETRY_DELAYS_MS.length - 1)];
     const timer = setTimeout(() => {
-      setRetryRound((r) => r + 1);
-      setCandidateIdx(0);
+      setState((prev) => ({
+        key: trackKey,
+        idx: 0,
+        retry: (prev.key === trackKey ? prev.retry : 0) + 1,
+      }));
     }, delay);
 
     return () => clearTimeout(timer);
-  }, [candidateIdx, candidates.length, retryRound, track]);
+  }, [candidateIdx, candidates.length, retryRound, track, trackKey]);
+
+  const advanceCandidate = () => {
+    setState((prev) => ({
+      key: trackKey,
+      idx: (prev.key === trackKey ? prev.idx : 0) + 1,
+      retry: prev.key === trackKey ? prev.retry : 0,
+    }));
+  };
 
   if (!track || !baseSrc) {
     return (
       <div
         onClick={() => {
           if (candidates.length > 0) {
-            setRetryRound((r) => r + 1);
-            setCandidateIdx(0);
+            setState((prev) => ({
+              key: trackKey,
+              idx: 0,
+              retry: (prev.key === trackKey ? prev.retry : 0) + 1,
+            }));
           }
         }}
         className={`flex items-center justify-center bg-[#181818] text-zinc-600 ${className}`}
@@ -189,7 +231,7 @@ function TrackArtworkInner({
   return (
     <div className={`overflow-hidden bg-[#181818] ${className}`}>
       <img
-        key={`${src}-${retryRound}`}
+        key={`${trackKey}-${src}-${retryRound}`}
         src={src}
         alt={alt ?? track.title ?? "Artwork"}
         referrerPolicy="no-referrer"
@@ -199,15 +241,16 @@ function TrackArtworkInner({
           const img = e.currentTarget;
           const decoded = decodeURIComponent(baseSrc);
           if (
-            (img.naturalWidth === 0 || img.naturalHeight === 0) ||
+            img.naturalWidth === 0 ||
+            img.naturalHeight === 0 ||
             (/\/(?:maxresdefault|sddefault)\.(?:jpg|webp)/i.test(decoded) &&
               img.naturalWidth <= 120 &&
               img.naturalHeight <= 90)
           ) {
-            setCandidateIdx((i) => i + 1);
+            advanceCandidate();
           }
         }}
-        onError={() => setCandidateIdx((i) => i + 1)}
+        onError={advanceCandidate}
         className={`h-full w-full object-cover ${cropBars ? "scale-[1.35]" : ""}`}
       />
     </div>

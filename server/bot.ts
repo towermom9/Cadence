@@ -31,10 +31,12 @@ import type {
   GuildSummaryDTO,
   RepeatModeType,
   SearchSource,
+  SleepTimerAction,
   ToastLevel,
   TrackDTO,
 } from "@shared/types";
 import type { SearchPlatform } from "lavalink-client";
+import { TtlCache } from "./cache";
 import { config } from "./config";
 import type { CadenceDatabase } from "./db";
 import { fetchLyrics, stripEnhancedLrcTags } from "./lyrics";
@@ -121,6 +123,7 @@ export class CadenceBot {
   private botOwnerIds = new Set<string>();
   private pendingSearchCache = new Map<string, TrackDTO[]>();
   private pendingRelatedCache = new Map<string, PendingRelatedSession>();
+  private autocompleteCache = new TtlCache<{ tracks: TrackDTO[]; suggestions: string[] }>(60_000, 120);
   private controllerMessages = new Map<string, { channelId: string; messageId: string }>();
   private controllerTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private controllerQueues = new Map<string, Promise<void>>();
@@ -820,6 +823,34 @@ export class CadenceBot {
           opt.setName("value").setDescription("Pitch multiplier (1.0 = normal)").setRequired(true).setMinValue(0.5).setMaxValue(2.0)
         ),
       new SlashCommandBuilder().setName("cleareffect").setDescription("Reset all audio filters, speed, and pitch effects"),
+      new SlashCommandBuilder()
+        .setName("sleeptimer")
+        .setDescription("Set or cancel a sleep timer to pause playback or disconnect")
+        .addIntegerOption((opt) =>
+          opt
+            .setName("minutes")
+            .setDescription("Minutes until sleep timer triggers (1 - 480)")
+            .setMinValue(1)
+            .setMaxValue(480)
+        )
+        .addStringOption((opt) =>
+          opt
+            .setName("mode")
+            .setDescription("End of current song or turn off timer")
+            .addChoices(
+              { name: "End of Current Song", value: "end_of_track" },
+              { name: "Turn Off", value: "off" }
+            )
+        )
+        .addStringOption((opt) =>
+          opt
+            .setName("action")
+            .setDescription("What happens when the sleep timer finishes")
+            .addChoices(
+              { name: "Pause Playback", value: "pause" },
+              { name: "Disconnect Bot", value: "disconnect" }
+            )
+        ),
       new SlashCommandBuilder().setName("lyrics").setDescription("Fetch lyrics for the current track"),
       new SlashCommandBuilder()
         .setName("playlist")
@@ -1041,6 +1072,32 @@ export class CadenceBot {
     let lastError: unknown;
     for (let attempt = 1; attempt <= Math.max(1, maxAttempts); attempt++) {
       try {
+        // Avoid redundant global overwrites on restart when Discord's live commands already match
+        const existingCmds =
+          typeof this.client.application.commands.fetch === "function"
+            ? await this.client.application.commands.fetch().catch(() => null)
+            : null;
+        if (existingCmds && existingCmds.size === payload.length) {
+          const liveNames = [...existingCmds.values()].map((c) => c.name).sort().join(",");
+          const targetNames = [...expectedNames].sort().join(",");
+          const sameDescriptionsAndOptions =
+            liveNames === targetNames &&
+            payload.every((target) => {
+              const live = [...existingCmds.values()].find((c) => c.name === target.name);
+              if (!live) return false;
+              const liveOpts = Array.isArray(live.options) ? live.options.length : 0;
+              const targetOpts = Array.isArray(target.options) ? target.options.length : 0;
+              return live.description === target.description && liveOpts === targetOpts;
+            });
+          if (sameDescriptionsAndOptions) {
+            console.log(
+              `[Bot] Global slash commands already up to date (${payload.length} commands).`
+            );
+            await this.clearStaleGuildSlashCommands();
+            return [...existingCmds.values()].map((cmd) => cmd.name);
+          }
+        }
+
         const registered = await this.client.application.commands.set(payload);
         const registeredNames = registered
           ? [...registered.values()].map((cmd) => cmd.name)
@@ -1398,6 +1455,14 @@ export class CadenceBot {
       footerParts.push(state.autoPausedEmptyVc ? "Paused (Empty VC)" : "Paused");
     }
     if (loopLabel !== "Off") footerParts.push(`Loop: ${loopLabel}`);
+    if (state.sleepTimer) {
+      if (state.sleepTimer.mode === "end_of_track") {
+        footerParts.push("Sleep: End of track");
+      } else if (state.sleepTimer.endsAt) {
+        const remMins = Math.max(1, Math.ceil((state.sleepTimer.endsAt - Date.now()) / 60_000));
+        footerParts.push(`Sleep: ${remMins}m`);
+      }
+    }
 
     const safeTitle = track.title.replace(/```/g, "'''").slice(0, 180);
     const embed = new EmbedBuilder()
@@ -1509,7 +1574,9 @@ export class CadenceBot {
 
     const raw = String(focused.value || "").trim();
     const userPrefs = this.db.getUserPreferences(interaction.user.id);
-    const resolvedSource = userPrefs.defaultSearchSource;
+    const explicitSource = interaction.options.getString("source") as SearchSource | null;
+    const resolvedSource: SearchSource =
+      explicitSource && explicitSource !== "auto" ? explicitSource : userPrefs.defaultSearchSource;
 
     const choiceValue = (t: TrackDTO): string => {
       if (t.uri && t.uri.length > 0 && t.uri.length <= 100) {
@@ -1574,32 +1641,48 @@ export class CadenceBot {
       )
       .slice(0, 4);
 
-    const [searchRes, ytSuggestRes] = await Promise.allSettled([
-      Promise.race([
-        this.music.search(raw, resolvedSource).catch(() => ({
-          tracks: [] as TrackDTO[],
-          playlistName: null,
-        })),
-        new Promise<{ tracks: TrackDTO[]; playlistName: null }>((resolve) =>
-          setTimeout(() => resolve({ tracks: [], playlistName: null }), 1600)
-        ),
-      ]),
-      (async () => {
-        const res = await fetch(
-          `https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=${encodeURIComponent(raw)}`,
-          {
-            signal: AbortSignal.timeout(1200),
-            headers: { "User-Agent": "Mozilla/5.0" },
-          }
-        );
-        if (!res.ok) return [] as string[];
-        const data = (await res.json()) as unknown;
-        if (!Array.isArray(data) || !Array.isArray(data[1])) return [] as string[];
-        return data[1]
-          .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
-          .slice(0, 6);
-      })(),
-    ]);
+    const cacheKey = `${resolvedSource}:${qLower}`;
+    const { tracks: searchTracks, suggestions: ytSuggestions } = await this.autocompleteCache
+      .getOrCompute(
+        cacheKey,
+        async () => {
+          const [searchRes, ytSuggestRes] = await Promise.allSettled([
+            Promise.race([
+              this.music.search(raw, resolvedSource).catch(() => ({
+                tracks: [] as TrackDTO[],
+                playlistName: null,
+              })),
+              new Promise<{ tracks: TrackDTO[]; playlistName: null }>((resolve) =>
+                setTimeout(() => resolve({ tracks: [], playlistName: null }), 1050)
+              ),
+            ]),
+            (async () => {
+              const res = await fetch(
+                `https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=${encodeURIComponent(raw)}`,
+                {
+                  signal: AbortSignal.timeout(850),
+                  headers: { "User-Agent": "Mozilla/5.0" },
+                }
+              );
+              if (!res.ok) return [] as string[];
+              const data = (await res.json()) as unknown;
+              if (!Array.isArray(data) || !Array.isArray(data[1])) return [] as string[];
+              return data[1]
+                .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+                .slice(0, 6);
+            })(),
+          ]);
+
+          return {
+            tracks: searchRes.status === "fulfilled" ? searchRes.value.tracks.slice(0, 8) : [],
+            suggestions: ytSuggestRes.status === "fulfilled" ? ytSuggestRes.value : [],
+          };
+        },
+        {
+          shouldCache: (v) => v.tracks.length > 0 || v.suggestions.length > 0,
+        }
+      )
+      .catch(() => ({ tracks: [] as TrackDTO[], suggestions: [] as string[] }));
 
     const choices: { name: string; value: string }[] = [];
     const seenValues = new Set<string>();
@@ -1617,16 +1700,16 @@ export class CadenceBot {
       pushChoice(formatTrackChoice("🕒", track));
     }
 
-    if (searchRes.status === "fulfilled") {
-      for (const track of searchRes.value.tracks.slice(0, 8)) {
-        pushChoice(formatTrackChoice("🎵", track));
-      }
+    for (const track of searchTracks) {
+      pushChoice(formatTrackChoice("🎵", track));
     }
 
-    if (ytSuggestRes.status === "fulfilled") {
-      for (const s of ytSuggestRes.value) {
-        pushChoice({ name: `🔍 ${s}`, value: s });
-      }
+    for (const s of ytSuggestions) {
+      pushChoice({ name: `🔍 ${s}`, value: s });
+    }
+
+    if (choices.length === 0) {
+      pushChoice({ name: `🔍 Search "${raw}"`, value: raw });
     }
 
     await interaction.respond(choices.slice(0, 25)).catch(() => {});
@@ -2143,6 +2226,48 @@ export class CadenceBot {
           return;
         }
 
+        case "sleeptimer": {
+          this.requireSameVoice(guildId, member);
+          this.requirePrivileged(guildId, member.id);
+          const minutes = interaction.options.getInteger("minutes");
+          const rawMode = interaction.options.getString("mode");
+          const action = (interaction.options.getString("action") || "pause") as SleepTimerAction;
+
+          if (rawMode === "off" || (minutes === null && !rawMode)) {
+            this.music.setSleepTimer(guildId, { mode: "off" });
+            await this.editAndTrackReply(guildId, interaction, "Sleep timer turned **off**.");
+            return;
+          }
+
+          if (rawMode === "end_of_track") {
+            this.music.setSleepTimer(guildId, {
+              mode: "end_of_track",
+              action,
+              setBy: member.displayName || member.user.username,
+            });
+            await this.editAndTrackReply(
+              guildId,
+              interaction,
+              `Sleep timer set for **end of current song** (will ${action === "disconnect" ? "disconnect" : "pause playback"}).`
+            );
+            return;
+          }
+
+          const mins = minutes ?? 30;
+          this.music.setSleepTimer(guildId, {
+            mode: "duration",
+            minutes: mins,
+            action,
+            setBy: member.displayName || member.user.username,
+          });
+          await this.editAndTrackReply(
+            guildId,
+            interaction,
+            `Sleep timer set for **${mins} minute${mins === 1 ? "" : "s"}** (will ${action === "disconnect" ? "disconnect" : "pause playback"}).`
+          );
+          return;
+        }
+
         case "lyrics": {
           const state = this.music.serializePlayer(guildId);
           if (!state.current) {
@@ -2212,7 +2337,7 @@ export class CadenceBot {
                   "`/play <query>`, `/playnext <query>`, `/playnow <query>`, `/search <query>`",
                   "`/connect`, `/pause`, `/resume`, `/skip`, `/skipto`, `/back`, `/replay`",
                   "`/seek`, `/forward`, `/rewind`, `/stop`",
-                  "`/volume`, `/loop`, `/autoplay`, `/filter`, `/speed`, `/pitch`, `/cleareffect`",
+                  "`/volume`, `/loop`, `/autoplay`, `/sleeptimer`, `/filter`, `/speed`, `/pitch`, `/cleareffect`",
                 ].join("\n"),
               },
               {
@@ -3232,6 +3357,36 @@ export class CadenceBot {
         this.requirePrivileged(guildId, member.id);
         await this.music.clearEffects(guildId);
         await replyTracked("Reset all active audio effects.");
+      } else if (cmd === "sleeptimer" || cmd === "sleep") {
+        this.requireSameVoice(guildId, member);
+        this.requirePrivileged(guildId, member.id);
+        const arg0 = (rest[0] || "").toLowerCase();
+        if (!arg0 || arg0 === "off" || arg0 === "cancel") {
+          this.music.setSleepTimer(guildId, { mode: "off" });
+          await replyTracked("Sleep timer turned **off**.");
+        } else if (arg0 === "end" || arg0 === "track") {
+          this.music.setSleepTimer(guildId, {
+            mode: "end_of_track",
+            action: rest[1]?.toLowerCase() === "disconnect" ? "disconnect" : "pause",
+            setBy: member.displayName || member.user.username,
+          });
+          await replyTracked("Sleep timer set for **end of current song**.");
+        } else {
+          const mins = Number.parseInt(arg0, 10);
+          if (!Number.isFinite(mins) || mins < 1 || mins > 480) {
+            await replyTracked(`Usage: \`${prefix}sleeptimer <1-480|end|off> [pause|disconnect]\``);
+            return;
+          }
+          const action: SleepTimerAction =
+            rest[1]?.toLowerCase() === "disconnect" ? "disconnect" : "pause";
+          this.music.setSleepTimer(guildId, {
+            mode: "duration",
+            minutes: mins,
+            action,
+            setBy: member.displayName || member.user.username,
+          });
+          await replyTracked(`Sleep timer set for **${mins} minute${mins === 1 ? "" : "s"}**.`);
+        }
       } else if (cmd === "pause") {
         this.requireSameVoice(guildId, member);
         await this.music.setPause(guildId, true);

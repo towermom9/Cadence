@@ -174,4 +174,66 @@ describe("server/db (isolated SQLite)", () => {
     expect(reset.defaultPlayNext).toBe(false);
     expect(reset.relatedPlayNext).toBe(false);
   });
+
+  test("manages per-server community playlists with contributor attribution and guild isolation", () => {
+    const alice = { id: "u-alice", username: "Alice", avatarUrl: "https://cdn.example/a.png" };
+    const bob = { id: "u-bob", username: "Bob", avatarUrl: null };
+    const trackA = {
+      encoded: "",
+      identifier: "dQw4w9WgXcQ",
+      title: "Song A",
+      author: "Artist A",
+      duration: 210_000,
+      uri: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      artworkUrl: null,
+      sourceName: "youtube",
+      isStream: false,
+    };
+    const trackB = {
+      encoded: "",
+      identifier: "9bZkp7q19f0",
+      title: "Song B",
+      author: "Artist B",
+      duration: 195_000,
+      uri: "https://www.youtube.com/watch?v=9bZkp7q19f0",
+      artworkUrl: null,
+      sourceName: "youtube",
+      isStream: false,
+    };
+
+    const created = db.createGuildPlaylist("guild-comm-1", "Friday Chill", alice, [trackA]);
+    expect(created.isCommunity).toBe(true);
+    expect(created.guildId).toBe("guild-comm-1");
+    expect(created.createdBy?.username).toBe("Alice");
+    expect(created.tracks).toHaveLength(1);
+    expect(created.tracks[0].addedBy?.username).toBe("Alice");
+    expect(typeof created.tracks[0].addedAt).toBe("number");
+
+    // Isolated per guild
+    expect(db.getGuildPlaylists("guild-comm-2")).toHaveLength(0);
+
+    // Bob adds Song B + duplicate Song A (skipped)
+    const addRes = db.addTracksToGuildPlaylist("guild-comm-1", created.id, [trackA, trackB], bob);
+    expect(addRes?.added).toBe(1);
+    expect(addRes?.playlist.tracks).toHaveLength(2);
+    expect(addRes?.playlist.tracks[0].addedBy?.username).toBe("Alice");
+    expect(addRes?.playlist.tracks[1].addedBy?.username).toBe("Bob");
+
+    // Reorder & rename
+    const reordered = db.reorderGuildPlaylistTracks("guild-comm-1", created.id, 1, 0);
+    expect(reordered?.tracks[0].identifier).toBe("9bZkp7q19f0");
+    expect(reordered?.tracks[0].addedBy?.username).toBe("Bob");
+
+    const renamed = db.renameGuildPlaylist("guild-comm-1", created.id, "Weekend Jams");
+    expect(renamed?.name).toBe("Weekend Jams");
+
+    // Remove track & delete
+    const removed = db.removeTrackFromGuildPlaylist("guild-comm-1", created.id, 0);
+    expect(removed?.removed.identifier).toBe("9bZkp7q19f0");
+    expect(removed?.playlist.tracks).toHaveLength(1);
+    expect(removed?.playlist.tracks[0].addedBy?.username).toBe("Alice");
+
+    expect(db.deleteGuildPlaylist("guild-comm-1", created.id)).toBe(true);
+    expect(db.getGuildPlaylists("guild-comm-1")).toHaveLength(0);
+  });
 });

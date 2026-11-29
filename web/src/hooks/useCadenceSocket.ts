@@ -13,6 +13,8 @@ import type {
   PlaylistSortMode,
   RepeatModeType,
   SearchSource,
+  SleepTimerAction,
+  SleepTimerMode,
   ToastLevel,
   TrackDTO,
   UserPreferencesDTO,
@@ -79,6 +81,7 @@ export function useCadenceSocket(
   } | null>(null);
   const [searching, setSearching] = useState(false);
   const [playlists, setPlaylists] = useState<PlaylistDTO[]>([]);
+  const [communityPlaylists, setCommunityPlaylists] = useState<PlaylistDTO[]>([]);
   const [pinnedTracks, setPinnedTracks] = useState<PinnedTrackDTO[]>([]);
   const [preferences, setPreferences] = useState<UserPreferencesDTO>(() =>
     loadCachedPreferences()
@@ -329,6 +332,11 @@ export function useCadenceSocket(
               });
             }
             break;
+          case "communityPlaylists":
+            if (!selectedGuildIdRef.current || msg.guildId === selectedGuildIdRef.current) {
+              setCommunityPlaylists(msg.playlists);
+            }
+            break;
           case "pinnedTracks":
             setPinnedTracks(msg.tracks);
             break;
@@ -395,6 +403,7 @@ export function useCadenceSocket(
       volumeLockRef.current = null;
       selectedGuildIdRef.current = guildId;
       setSelectedGuildId(guildId);
+      setCommunityPlaylists([]);
       setSettings(null);
       setLyricsState({ guildId, lyrics: null, loading: false });
       saveUiPrefs({ selectedGuildId: guildId });
@@ -560,6 +569,7 @@ export function useCadenceSocket(
     searchResults,
     searching,
     playlists,
+    communityPlaylists,
     pinnedTracks,
     playlistSort,
     preferences,
@@ -633,12 +643,62 @@ export function useCadenceSocket(
       selectedGuildId && send({ type: "setAutoplayMood", guildId: selectedGuildId, mood }),
     setFilter: (preset: FilterPreset) =>
       selectedGuildId && send({ type: "setFilter", guildId: selectedGuildId, preset }),
+    setSleepTimer: (
+      mode: SleepTimerMode | "off",
+      minutes?: number,
+      action: SleepTimerAction = "pause"
+    ) =>
+      selectedGuildId &&
+      send({ type: "setSleepTimer", guildId: selectedGuildId, mode, minutes, action }),
     requestLyrics,
     requestSettings,
     updateSettings,
     createPlaylist: (name: string) => send({ type: "createPlaylist", name }),
     createPlaylistWithTracks: (name: string, tracks: TrackDTO[], pin?: boolean) =>
       send({ type: "createPlaylistWithTracks", name, tracks, pin }),
+    createCommunityPlaylist: (name: string, tracks?: TrackDTO[]) =>
+      selectedGuildId &&
+      send({ type: "createCommunityPlaylist", guildId: selectedGuildId, name, tracks }),
+    renameCommunityPlaylist: (playlistId: string, name: string) =>
+      selectedGuildId &&
+      send({ type: "renameCommunityPlaylist", guildId: selectedGuildId, playlistId, name }),
+    deleteCommunityPlaylist: (playlistId: string) =>
+      selectedGuildId &&
+      send({ type: "deleteCommunityPlaylist", guildId: selectedGuildId, playlistId }),
+    addTracksToCommunityPlaylist: (playlistId: string, tracks: TrackDTO[]) =>
+      selectedGuildId &&
+      send({
+        type: "addTracksToCommunityPlaylist",
+        guildId: selectedGuildId,
+        playlistId,
+        tracks,
+      }),
+    removeTrackFromCommunityPlaylist: (playlistId: string, index: number) =>
+      selectedGuildId &&
+      send({
+        type: "removeTrackFromCommunityPlaylist",
+        guildId: selectedGuildId,
+        playlistId,
+        index,
+      }),
+    reorderCommunityPlaylistTracks: (playlistId: string, fromIndex: number, toIndex: number) =>
+      selectedGuildId &&
+      send({
+        type: "reorderCommunityPlaylistTracks",
+        guildId: selectedGuildId,
+        playlistId,
+        fromIndex,
+        toIndex,
+      }),
+    playCommunityPlaylist: (playlistId: string, shuffle = false, startIndex?: number) =>
+      selectedGuildId &&
+      send({
+        type: "playCommunityPlaylist",
+        guildId: selectedGuildId,
+        playlistId,
+        shuffle,
+        startIndex,
+      }),
     importPlaylist: (url: string, name?: string) =>
       send({ type: "importPlaylist", url, name }),
     syncPlaylist: (playlistId: string, url?: string) =>

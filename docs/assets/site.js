@@ -125,7 +125,7 @@
       section: "Reference / Commands",
       title: "Discord Slash Commands & Prefix Aliases",
       path: "docs/reference/commands/#slash-commands",
-      content: "/play /playnext /playnow /search /connect /pause /resume /skip /skipto /back /replay /seek /forward /rewind /stop /volume /loop /shuffle /move /swap /remove /clear /history /grab /autoplay /filter /speed /pitch /cleareffect /queue /nowplaying /lyrics /playlist /settings maxhistory /dashboard /help /ping.",
+      content: "/play /playnext /playnow /search /connect /pause /resume /skip /skipto /back /replay /seek /forward /rewind /stop /volume /loop /shuffle /move /swap /remove /clear /history /grab /autoplay /sleeptimer /related /filter /speed /pitch /cleareffect /queue /nowplaying /lyrics /playlist /settings maxhistory /dashboard /help /ping community playlist.",
     },
     {
       section: "Reference / Commands",
@@ -229,18 +229,37 @@
 
     if (links.length > 0) {
       const updateActiveToc = () => {
-        const scrollY = window.scrollY + 110;
+        const doc = document.documentElement;
+        const atBottom =
+          window.scrollY > 0 && window.innerHeight + window.scrollY >= doc.scrollHeight - 24;
+
         let active = links[0];
-        for (const item of links) {
-          if (item.el.offsetTop <= scrollY) {
-            active = item;
+        if (atBottom) {
+          active = links[links.length - 1];
+        } else {
+          for (const item of links) {
+            if (item.el.getBoundingClientRect().top <= 120) {
+              active = item;
+            }
           }
         }
+
         for (const item of links) {
           item.link.classList.toggle("active", item === active);
         }
+
+        // Keep the active TOC entry visible inside the scrollable right sidebar
+        const tocContainer = tocList.closest(".docs-toc");
+        if (tocContainer && active?.link) {
+          const cRect = tocContainer.getBoundingClientRect();
+          const lRect = active.link.getBoundingClientRect();
+          if (lRect.top < cRect.top + 32 || lRect.bottom > cRect.bottom - 16) {
+            active.link.scrollIntoView({ block: "nearest" });
+          }
+        }
       };
       window.addEventListener("scroll", updateActiveToc, { passive: true });
+      window.addEventListener("resize", updateActiveToc, { passive: true });
       updateActiveToc();
     }
   }
