@@ -22,7 +22,6 @@ import {
   SkipBack,
   SkipForward,
   Sliders,
-  Sparkles,
   ThumbsUp,
   Volume2,
   VolumeX,
@@ -67,7 +66,6 @@ interface Props {
   onVolume: (vol: number) => void;
   onRepeat: (mode: RepeatModeType) => void;
   onShuffle: () => void;
-  onToggleAutoplay: (enabled: boolean) => void;
   onSetFilter: (preset: FilterPreset) => void;
   onStop: () => void;
   onToggleLike: (track: TrackDTO) => void;
@@ -158,7 +156,6 @@ export function PlayerBar({
   onVolume,
   onRepeat,
   onShuffle,
-  onToggleAutoplay,
   onSetFilter,
   onStop,
   onToggleLike,
@@ -618,7 +615,7 @@ export function PlayerBar({
           )}
         </div>
 
-        {/* Right: Volume + Percentage, Effects, Repeat, Shuffle, Autoplay, Disconnect, Now Playing toggle */}
+        {/* Right: Volume + Percentage, Effects, Repeat, Shuffle, Disconnect, Now Playing toggle */}
         <div className="flex items-center gap-1 sm:gap-1.5">
           <div className="hidden items-center gap-1.5 md:flex">
             <button
@@ -754,18 +751,6 @@ export function PlayerBar({
             className="hidden items-center justify-center rounded-full p-2 text-zinc-400 transition hover:bg-white/10 hover:text-white disabled:opacity-40 sm:inline-flex"
           >
             <Shuffle className="h-4 w-4" />
-          </button>
-
-          <button
-            type="button"
-            disabled={!playerState}
-            onClick={() => onToggleAutoplay(!playerState?.autoplay)}
-            title="Toggle Autoplay"
-            className={`hidden items-center justify-center rounded-full p-2 transition hover:bg-white/10 disabled:opacity-40 sm:inline-flex ${
-              playerState?.autoplay ? "text-emerald-400" : "text-zinc-400"
-            }`}
-          >
-            <Sparkles className="h-4 w-4" />
           </button>
 
           <button

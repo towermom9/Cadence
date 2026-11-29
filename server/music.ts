@@ -11,6 +11,7 @@ import { cleanArtistTag, splitArtists } from "@shared/artists";
 import { uiVolumeToLavalink } from "@shared/volume";
 import type {
   ArtistProfileDTO,
+  ArtistSortMode,
   AutoplayClickBehavior,
   AutoplayMood,
   EnqueueMode,
@@ -817,20 +818,54 @@ export class MusicService {
 
   async getArtistProfile(
     artistName: string,
-    requester?: RequesterInfo
+    requester?: RequesterInfo,
+    options?: {
+      sort?: ArtistSortMode;
+      source?: SearchSource;
+    }
   ): Promise<ArtistProfileDTO> {
     const cleanName = cleanArtistTag(artistName);
     if (!cleanName) {
       throw new Error("Artist name is required.");
     }
 
+    const sort: ArtistSortMode = options?.sort === "recent" ? "recent" : "popular";
+    const source: SearchSource = options?.source ?? "auto";
     const node = this.getConnectedNode();
-    const searches = await Promise.allSettled([
-      node.search({ query: cleanName, source: "ytmsearch" }, requester),
-      node.search({ query: `${cleanName} songs`, source: "ytmsearch" }, requester),
-      node.search({ query: `${cleanName} - Topic`, source: "ytsearch" }, requester),
-      node.search({ query: `${cleanName} official music`, source: "ytsearch" }, requester),
-    ]);
+    const currentYear = new Date().getFullYear();
+    const prevYear = currentYear - 1;
+
+    const searchSpecs: { query: string; source: SearchPlatform }[] =
+      source === "auto"
+        ? sort === "recent"
+          ? [
+              { query: `${cleanName} new songs ${currentYear}`, source: "ytmsearch" },
+              { query: `${cleanName} latest release`, source: "ytmsearch" },
+              { query: `${cleanName} new music ${currentYear}`, source: "ytsearch" },
+              { query: `${cleanName} ${prevYear} ${currentYear} official`, source: "ytsearch" },
+            ]
+          : [
+              { query: cleanName, source: "ytmsearch" },
+              { query: `${cleanName} top songs`, source: "ytmsearch" },
+              { query: `${cleanName} - Topic`, source: "ytsearch" },
+              { query: `${cleanName} official music`, source: "ytsearch" },
+            ]
+        : sort === "recent"
+          ? [
+              { query: `${cleanName} new ${currentYear}`, source: source as SearchPlatform },
+              { query: `${cleanName} latest release`, source: source as SearchPlatform },
+              { query: `${cleanName} new songs`, source: source as SearchPlatform },
+              { query: cleanName, source: source as SearchPlatform },
+            ]
+          : [
+              { query: cleanName, source: source as SearchPlatform },
+              { query: `${cleanName} top songs`, source: source as SearchPlatform },
+              { query: `${cleanName} hits`, source: source as SearchPlatform },
+            ];
+
+    const searches = await Promise.allSettled(
+      searchSpecs.map((spec) => node.search(spec, requester))
+    );
 
     const needle = cleanName.toLowerCase();
     const needleRegex = new RegExp(
@@ -897,6 +932,8 @@ export class MusicService {
       trackCount: topSongs.length,
       topSongs,
       relatedTracks,
+      sort,
+      source,
     };
   }
 

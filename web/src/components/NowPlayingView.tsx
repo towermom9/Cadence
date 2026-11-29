@@ -697,6 +697,9 @@ export function NowPlayingView({
   });
 
   const queueScrollRef = useRef<HTMLDivElement>(null);
+  const currentTrackRowRef = useRef<HTMLDivElement>(null);
+  const lastAutoScrolledTrackKeyRef = useRef<string | null>(null);
+  const [currentTrackOutOfView, setCurrentTrackOutOfView] = useState(false);
   const touchDragSourceRef = useRef<DragTimelineItem | null>(null);
   const touchDragTargetRef = useRef<DragTimelineItem | null>(null);
   const touchDragPosRef = useRef<"above" | "below" | null>(null);
@@ -720,6 +723,70 @@ export function NowPlayingView({
         .reverse(),
     [playerState?.previous]
   );
+
+  const currentTrackKey = current ? `${current.identifier}::${current.encoded}` : null;
+
+  const checkCurrentTrackVisibility = useCallback(() => {
+    const container = queueScrollRef.current;
+    const rowEl = currentTrackRowRef.current;
+    if (!container || !rowEl) {
+      setCurrentTrackOutOfView(false);
+      return;
+    }
+    const containerRect = container.getBoundingClientRect();
+    const rowRect = rowEl.getBoundingClientRect();
+    if (containerRect.height <= 0 || rowRect.height <= 0) {
+      setCurrentTrackOutOfView(false);
+      return;
+    }
+    const isVisible =
+      rowRect.bottom > containerRect.top + 8 && rowRect.top < containerRect.bottom - 8;
+    setCurrentTrackOutOfView((prev) => (prev === !isVisible ? prev : !isVisible));
+  }, []);
+
+  const scrollCurrentTrackIntoView = useCallback((behavior: ScrollBehavior = "smooth") => {
+    const container = queueScrollRef.current;
+    const rowEl = currentTrackRowRef.current;
+    if (!container || !rowEl) return;
+    const containerRect = container.getBoundingClientRect();
+    const rowRect = rowEl.getBoundingClientRect();
+    if (containerRect.height <= 0 || rowRect.height <= 0) return;
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      (document.documentElement.dataset.motion === "reduced" ||
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    const effectiveBehavior: ScrollBehavior = prefersReduced ? "auto" : behavior;
+    const offsetInContainer = rowRect.top - containerRect.top + container.scrollTop;
+    const targetTop = Math.max(0, offsetInContainer - 8);
+    container.scrollTo({ top: targetTop, behavior: effectiveBehavior });
+    setCurrentTrackOutOfView(false);
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== "upnext" || !mobileQueueReady || !currentTrackKey) {
+      setCurrentTrackOutOfView(false);
+      return;
+    }
+    const isDesktop = rootSize.width >= 1024;
+    if (!isDesktop && !isSheetOpen) return;
+    if (touchDragSourceRef.current) return;
+
+    const prevKey = lastAutoScrolledTrackKeyRef.current;
+    const behavior: ScrollBehavior = prevKey !== null && prevKey !== currentTrackKey ? "smooth" : "auto";
+    lastAutoScrolledTrackKeyRef.current = currentTrackKey;
+
+    const rafId = window.requestAnimationFrame(() => {
+      scrollCurrentTrackIntoView(behavior);
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [
+    activeTab,
+    currentTrackKey,
+    isSheetOpen,
+    mobileQueueReady,
+    rootSize.width,
+    scrollCurrentTrackIntoView,
+  ]);
 
   const stopTouchDragSession = useCallback(() => {
     if (dragWindowCleanupRef.current) {
@@ -2383,8 +2450,10 @@ export function NowPlayingView({
             </div>
 
             {/* Scrollable Queue Timeline */}
+            <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
             <div
               ref={queueScrollRef}
+              onScroll={checkCurrentTrackVisibility}
               onTouchStart={handleListTouchStart}
               onTouchMove={handleListTouchMove}
               onTouchEnd={handleListTouchEnd}
@@ -2618,6 +2687,7 @@ export function NowPlayingView({
                     className="rounded-lg"
                   >
                   <div
+                    ref={currentTrackRowRef}
                     data-timeline-row="true"
                     data-timeline-section="current"
                     draggable={privileged && canHtmlDrag}
@@ -3315,6 +3385,19 @@ export function NowPlayingView({
               </div>
                 </>
               )}
+            </div>
+            {current && currentTrackOutOfView && !dragSource && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => scrollCurrentTrackIntoView("smooth")}
+                  className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/80 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur-md transition hover:bg-black/95"
+                >
+                  <Volume2 className="h-3.5 w-3.5" style={{ color: "var(--cadence-accent)" }} />
+                  <span>Current song</span>
+                </button>
+              </div>
+            )}
             </div>
           </div>
         )}

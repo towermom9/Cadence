@@ -162,6 +162,7 @@ export interface GuildSettingsDTO {
   emptyVcDisconnectMinutes: number;
   ignoreDeafenedListeners: boolean;
   defaultPlayNext: boolean;
+  relatedPlayNext: boolean;
   maxHistory: number;
   roles?: { id: string; name: string }[];
 }
@@ -266,12 +267,16 @@ export interface SetupCompletePayload {
 
 export type EnqueueMode = "end" | "next" | "now" | "replace";
 
+export type ArtistSortMode = "popular" | "recent";
+
 export interface ArtistProfileDTO {
   name: string;
   artworkUrl: string | null;
   trackCount: number;
   topSongs: TrackDTO[];
   relatedTracks: TrackDTO[];
+  sort?: ArtistSortMode;
+  source?: SearchSource;
 }
 
 export interface SearchSuggestResponseDTO {

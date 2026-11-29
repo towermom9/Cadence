@@ -1,6 +1,10 @@
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import {
   ArrowLeft,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Flame,
   ListPlus,
   Loader2,
   MoreVertical,
@@ -9,11 +13,26 @@ import {
   Radio,
   Shuffle,
 } from "lucide-react";
-import type { ArtistProfileDTO, EnqueueMode, TrackDTO } from "@shared/types";
+import type {
+  ArtistProfileDTO,
+  ArtistSortMode,
+  EnqueueMode,
+  SearchSource,
+  TrackDTO,
+} from "@shared/types";
 import { formatMs, sourceLabel } from "../utils/format";
 import { ArtistLinks } from "./ArtistLinks";
 import type { TrackMenuContext } from "./ContextMenu";
 import { TrackArtwork } from "./TrackArtwork";
+
+const ARTIST_SOURCES: { id: SearchSource; label: string }[] = [
+  { id: "auto", label: "Auto" },
+  { id: "ytmsearch", label: "YT Music" },
+  { id: "ytsearch", label: "YouTube" },
+  { id: "spsearch", label: "Spotify" },
+  { id: "scsearch", label: "SoundCloud" },
+  { id: "dzsearch", label: "Deezer" },
+];
 
 interface Props {
   artistName: string;
@@ -35,26 +54,48 @@ export function ArtistView({
   onTrackContextMenu,
 }: Props) {
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [profile, setProfile] = useState<ArtistProfileDTO | null>(null);
   const [showAllSongs, setShowAllSongs] = useState(false);
   const [filterQuery, setFilterQuery] = useState("");
+  const [sortMode, setSortMode] = useState<ArtistSortMode>("popular");
+  const [source, setSource] = useState<SearchSource>("auto");
+  const lastArtistRef = useRef<string>("");
 
   useEffect(() => {
     const clean = artistName.trim();
     if (!clean) {
+      lastArtistRef.current = "";
       setProfile(null);
       setLoading(false);
+      setRefreshing(false);
       return;
     }
 
-    const controller = new AbortController();
-    setLoading(true);
-    setError(null);
-    setShowAllSongs(false);
-    setFilterQuery("");
+    const artistChanged = lastArtistRef.current !== clean;
+    if (artistChanged) {
+      lastArtistRef.current = clean;
+      setShowAllSongs(false);
+      setFilterQuery("");
+      setLoading(true);
+      setRefreshing(false);
+      setProfile(null);
+    } else {
+      setShowAllSongs(false);
+      setRefreshing(true);
+    }
 
-    fetch(`/api/artist?name=${encodeURIComponent(clean)}`, {
+    const controller = new AbortController();
+    setError(null);
+
+    const params = new URLSearchParams({
+      name: clean,
+      sort: sortMode,
+      source,
+    });
+
+    fetch(`/api/artist?${params.toString()}`, {
       signal: controller.signal,
     })
       .then(async (res) => {
@@ -67,15 +108,17 @@ export function ArtistView({
       .then((data) => {
         setProfile(data);
         setLoading(false);
+        setRefreshing(false);
       })
       .catch((err) => {
         if (controller.signal.aborted) return;
         setError(err instanceof Error ? err.message : "Failed to load artist page.");
         setLoading(false);
+        setRefreshing(false);
       });
 
     return () => controller.abort();
-  }, [artistName]);
+  }, [artistName, sortMode, source]);
 
   const handleShuffle = () => {
     if (!profile || profile.topSongs.length === 0) return;
@@ -87,7 +130,7 @@ export function ArtistView({
     onEnqueue(shuffled, "replace", profile.name);
   };
 
-  if (loading) {
+  if (loading && !profile) {
     return (
       <div className="space-y-6">
         <button
@@ -106,7 +149,7 @@ export function ArtistView({
     );
   }
 
-  if (error || !profile) {
+  if (!profile) {
     return (
       <div className="space-y-6">
         <button
@@ -188,7 +231,7 @@ export function ArtistView({
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
-                disabled={profile.topSongs.length === 0}
+                disabled={profile.topSongs.length === 0 || refreshing}
                 onClick={handleShuffle}
                 className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2 text-sm font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-40"
               >
@@ -198,7 +241,7 @@ export function ArtistView({
 
               <button
                 type="button"
-                disabled={!heroTrack}
+                disabled={!heroTrack || refreshing}
                 onClick={() => heroTrack && onStartMix(heroTrack)}
                 className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2 text-sm font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-40"
               >
@@ -208,7 +251,7 @@ export function ArtistView({
 
               <button
                 type="button"
-                disabled={profile.topSongs.length === 0}
+                disabled={profile.topSongs.length === 0 || refreshing}
                 onClick={() => onEnqueue(profile.topSongs, "replace", profile.name)}
                 className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-black/50 px-5 py-2 text-sm font-medium text-white backdrop-blur-md transition hover:bg-white/15 disabled:opacity-40"
               >
@@ -223,36 +266,90 @@ export function ArtistView({
       {/* Songs Catalog */}
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-xl font-bold tracking-tight text-white">
-            Songs ({profile.topSongs.length})
-          </h2>
-          {profile.topSongs.length > 6 && (
-            <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-xl font-bold tracking-tight text-white">
+              {sortMode === "recent" ? "Recent songs" : "Popular songs"} ({profile.topSongs.length})
+            </h2>
+            {refreshing && <Loader2 className="h-4 w-4 animate-spin text-zinc-400" />}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Popular / Recent Toggle */}
+            <div
+              role="group"
+              aria-label="Sort artist songs"
+              className="inline-flex items-center rounded-full border border-white/15 bg-[#121212] p-0.5"
+            >
+              <button
+                type="button"
+                aria-pressed={sortMode === "popular"}
+                onClick={() => setSortMode("popular")}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ${
+                  sortMode === "popular"
+                    ? "bg-white text-black"
+                    : "text-zinc-300 hover:text-white"
+                }`}
+              >
+                <Flame className="h-3.5 w-3.5" />
+                Popular
+              </button>
+              <button
+                type="button"
+                aria-pressed={sortMode === "recent"}
+                onClick={() => setSortMode("recent")}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ${
+                  sortMode === "recent"
+                    ? "bg-white text-black"
+                    : "text-zinc-300 hover:text-white"
+                }`}
+              >
+                <Clock className="h-3.5 w-3.5" />
+                Recent
+              </button>
+            </div>
+
+            {/* Audio Source Selector */}
+            <select
+              aria-label="Audio source"
+              value={source}
+              onChange={(e) => setSource(e.target.value as SearchSource)}
+              className="rounded-full border border-white/15 bg-[#121212] px-3 py-1.5 text-xs font-medium text-zinc-200 outline-none transition hover:border-white/30 focus:border-white/40"
+            >
+              {ARTIST_SOURCES.map((opt) => (
+                <option key={opt.id} value={opt.id} className="bg-[#181818] text-white">
+                  Source: {opt.label}
+                </option>
+              ))}
+            </select>
+
+            {profile.topSongs.length > 6 && (
               <input
                 type="text"
                 value={filterQuery}
                 onChange={(e) => setFilterQuery(e.target.value)}
                 placeholder="Filter artist songs..."
-                className="w-44 rounded-full border border-white/15 bg-[#121212] px-3.5 py-1 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/40 sm:w-56"
+                className="w-44 rounded-full border border-white/15 bg-[#121212] px-3.5 py-1.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/40 sm:w-52"
               />
-              {!trimmedFilter && filteredSongs.length > 15 && (
-                <button
-                  type="button"
-                  onClick={() => setShowAllSongs((v) => !v)}
-                  className="rounded-full border border-white/15 bg-white/[0.06] px-3.5 py-1 text-xs font-medium text-zinc-200 transition hover:bg-white/12 hover:text-white"
-                >
-                  {showAllSongs ? "Show less" : `Show all (${filteredSongs.length})`}
-                </button>
-              )}
-            </div>
-          )}
+            )}
+          </div>
         </div>
+
+        {error && (
+          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+            {error}
+          </div>
+        )}
+
         {visibleSongs.length === 0 ? (
           <div className="rounded-xl border border-dashed border-white/10 bg-[#121212] p-8 text-center text-sm text-zinc-400">
             No songs found matching &ldquo;{trimmedFilter || profile.name}&rdquo;.
           </div>
         ) : (
-          <div className="divide-y divide-white/8 rounded-xl border border-white/8 bg-[#121212]">
+          <div
+            className={`divide-y divide-white/8 rounded-xl border border-white/8 bg-[#121212] transition-opacity ${
+              refreshing ? "opacity-60" : "opacity-100"
+            }`}
+          >
             {visibleSongs.map((track, idx) => (
               <div
                 key={`artist-top-${track.identifier}-${idx}`}
@@ -314,6 +411,29 @@ export function ArtistView({
                 </div>
               </div>
             ))}
+          </div>
+        )}
+
+        {/* Show all / Show less moved to the bottom of the songs catalog */}
+        {!trimmedFilter && filteredSongs.length > 15 && (
+          <div className="flex justify-center pt-1">
+            <button
+              type="button"
+              onClick={() => setShowAllSongs((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-5 py-2 text-xs font-semibold text-zinc-200 transition hover:border-white/25 hover:bg-white/12 hover:text-white"
+            >
+              {showAllSongs ? (
+                <>
+                  <ChevronUp className="h-3.5 w-3.5" />
+                  Show less
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-3.5 w-3.5" />
+                  Show all ({filteredSongs.length})
+                </>
+              )}
+            </button>
           </div>
         )}
       </section>

@@ -324,6 +324,7 @@ export function SettingsView({
   const [emptyVcDisconnectMinutes, setEmptyVcDisconnectMinutes] = useState(30);
   const [ignoreDeafenedListeners, setIgnoreDeafenedListeners] = useState(false);
   const [defaultPlayNext, setDefaultPlayNext] = useState(false);
+  const [relatedPlayNext, setRelatedPlayNext] = useState(false);
   const [maxHistory, setMaxHistory] = useState(500);
   const [stuckTimeoutSec, setStuckTimeoutSec] = useState(20);
   const [timeoutSaving, setTimeoutSaving] = useState(false);
@@ -499,6 +500,7 @@ export function SettingsView({
     );
     setIgnoreDeafenedListeners(Boolean(settings.ignoreDeafenedListeners));
     setDefaultPlayNext(Boolean(settings.defaultPlayNext));
+    setRelatedPlayNext(Boolean(settings.relatedPlayNext));
     setMaxHistory(Math.max(0, Math.min(10000, Math.round(settings.maxHistory ?? 500))));
   }, [settings]);
 
@@ -1451,6 +1453,51 @@ export function SettingsView({
                     }}
                     label="Toggle Default to Play Next"
                   />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/8 bg-[#0b0b0b] px-4 py-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium text-white">Discord /related Default Action</p>
+                    <p className="text-xs text-zinc-400">
+                      Choose whether tracks picked in Discord `/related` default to Play Next or Add to Queue.
+                    </p>
+                  </div>
+                  <div
+                    role="group"
+                    aria-label="Discord /related default enqueue mode"
+                    className="inline-flex shrink-0 items-center rounded-full border border-white/15 bg-[#121212] p-0.5"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={!relatedPlayNext}
+                      onClick={() => {
+                        setRelatedPlayNext(false);
+                        commitServerPatch({ relatedPlayNext: false });
+                      }}
+                      className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                        !relatedPlayNext
+                          ? "bg-white text-black"
+                          : "text-zinc-300 hover:text-white"
+                      }`}
+                    >
+                      Add to Queue
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={relatedPlayNext}
+                      onClick={() => {
+                        setRelatedPlayNext(true);
+                        commitServerPatch({ relatedPlayNext: true });
+                      }}
+                      className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                        relatedPlayNext
+                          ? "bg-white text-black"
+                          : "text-zinc-300 hover:text-white"
+                      }`}
+                    >
+                      Play Next
+                    </button>
+                  </div>
                 </div>
 
                 <div className="space-y-4 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">

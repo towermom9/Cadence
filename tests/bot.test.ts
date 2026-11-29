@@ -47,10 +47,11 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
     const names = definitions.map((d) => d.name);
 
     expect(new Set(names).size).toBe(definitions.length);
-    expect(definitions.length).toBe(37);
+    expect(definitions.length).toBe(38);
     expect(names).toContain("play");
     expect(names).toContain("playnow");
     expect(names).toContain("playnext");
+    expect(names).toContain("related");
     expect(names).toContain("settings");
     expect(names).toContain("volume");
 
@@ -59,6 +60,7 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
     expect(subNames).toContain("view");
     expect(subNames).toContain("emptyvc");
     expect(subNames).toContain("playnext");
+    expect(subNames).toContain("related");
     expect(subNames).toContain("maxhistory");
   });
 

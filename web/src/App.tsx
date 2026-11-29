@@ -1093,7 +1093,6 @@ export function App() {
         onVolume={socket.setVolume}
         onRepeat={socket.setRepeat}
         onShuffle={socket.shuffle}
-        onToggleAutoplay={socket.toggleAutoplay}
         onSetFilter={socket.setFilter}
         onStop={socket.stop}
         onToggleLike={socket.toggleLike}

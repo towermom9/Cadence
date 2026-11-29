@@ -166,6 +166,7 @@ interface GuildSettingsRow {
   empty_vc_disconnect_minutes?: number;
   ignore_deafened_listeners?: number;
   default_play_next?: number;
+  related_play_next?: number;
   max_history?: number;
 }
 
@@ -372,6 +373,11 @@ export class CadenceDatabase {
         `ALTER TABLE guild_settings ADD COLUMN default_play_next INTEGER NOT NULL DEFAULT 0`
       );
     }
+    if (!guildCols.includes("related_play_next")) {
+      this.db.exec(
+        `ALTER TABLE guild_settings ADD COLUMN related_play_next INTEGER NOT NULL DEFAULT 0`
+      );
+    }
     if (!guildCols.includes("max_history")) {
       this.db.exec(
         `ALTER TABLE guild_settings ADD COLUMN max_history INTEGER NOT NULL DEFAULT 500`
@@ -420,7 +426,7 @@ export class CadenceDatabase {
   getGuildSettings(guildId: string): GuildSettingsDTO {
     const row = this.db
       .query<GuildSettingsRow, [string]>(
-        `SELECT guild_id, prefix, default_volume, dj_role_id, access_role_ids_json, admin_role_ids_json, stay_247, autoplay, allow_duplicates, pause_on_empty, pause_on_empty_seconds, empty_vc_disconnect_minutes, ignore_deafened_listeners, default_play_next, max_history
+        `SELECT guild_id, prefix, default_volume, dj_role_id, access_role_ids_json, admin_role_ids_json, stay_247, autoplay, allow_duplicates, pause_on_empty, pause_on_empty_seconds, empty_vc_disconnect_minutes, ignore_deafened_listeners, default_play_next, related_play_next, max_history
          FROM guild_settings WHERE guild_id = ?`
       )
       .get(guildId);
@@ -441,6 +447,7 @@ export class CadenceDatabase {
         emptyVcDisconnectMinutes: 30,
         ignoreDeafenedListeners: false,
         defaultPlayNext: false,
+        relatedPlayNext: false,
         maxHistory: 500,
       };
     }
@@ -463,6 +470,7 @@ export class CadenceDatabase {
       ),
       ignoreDeafenedListeners: row.ignore_deafened_listeners === 1,
       defaultPlayNext: row.default_play_next === 1,
+      relatedPlayNext: row.related_play_next === 1,
       maxHistory: normalizeMaxHistory(row.max_history, 500),
     };
   }
@@ -521,13 +529,17 @@ export class CadenceDatabase {
         typeof patch.defaultPlayNext === "boolean"
           ? patch.defaultPlayNext
           : current.defaultPlayNext,
+      relatedPlayNext:
+        typeof patch.relatedPlayNext === "boolean"
+          ? patch.relatedPlayNext
+          : current.relatedPlayNext,
       maxHistory: normalizeMaxHistory(patch.maxHistory, current.maxHistory),
     };
 
     this.db
       .query(
-        `INSERT INTO guild_settings (guild_id, prefix, default_volume, dj_role_id, access_role_ids_json, admin_role_ids_json, stay_247, autoplay, allow_duplicates, pause_on_empty, pause_on_empty_seconds, empty_vc_disconnect_minutes, ignore_deafened_listeners, default_play_next, max_history)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO guild_settings (guild_id, prefix, default_volume, dj_role_id, access_role_ids_json, admin_role_ids_json, stay_247, autoplay, allow_duplicates, pause_on_empty, pause_on_empty_seconds, empty_vc_disconnect_minutes, ignore_deafened_listeners, default_play_next, related_play_next, max_history)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(guild_id) DO UPDATE SET
            prefix = excluded.prefix,
            default_volume = excluded.default_volume,
@@ -542,6 +554,7 @@ export class CadenceDatabase {
            empty_vc_disconnect_minutes = excluded.empty_vc_disconnect_minutes,
            ignore_deafened_listeners = excluded.ignore_deafened_listeners,
            default_play_next = excluded.default_play_next,
+           related_play_next = excluded.related_play_next,
            max_history = excluded.max_history`
       )
       .run(
@@ -559,6 +572,7 @@ export class CadenceDatabase {
         next.emptyVcDisconnectMinutes,
         next.ignoreDeafenedListeners ? 1 : 0,
         next.defaultPlayNext ? 1 : 0,
+        next.relatedPlayNext ? 1 : 0,
         next.maxHistory
       );
 

@@ -611,6 +611,21 @@ export function createWebApp(
       return c.json({ error: "Missing artist name" }, 400);
     }
 
+    const rawSort = (c.req.query("sort") || "popular").trim().toLowerCase();
+    const sort = rawSort === "recent" ? "recent" : "popular";
+    const rawSource = (c.req.query("source") || "auto").trim().toLowerCase();
+    const validSources = new Set<SearchSource>([
+      "auto",
+      "ytmsearch",
+      "ytsearch",
+      "spsearch",
+      "scsearch",
+      "dzsearch",
+    ]);
+    const source: SearchSource = validSources.has(rawSource as SearchSource)
+      ? (rawSource as SearchSource)
+      : "auto";
+
     const requester = {
       id: session.user.id,
       username: session.user.globalName || session.user.username,
@@ -618,7 +633,7 @@ export function createWebApp(
     };
 
     try {
-      const profile = await bot.music.getArtistProfile(name, requester);
+      const profile = await bot.music.getArtistProfile(name, requester, { sort, source });
       return c.json(profile);
     } catch (error) {
       const msg = error instanceof Error ? error.message : "Failed to load artist profile.";

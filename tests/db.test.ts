@@ -23,6 +23,7 @@ describe("server/db (isolated SQLite)", () => {
     expect(defaults.emptyVcDisconnectMinutes).toBe(30);
     expect(defaults.ignoreDeafenedListeners).toBe(false);
     expect(defaults.defaultPlayNext).toBe(false);
+    expect(defaults.relatedPlayNext).toBe(false);
 
     const updated = db.updateGuildSettings("guild-1", {
       pauseOnEmpty: true,
@@ -30,11 +31,13 @@ describe("server/db (isolated SQLite)", () => {
       emptyVcDisconnectMinutes: 60,
       ignoreDeafenedListeners: true,
       defaultPlayNext: true,
+      relatedPlayNext: true,
     });
     expect(updated.pauseOnEmptySeconds).toBe(45);
     expect(updated.emptyVcDisconnectMinutes).toBe(60);
     expect(updated.ignoreDeafenedListeners).toBe(true);
     expect(updated.defaultPlayNext).toBe(true);
+    expect(updated.relatedPlayNext).toBe(true);
 
     const clamped = db.updateGuildSettings("guild-1", {
       pauseOnEmptySeconds: 999,
@@ -162,11 +165,13 @@ describe("server/db (isolated SQLite)", () => {
       stay247: true,
       autoplay: true,
       defaultPlayNext: true,
+      relatedPlayNext: true,
     });
     const reset = db.resetGuildSettings("guild-reset");
     expect(reset.defaultVolume).toBe(100);
     expect(reset.stay247).toBe(false);
     expect(reset.autoplay).toBe(false);
     expect(reset.defaultPlayNext).toBe(false);
+    expect(reset.relatedPlayNext).toBe(false);
   });
 });

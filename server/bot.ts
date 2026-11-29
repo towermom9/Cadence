@@ -99,12 +99,25 @@ export function formatDuration(ms: number): string {
   return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
+interface PendingRelatedSession {
+  guildId: string;
+  userId: string;
+  seedTitle: string;
+  seedAuthor: string;
+  seedArtworkUrl: string | null;
+  seedSourceName: string;
+  tracks: TrackDTO[];
+  mode: "next" | "end";
+  createdAt: number;
+}
+
 export class CadenceBot {
   client!: Client;
   music!: MusicService;
   private ready = false;
   private botOwnerIds = new Set<string>();
   private pendingSearchCache = new Map<string, TrackDTO[]>();
+  private pendingRelatedCache = new Map<string, PendingRelatedSession>();
   private controllerMessages = new Map<string, { channelId: string; messageId: string }>();
   private controllerTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private controllerQueues = new Map<string, Promise<void>>();
@@ -710,6 +723,9 @@ export class CadenceBot {
         ),
       new SlashCommandBuilder().setName("stop").setDescription("Stop playback and leave voice channel"),
       new SlashCommandBuilder().setName("queue").setDescription("Show the current music queue"),
+      new SlashCommandBuilder()
+        .setName("related")
+        .setDescription("Show songs related to the current track and queue them as Play Next or Add to Queue"),
       new SlashCommandBuilder().setName("nowplaying").setDescription("Show the currently playing track"),
       new SlashCommandBuilder()
         .setName("volume")
@@ -967,6 +983,21 @@ export class CadenceBot {
                 .setName("enabled")
                 .setDescription("Make /play queue tracks at the front (Play Next) by default")
                 .setRequired(true)
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("related")
+            .setDescription("Set default action for Discord /related (Play Next or Add to Queue)")
+            .addStringOption((opt) =>
+              opt
+                .setName("mode")
+                .setDescription("Default /related enqueue action")
+                .setRequired(true)
+                .addChoices(
+                  { name: "Add to Queue", value: "end" },
+                  { name: "Play Next", value: "next" }
+                )
             )
         )
         .addSubcommand((sub) =>
@@ -1776,6 +1807,32 @@ export class CadenceBot {
           return;
         }
 
+        case "related": {
+          const state = this.music.serializePlayer(guildId);
+          if (!state.current) {
+            await this.editAndTrackReply(
+              guildId,
+              interaction,
+              "Nothing is playing right now. Play a song first to find related tracks."
+            );
+            return;
+          }
+          const requester = userToRequester(member);
+          const related = await this.music.getRelatedTracks(state.current, requester, 10);
+          if (related.length === 0) {
+            await this.editAndTrackReply(
+              guildId,
+              interaction,
+              `No related tracks found for **${state.current.title}**.`
+            );
+            return;
+          }
+          const cacheKey = this.createRelatedSession(guildId, member.id, state.current, related);
+          const session = this.pendingRelatedCache.get(cacheKey)!;
+          await interaction.editReply(this.buildRelatedMenuPayload(cacheKey, session));
+          return;
+        }
+
         case "nowplaying": {
           await this.invokeController(guildId, {
             repostIfStale: true,
@@ -2108,7 +2165,7 @@ export class CadenceBot {
               {
                 name: "Queue, History & Lyrics",
                 value: [
-                  "`/queue`, `/history`, `/nowplaying`, `/grab`, `/lyrics`",
+                  "`/queue`, `/related`, `/history`, `/nowplaying`, `/grab`, `/lyrics`",
                   "`/shuffle`, `/move <from> <to>`, `/swap <a> <b>`, `/remove <pos>`, `/clear`",
                 ].join("\n"),
               },
@@ -2116,7 +2173,7 @@ export class CadenceBot {
                 name: "Playlists & Utility",
                 value: [
                   "`/playlist list|view|create|add|savequeue|remove|rename|play|delete`",
-                  "`/settings view|volume|247|autoplay|dj|duplicates|prefix|emptyvc|playnext|reset`",
+                  "`/settings view|volume|247|autoplay|dj|duplicates|prefix|emptyvc|playnext|related|maxhistory|reset`",
                   "`/dashboard`, `/ping`, `/help`",
                 ].join("\n"),
               }
@@ -2320,6 +2377,11 @@ export class CadenceBot {
             inline: true,
           },
           {
+            name: "Related Default",
+            value: s.relatedPlayNext ? "Play Next" : "Add to Queue",
+            inline: true,
+          },
+          {
             name: "Max History",
             value: s.maxHistory === 0 ? "Unlimited" : `${s.maxHistory} tracks`,
             inline: true,
@@ -2432,6 +2494,15 @@ export class CadenceBot {
         interaction,
         `Default Play Next is now **${enabled ? "enabled" : "disabled"}**.`
       );
+    } else if (sub === "related") {
+      const mode = interaction.options.getString("mode", true);
+      const relatedPlayNext = mode === "next";
+      this.db.updateGuildSettings(guildId, { relatedPlayNext });
+      await this.editAndTrackReply(
+        guildId,
+        interaction,
+        `Discord \`/related\` default action set to **${relatedPlayNext ? "Play Next" : "Add to Queue"}**.`
+      );
     } else if (sub === "maxhistory") {
       const count = interaction.options.getInteger("count", true);
       const updated = this.db.updateGuildSettings(guildId, { maxHistory: count });
@@ -2460,6 +2531,11 @@ export class CadenceBot {
 
     if (interaction.customId.startsWith("cadence:pick:")) {
       await this.handleSearchSelect(interaction);
+      return;
+    }
+
+    if (interaction.customId.startsWith("cadence:relpick:")) {
+      await this.handleRelatedSelect(interaction);
       return;
     }
 
@@ -2551,6 +2627,149 @@ export class CadenceBot {
     }
   }
 
+  private createRelatedSession(
+    guildId: string,
+    userId: string,
+    seedTrack: TrackDTO,
+    tracks: TrackDTO[]
+  ): string {
+    const now = Date.now();
+    for (const [key, existing] of this.pendingRelatedCache.entries()) {
+      if (now - existing.createdAt > 15 * 60_000) {
+        this.pendingRelatedCache.delete(key);
+      }
+    }
+    const defaultMode: "next" | "end" = this.db.getGuildSettings(guildId).relatedPlayNext
+      ? "next"
+      : "end";
+    const cacheKey = `${guildId}:${userId}:${now.toString(36)}`;
+    this.pendingRelatedCache.set(cacheKey, {
+      guildId,
+      userId,
+      seedTitle: seedTrack.title,
+      seedAuthor: seedTrack.author,
+      seedArtworkUrl: seedTrack.artworkUrl,
+      seedSourceName: seedTrack.sourceName,
+      tracks,
+      mode: defaultMode,
+      createdAt: now,
+    });
+    return cacheKey;
+  }
+
+  private buildRelatedMenuPayload(cacheKey: string, session: PendingRelatedSession) {
+    const lines = session.tracks.map(
+      (t, idx) =>
+        `**${idx + 1}.** [${t.title}](${t.uri || config.dashboardUrl}) - *${t.author}* (\`${t.isStream ? "LIVE" : formatDuration(t.duration)}\`)`
+    );
+    const actionLabel = session.mode === "next" ? "Play Next" : "Add to Queue";
+
+    const embed = new EmbedBuilder()
+      .setColor(getSourceColor(session.seedSourceName))
+      .setTitle(`Related to ${session.seedTitle}`.slice(0, 256))
+      .setDescription(
+        `Based on **${session.seedTitle}** by *${session.seedAuthor}*\n` +
+          `Selected action: **${actionLabel}** (click a button below to switch)\n\n` +
+          lines.join("\n")
+      );
+
+    if (session.seedArtworkUrl) {
+      embed.setThumbnail(session.seedArtworkUrl);
+    }
+
+    const menu = new StringSelectMenuBuilder()
+      .setCustomId(`cadence:relpick:${cacheKey}`)
+      .setPlaceholder(
+        session.mode === "next"
+          ? "Choose a related track to Play Next"
+          : "Choose a related track to Add to Queue"
+      )
+      .addOptions(
+        session.tracks.map((t, idx) => ({
+          label: `${idx + 1}. ${t.title}`.slice(0, 100),
+          description: `${t.author} • ${t.isStream ? "LIVE" : formatDuration(t.duration)}`.slice(0, 100),
+          value: String(idx),
+        }))
+      );
+
+    const modeButtons = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`cadence:relmode:${cacheKey}:next`)
+        .setLabel("Play Next")
+        .setStyle(session.mode === "next" ? ButtonStyle.Primary : ButtonStyle.Secondary),
+      new ButtonBuilder()
+        .setCustomId(`cadence:relmode:${cacheKey}:end`)
+        .setLabel("Add to Queue")
+        .setStyle(session.mode === "end" ? ButtonStyle.Primary : ButtonStyle.Secondary)
+    );
+
+    return {
+      embeds: [embed],
+      components: [
+        new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu),
+        modeButtons,
+      ],
+    };
+  }
+
+  private async handleRelatedSelect(interaction: StringSelectMenuInteraction): Promise<void> {
+    if (!interaction.customId.startsWith("cadence:relpick:") || !interaction.guild || !interaction.member) {
+      return;
+    }
+    const guildId = interaction.guild.id;
+    const member = interaction.member as GuildMember;
+    if (!this.hasGuildAccess(guildId, member.id)) {
+      await interaction.reply({
+        content: "You do not have permission to control Cadence in this server.",
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+
+    const cacheKey = interaction.customId.replace("cadence:relpick:", "");
+    const session = this.pendingRelatedCache.get(cacheKey);
+    const index = Number.parseInt(interaction.values[0] || "", 10);
+    if (!session || Number.isNaN(index) || !session.tracks[index]) {
+      await interaction.reply({
+        content: "Related tracks session expired. Run `/related` again.",
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+
+    try {
+      const vcId = this.requireSameVoice(guildId, member);
+      const picked = session.tracks[index];
+      const mode = session.mode;
+      await this.music.enqueue(
+        guildId,
+        vcId,
+        [picked],
+        mode,
+        userToRequester(member),
+        interaction.channelId
+      );
+      this.pendingRelatedCache.delete(cacheKey);
+      await interaction.update({
+        content:
+          mode === "next"
+            ? `Queued **${picked.title}** by *${picked.author}* to play next.`
+            : `Added **${picked.title}** by *${picked.author}* to the queue.`,
+        embeds: [],
+        components: [],
+      });
+      void this.invokeController(guildId, {
+        repostIfStale: true,
+        forceChannelId: interaction.channelId,
+      });
+    } catch (error) {
+      await interaction.reply({
+        content: error instanceof Error ? error.message : "Failed to queue related track.",
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+  }
+
   private async handleButton(interaction: ButtonInteraction): Promise<void> {
     if (!interaction.customId.startsWith("cadence:") || !interaction.guild || !interaction.member) {
       return;
@@ -2558,6 +2777,37 @@ export class CadenceBot {
 
     const guildId = interaction.guild.id;
     const member = interaction.member as GuildMember;
+
+    // Handle /related mode switch buttons before touching controllerMessages tracking
+    if (interaction.customId.startsWith("cadence:relmode:")) {
+      if (!this.hasGuildAccess(guildId, member.id)) {
+        await interaction
+          .reply({
+            content: "You do not have permission to control Cadence in this server.",
+            flags: MessageFlags.Ephemeral,
+          })
+          .catch(() => {});
+        return;
+      }
+      const payload = interaction.customId.slice("cadence:relmode:".length);
+      const lastColon = payload.lastIndexOf(":");
+      const cacheKey = lastColon > 0 ? payload.slice(0, lastColon) : "";
+      const nextMode = lastColon > 0 ? payload.slice(lastColon + 1) : "";
+      const session = cacheKey ? this.pendingRelatedCache.get(cacheKey) : undefined;
+      if (!session || (nextMode !== "next" && nextMode !== "end")) {
+        await interaction
+          .reply({
+            content: "Related tracks session expired. Run `/related` again.",
+            flags: MessageFlags.Ephemeral,
+          })
+          .catch(() => {});
+        return;
+      }
+      session.mode = nextMode;
+      await interaction.update(this.buildRelatedMenuPayload(cacheKey, session)).catch(() => {});
+      return;
+    }
+
     const cooldownKey = `${guildId}:${member.id}`;
     const now = Date.now();
     const lastPressed = this.buttonCooldowns.get(cooldownKey) ?? 0;
@@ -2981,6 +3231,24 @@ export class CadenceBot {
         await replyTracked(
           `**Now Playing:** ${state.current?.title || "Nothing"}\n${upcoming || "*No upcoming tracks*"}`
         );
+      } else if (cmd === "related" || cmd === "rel") {
+        const state = this.music.serializePlayer(guildId);
+        if (!state.current) {
+          await replyTracked("Nothing is playing right now. Play a song first to find related tracks.");
+          return;
+        }
+        const related = await this.music.getRelatedTracks(
+          state.current,
+          userToRequester(member),
+          10
+        );
+        if (related.length === 0) {
+          await replyTracked(`No related tracks found for **${state.current.title}**.`);
+          return;
+        }
+        const cacheKey = this.createRelatedSession(guildId, member.id, state.current, related);
+        const session = this.pendingRelatedCache.get(cacheKey)!;
+        await message.reply(this.buildRelatedMenuPayload(cacheKey, session));
       } else if (cmd === "np" || cmd === "nowplaying") {
         await this.invokeController(guildId, {
           repostIfStale: true,
