@@ -28,6 +28,7 @@ import type {
   WrappedScope,
 } from "@shared/types";
 import { cleanArtistTag } from "@shared/artists";
+import { isValidTimeZone } from "@shared/timezone";
 import { TtlCache } from "./cache";
 import { applyStoredConfig, config, VALID_SEARCH_SOURCES } from "./config";
 import type { CadenceDatabase } from "./db";
@@ -863,6 +864,7 @@ export function createWebApp(
     return {
       appVersion: pkg.version || "1.0.0",
       trackStuckTimeoutMs: config.trackStuckTimeoutMs,
+      timezone: db.getSystemTimezone(),
       domain: {
         dashboardUrl: config.dashboardUrl,
         redirectUri: config.discordRedirectUri,
@@ -971,6 +973,36 @@ export function createWebApp(
     const saved = db.updateTrackStuckTimeoutMs(timeoutMs);
     applyStoredConfig(saved);
 
+    return c.json({
+      ok: true,
+      info: buildSystemInfo(),
+    });
+  });
+
+  app.post("/api/system/timezone", async (c) => {
+    const session = getSessionFromContext(c, db);
+    if (!session) {
+      return c.json({ error: "Unauthorized" }, 401);
+    }
+    if (!bot.isBotOwner(session.user.id) && !bot.isAnyGuildOwner(session.user.id)) {
+      return c.json({ error: "Server owner or bot owner access required." }, 403);
+    }
+
+    let rawTz = "";
+    try {
+      const body = (await c.req.json()) as { timezone?: unknown };
+      if (typeof body?.timezone === "string") {
+        rawTz = body.timezone.trim();
+      }
+    } catch {
+      return c.json({ error: "Invalid JSON payload." }, 400);
+    }
+
+    if (!isValidTimeZone(rawTz)) {
+      return c.json({ error: "Invalid IANA timezone identifier." }, 400);
+    }
+
+    db.updateSystemTimezone(rawTz);
     return c.json({
       ok: true,
       info: buildSystemInfo(),

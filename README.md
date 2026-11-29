@@ -76,14 +76,14 @@ A free and open-source Discord music bot and real-time web dashboard inspired by
 </details>
 
 <details>
-  <summary><strong>Discord Slash &amp; Prefix Commands (41 Commands)</strong></summary>
+  <summary><strong>Discord Slash &amp; Prefix Commands (42 Commands)</strong></summary>
 
 - **Playback & Search**:
   - `/play <query> [source]` - Queue a song or playlist with live autocomplete from recent history & YouTube suggestions.
   - `/playnext <query> [source]` - Queue a track or playlist right after the current song (or set as default via `/settings playnext`).
   - `/playnow <query> [source]` - Insert track at the front of the queue and play immediately.
   - `/search <query> [source]` - Search and pick from an interactive dropdown menu.
-  - `/connect`, `/pause`, `/resume`, `/skip [amount]` (with optional Vote-Skip for non-DJs), `/skipto <position>`, `/back`, `/replay`, `/seek <seconds>`, `/forward [seconds]`, `/rewind [seconds]`, `/stop`
+  - `/connect`, `/pause`, `/resume`, `/skip [amount]` (with optional Vote-Skip for non-DJs), `/skipto <position>`, `/back`, `/replay`, `/seek <seconds>`, `/forward [seconds]`, `/rewind [seconds]`, `/stop`, `/restore` (restore the last saved queue session after a restart)
 - **Audio, Queue & History**:
   - `/volume <0-100>`, `/loop <off|track|queue>`, `/autoplay`, `/sleeptimer [minutes|end_of_track|off] [action]`, `/filter <preset>` (9 DSP presets: `bassboost`, `nightcore`, `vaporwave`, `8d`, `karaoke`, `lowpass`, `tremolo`, `vibrato`, `none`), `/speed <0.5-2.0>`, `/pitch <0.5-2.0>`, `/cleareffect`
   - `/queue`, `/related`, `/history`, `/nowplaying`, `/grab`, `/shuffle`, `/move <from> <to>`, `/swap <first> <second>`, `/remove <position>`, `/clear`, `/lyrics`
@@ -91,9 +91,9 @@ A free and open-source Discord music bot and real-time web dashboard inspired by
   - `/playlist <list|view|create|add|savequeue|remove|rename|play|delete>` - Manage and play your personal playlists from Discord.
   - `/community <list|view|create|add|savequeue|play>` - Collaborate on shared per-server **Community Playlists** with contributor attribution (`Added by <username>`).
   - `/wrapped [scope] [period] [dm]` - Generate Personal or Server Wrapped listening stats and a PNG summary card (sent via DM or in-channel, plus optional scheduled monthly delivery).
-  - `/settings <view|volume|247|autoplay|dj|duplicates|prefix|emptyvc|playnext|related|maxhistory|lyrics|voteskip|queue|timezone|wrapped|reset>` - Configure server settings including live synced chat lyrics, Vote-Skip threshold, Fair Queue round-robin, per-user track limits, IANA server timezone, and monthly Wrapped channel (Tier 3 Admin / Owner).
+  - `/settings <view|volume|247|autoplay|dj|duplicates|prefix|emptyvc|playnext|related|maxhistory|lyrics|ytmvideos|guard|requestchannel|voteskip|queue|timezone|wrapped|reset>` - Configure server settings including live synced chat lyrics (with keep-as-newest-message mode), YouTube Music official video hiding, max track duration & song blacklist guardrails, dedicated `#music-requests` channel mode, Vote-Skip threshold, Fair Queue round-robin, per-user track limits, and monthly Wrapped channel (Tier 3 Admin / Owner).
   - `/dashboard`, `/ping`, `/help`
-  - Plus customizable prefix commands (`?play`, `?playnext`, `?connect`, `?skip`, `?skipto`, `?back`, `?replay`, `?forward`, `?rewind`, `?pause`, `?resume`, `?stop`, `?volume`, `?loop`, `?shuffle`, `?move`, `?swap`, `?clear`, `?autoplay`, `?sleeptimer`/`?sleep`, `?cleareffect`, `?queue`, `?related`, `?history`, `?grab`, `?np`).
+  - Plus customizable prefix commands (`?play`, `?playnext`, `?connect`, `?skip`, `?skipto`, `?back`, `?replay`, `?forward`, `?rewind`, `?pause`, `?resume`, `?stop`, `?restore`, `?volume`, `?loop`, `?shuffle`, `?move`, `?swap`, `?clear`, `?autoplay`, `?sleeptimer`/`?sleep`, `?cleareffect`, `?queue`, `?related`, `?history`, `?grab`, `?np`) and optional **Dedicated Request Channel** mode (type any song title or URL without a prefix).
 
 </details>
 

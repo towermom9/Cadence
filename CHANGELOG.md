@@ -3,6 +3,19 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.2.19] - 2026-11-29
+
+- Added an **Autoplay Refresh** button in the Now Playing Autoplay section (`refreshAutoplay` WebSocket action) to immediately generate a fresh batch of Autoplay suggestions for the current track and mood.
+- Moved **Timezone & Live Clock** settings from **Settings -> Server** into **Settings -> System** (backed by `app_config.system_timezone` and `POST /api/system/timezone`), serving as the default timezone for date/time displays and Wrapped schedules.
+- Fixed Artist matching returning unrelated superstring channels (such as `LimeAndToys` or `Super Lime` appearing on the `Lime` artist page) by adding strict artist boundary/tag matching (`doesTrackMatchArtist`) and music-focused YouTube queries in `MusicService.getArtistProfile`.
+- Added **Hide Official / Music Videos on YouTube Music** (`ytmHideMusicVideos` server setting under **Settings -> Server** and `/settings ytmvideos`) to filter out Official Video, Music Video, and MV uploads from YouTube Music searches, Discord autocomplete, and Autoplay while still showing them in Artist Popular songs.
+- Added **Make Community** for personal **local playlists only** (unavailable on synced playlists) in `PlaylistDetailView` and `ContextMenu` (`publishPlaylistToCommunity`), publishing a copy to the current server's Community Playlists with contributor attribution.
+- Added **Make Local Copy** for synced playlists in `PlaylistDetailView` and `ContextMenu` (`duplicatePlaylistAsLocal`), creating an editable standalone local playlist detached from the synced URL.
+- Added **Keep Live Lyrics as Newest Message** (`liveLyricsRepostNewest` toggle under **Settings -> Server** and `/settings lyrics keep_newest`) so when another message is sent after the live lyrics embed, the next line refresh deletes the older embed and posts a fresh one at the bottom of chat.
+- Added **Queue History Snapshots & Session Restore** (`guild_queue_snapshots` SQLite table, automatic debounced + shutdown snapshot saving, a **Restore Last Session** button in Now Playing when the queue is empty, and Discord `/restore` + `?restore` commands, bringing Cadence to **42** global slash commands).
+- Added **Queue Guardrails** (`maxTrackDurationMinutes` 0-360m cap and `blacklistedTerms` up to 50 track IDs, channels, or keywords) under **Settings -> Server** and `/settings guard`, enforced across manual enqueue and Autoplay.
+- Added **Dedicated Music Request Channel Mode** (`requestChannelId` under **Settings -> Server** and `/settings requestchannel`), allowing members to type any song title or URL directly without `/` or a prefix while auto-cleaning user messages and keeping the Music Controller pinned at the bottom.
+
 ## [0.2.18] - 2026-11-29
 
 - Fixed old Discord bot messages (including `/related` and `?related` menus and follow-up confirmations) not being deleted automatically by routing all non-controller public replies through `editAndTrackReply` / `trackBotReply` with self-delete protection.

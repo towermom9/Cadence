@@ -3,6 +3,7 @@ import {
   ArrowUpToLine,
   BookmarkPlus,
   CircleMinus,
+  Copy,
   ListPlus,
   ListStart,
   ListX,
@@ -19,6 +20,7 @@ import {
   ThumbsUp,
   Trash2,
   UserRound,
+  Users,
   X,
 } from "lucide-react";
 import { splitArtists } from "@shared/artists";
@@ -75,6 +77,8 @@ interface Props {
   onTogglePinPlaylist: (playlistId: string) => void;
   onCreatePlaylistWithTracks: (name: string, tracks: TrackDTO[], pin?: boolean) => void;
   onSyncPlaylist: (playlistId: string) => void;
+  onPublishPlaylistToCommunity?: (playlistId: string) => void;
+  onDuplicatePlaylistAsLocal?: (playlistId: string) => void;
   onDeletePlaylist: (playlistId: string) => void;
   onToast: (level: ToastLevel, message: string) => void;
 }
@@ -132,6 +136,8 @@ export function ContextMenu({
   onTogglePinPlaylist,
   onCreatePlaylistWithTracks,
   onSyncPlaylist,
+  onPublishPlaylistToCommunity,
+  onDuplicatePlaylistAsLocal,
   onDeletePlaylist,
   onToast,
 }: Props) {
@@ -716,18 +722,51 @@ export function ContextMenu({
             )}
 
             {menu.playlist.sourceUrl && !menu.playlist.isCommunity && (
-              <button
-                type="button"
-                onClick={() => {
-                  onSyncPlaylist(menu.playlist.id);
-                  onClose();
-                }}
-                className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 ${rowPad}`}
-              >
-                <RefreshCw className="h-4 w-4 shrink-0 text-zinc-300" />
-                <span>Sync playlist</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSyncPlaylist(menu.playlist.id);
+                    onClose();
+                  }}
+                  className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 ${rowPad}`}
+                >
+                  <RefreshCw className="h-4 w-4 shrink-0 text-zinc-300" />
+                  <span>Sync playlist</span>
+                </button>
+                {!menu.playlist.isLiked && onDuplicatePlaylistAsLocal && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDuplicatePlaylistAsLocal(menu.playlist.id);
+                      onClose();
+                    }}
+                    className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 ${rowPad}`}
+                  >
+                    <Copy className="h-4 w-4 shrink-0 text-zinc-300" />
+                    <span>Make local copy</span>
+                  </button>
+                )}
+              </>
             )}
+
+            {!menu.playlist.sourceUrl &&
+              !menu.playlist.isLiked &&
+              !menu.playlist.isCommunity &&
+              onPublishPlaylistToCommunity && (
+                <button
+                  type="button"
+                  disabled={menu.playlist.tracks.length === 0}
+                  onClick={() => {
+                    onPublishPlaylistToCommunity(menu.playlist.id);
+                    onClose();
+                  }}
+                  className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 disabled:opacity-40 ${rowPad}`}
+                >
+                  <Users className="h-4 w-4 shrink-0 text-zinc-300" />
+                  <span>Make Community playlist</span>
+                </button>
+              )}
 
             {!menu.playlist.isLiked && (
               <>

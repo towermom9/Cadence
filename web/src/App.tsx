@@ -997,6 +997,8 @@ export function App() {
         onTogglePinPlaylist={socket.togglePinPlaylist}
         onCreatePlaylistWithTracks={socket.createPlaylistWithTracks}
         onSyncPlaylist={(id) => socket.syncPlaylist(id)}
+        onPublishPlaylistToCommunity={(id) => socket.publishPlaylistToCommunity(id)}
+        onDuplicatePlaylistAsLocal={(id) => socket.duplicatePlaylistAsLocal(id)}
         onDeletePlaylist={(id) => {
           handleDeleteAnyPlaylist(id);
           if (selectedPlaylistId === id && activeView === "playlist") {
@@ -1143,6 +1145,8 @@ export function App() {
                     onTogglePinPlaylist={socket.togglePinPlaylist}
                     onRenamePlaylist={handleRenameAnyPlaylist}
                     onSyncPlaylist={socket.syncPlaylist}
+                    onPublishToCommunity={socket.publishPlaylistToCommunity}
+                    onDuplicateAsLocal={socket.duplicatePlaylistAsLocal}
                     onDeletePlaylist={handleDeleteAnyPlaylist}
                     onRemoveTrack={handleRemoveTrackFromAnyPlaylist}
                     onReorderTracks={handleReorderAnyPlaylistTracks}
@@ -1259,6 +1263,8 @@ export function App() {
                   onToggleLike={socket.toggleLike}
                   onToggleAutoplay={socket.toggleAutoplay}
                   onSetAutoplayMood={socket.setAutoplayMood}
+                  onRefreshAutoplay={socket.refreshAutoplay}
+                  onRestoreSession={socket.restoreSession}
                   onUpdatePreferences={socket.updatePreferences}
                   onFetchLyrics={socket.requestLyrics}
                   onOpenSaveModal={handleOpenSaveModal}

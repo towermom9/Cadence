@@ -48,6 +48,98 @@ function formatEmptyDelayLabel(seconds: number): string {
   return `${secs}s`;
 }
 
+/**
+ * Detects explicit Official Video / Music Video markers in track titles
+ * without false-positiving on regular songs that merely mention the word "video".
+ */
+export function isOfficialMusicVideoTitle(title: string): boolean {
+  const clean = (title || "").trim();
+  if (!clean) return false;
+  return (
+    /[\(\[\|\-\u2013\u2014]\s*(?:official\s+(?:music\s+|4k\s+|hd\s+)?video|music\s+video|official\s+m\/?v|m\/v|mv)\s*[\)\]]?(?:\s*$|\s*[\(\[\|])/i.test(
+      clean
+    ) ||
+    /\bofficial\s+(?:music\s+)?video\b/i.test(clean) ||
+    /\bofficial\s+m\/?v\b/i.test(clean)
+  );
+}
+
+/**
+ * Checks whether a track matches any server blacklist term (track ID, channel/artist, title, or URI).
+ */
+export function matchesTrackBlacklist(
+  track: Pick<TrackDTO, "identifier" | "title" | "author" | "uri">,
+  terms: string[]
+): string | null {
+  if (!terms || terms.length === 0) return null;
+  const idLower = (track.identifier || "").toLowerCase();
+  const titleLower = (track.title || "").toLowerCase();
+  const authorLower = (track.author || "").toLowerCase();
+  const uriLower = (track.uri || "").toLowerCase();
+  for (const raw of terms) {
+    const term = raw.trim().toLowerCase();
+    if (!term) continue;
+    if (
+      idLower === term ||
+      titleLower.includes(term) ||
+      authorLower.includes(term) ||
+      uriLower.includes(term)
+    ) {
+      return raw.trim();
+    }
+  }
+  return null;
+}
+
+/**
+ * Strict artist matching that prevents substring false positives like "Lime" matching "LimeAndToys"
+ * or "Super Lime", while still matching collaborations ("Lime & LilyPichu"), "- Topic", "VEVO",
+ * "Artist - Song", and "(feat. Artist)".
+ */
+export function doesTrackMatchArtist(
+  dto: Pick<TrackDTO, "title" | "author">,
+  artistName: string
+): boolean {
+  const cleanName = cleanArtistTag(artistName);
+  const needle = cleanName.toLowerCase().trim();
+  if (!needle) return false;
+
+  const escapedNeedle = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const authorClean = cleanArtistTag(dto.author || "").toLowerCase().trim();
+  const artistParts = splitArtists(dto.author || "").map((p) =>
+    cleanArtistTag(p).toLowerCase().trim()
+  );
+
+  if (authorClean === needle || artistParts.includes(needle)) {
+    return true;
+  }
+
+  // Allow official channel suffixes like "Lime Official" or "Lime Music", but NEVER "LimeAndToys" or "Super Lime"
+  const officialSuffixRe = new RegExp(
+    `^${escapedNeedle}(?:\\s+(?:official|music|records|vevo|sound|channel|tv))+$`,
+    "i"
+  );
+  if (officialSuffixRe.test(authorClean)) {
+    return true;
+  }
+
+  const title = (dto.title || "").trim();
+  const titleLeadRe = new RegExp(`^${escapedNeedle}\\s*(?:[-–\\u2014:|]|&|,|x|feat\\.?|ft\\.?)\\s+`, "i");
+  if (needle.length >= 3 && titleLeadRe.test(title)) {
+    return true;
+  }
+
+  const featRe = new RegExp(
+    `\\b(?:feat\\.?|ft\\.?|with)\\s+[^-–\\u2014\\)\\]]*\\b${escapedNeedle}\\b`,
+    "i"
+  );
+  if (featRe.test(title)) {
+    return true;
+  }
+
+  return false;
+}
+
 function isUrl(input: string): boolean {
   return /^https?:\/\/\S+$/i.test(input.trim());
 }
@@ -334,6 +426,7 @@ export class MusicService {
   >();
   private pendingSleepPause = new Set<string>();
   private voteSkips = new Map<string, Set<string>>();
+  private snapshotTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private onStateChange: (guildId: string) => void;
   private onPositionSync: (
     guildId: string,
@@ -431,7 +524,91 @@ export class MusicService {
     return this.repeatModes.get(guildId) ?? this.getPlayer(guildId)?.repeatMode ?? "off";
   }
 
+  private scheduleQueueSnapshotSave(guildId: string): void {
+    const existing = this.snapshotTimers.get(guildId);
+    if (existing) clearTimeout(existing);
+    const timer = setTimeout(() => {
+      this.snapshotTimers.delete(guildId);
+      this.saveQueueSnapshotNow(guildId);
+    }, 1500);
+    this.snapshotTimers.set(guildId, timer);
+  }
+
+  saveQueueSnapshotNow(guildId: string): void {
+    const player = this.getPlayer(guildId);
+    if (!player) return;
+    const current = player.queue.current ? trackToDTO(player.queue.current) : null;
+    const manualQueue = player.queue.tracks
+      .filter((t) => !this.isAutoplayTrack(t))
+      .map(trackToDTO)
+      .filter((t) => !t.isStream);
+    const previous = player.queue.previous.map(trackToDTO).filter((t) => !t.isStream);
+    const validCurrent = current && !current.isStream ? current : null;
+    if (!validCurrent && manualQueue.length === 0 && previous.length === 0) {
+      return;
+    }
+    this.db.saveQueueSnapshot({
+      guildId,
+      voiceChannelId: player.voiceChannelId ?? null,
+      textChannelId: player.textChannelId ?? null,
+      queueName: this.queueNames.get(guildId) ?? validCurrent?.title ?? null,
+      repeatMode: this.getRepeatMode(guildId),
+      volume: this.getUiVolume(guildId),
+      positionMs: this.getEffectivePosition(guildId, player),
+      current: validCurrent,
+      queue: manualQueue,
+      previous,
+    });
+  }
+
+  async restoreSession(
+    guildId: string,
+    voiceChannelId: string,
+    requester: RequesterInfo,
+    textChannelId?: string
+  ): Promise<{ restored: number; currentTitle: string | null }> {
+    const snapshot = this.db.getQueueSnapshot(guildId);
+    if (!snapshot) {
+      throw new Error("No saved session found for this server.");
+    }
+    const tracksToPlay: TrackDTO[] = [];
+    if (snapshot.current) {
+      tracksToPlay.push(snapshot.current);
+    }
+    tracksToPlay.push(...snapshot.queue);
+    if (tracksToPlay.length === 0 && snapshot.previous.length > 0) {
+      tracksToPlay.push(...[...snapshot.previous].reverse());
+    }
+    if (tracksToPlay.length === 0) {
+      throw new Error("Saved session has no playable tracks.");
+    }
+    const previousChronological = [...snapshot.previous].reverse();
+    await this.enqueue(
+      guildId,
+      voiceChannelId,
+      tracksToPlay,
+      "replace",
+      requester,
+      textChannelId || snapshot.textChannelId || voiceChannelId,
+      {
+        previousTracks: previousChronological,
+        queueName: snapshot.queueName || tracksToPlay[0].title,
+      }
+    );
+    if (snapshot.repeatMode !== "off") {
+      await this.setRepeatMode(guildId, snapshot.repeatMode).catch(() => {});
+    }
+    if (typeof snapshot.volume === "number" && snapshot.volume >= 0 && snapshot.volume <= 100) {
+      await this.setVolume(guildId, snapshot.volume).catch(() => {});
+    }
+    return {
+      restored: tracksToPlay.length + previousChronological.length,
+      currentTitle: tracksToPlay[0]?.title ?? null,
+    };
+  }
+
   private emitStateChange(guildId: string, withController = true): void {
+    this.scheduleQueueSnapshotSave(guildId);
     this.onStateChange(guildId);
     if (withController) {
       this.onControllerEvent("stateChange", guildId);
@@ -843,7 +1020,8 @@ export class MusicService {
   async search(
     query: string,
     source: SearchSource,
-    requester?: RequesterInfo
+    requester?: RequesterInfo,
+    guildId?: string
   ): Promise<{ tracks: TrackDTO[]; playlistName: string | null }> {
     const trimmed = query.trim();
     if (!trimmed) {
@@ -892,11 +1070,24 @@ export class MusicService {
       throw new Error(result.exception?.message || "Failed to load tracks from audio source.");
     }
 
-    const tracks = result.tracks.map((track) => {
+    let tracks = result.tracks.map((track) => {
       const dto = trackToDTO(track);
       if (requester) dto.requester = requester;
       return dto;
     });
+
+    // When configured, hide Official Video / Music Video entries for YouTube Music searches
+    if (
+      guildId &&
+      !isUrl(trimmed) &&
+      resolvedSource === "ytmsearch" &&
+      this.db.getGuildSettings(guildId).ytmHideMusicVideos
+    ) {
+      const audioOnly = tracks.filter((t) => !isOfficialMusicVideoTitle(t.title));
+      if (audioOnly.length > 0) {
+        tracks = audioOnly;
+      }
+    }
 
     return {
       tracks,
@@ -1050,11 +1241,6 @@ export class MusicService {
     const source: SearchSource = options?.source ?? "auto";
     const currentYear = new Date().getFullYear();
     const prevYear = currentYear - 1;
-    const needle = cleanName.toLowerCase();
-    const needleRegex = new RegExp(
-      `(?:^|\\b)${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\b|$)`,
-      "i"
-    );
 
     const normalizeTitleKey = (title: string, duration: number) => {
       const stripped = title
@@ -1066,25 +1252,16 @@ export class MusicService {
       return `${stripped}:${Math.round(duration / 3000)}`;
     };
 
-    const isArtistMatch = (dto: Pick<TrackDTO, "title" | "author">) => {
-      const authorLower = cleanArtistTag(dto.author).toLowerCase();
-      const artistParts = splitArtists(dto.author).map((p) => p.toLowerCase());
-      const titleLower = dto.title.toLowerCase();
-      return (
-        authorLower === needle ||
-        authorLower.includes(needle) ||
-        artistParts.includes(needle) ||
-        (needle.length >= 4 && titleLower.startsWith(`${needle} -`)) ||
-        (/\b(?:feat\.|ft\.)\s+[^-–\u2014]+/i.test(dto.title) && needleRegex.test(dto.title))
-      );
-    };
+    const isArtistMatch = (dto: Pick<TrackDTO, "title" | "author">) =>
+      doesTrackMatchArtist(dto, cleanName);
 
     // For YouTube / Auto / YT Music, use YouTube's true View Count (Popular) and Upload Date (Recent) sort params
+    // Note: Official Videos / Music Videos are intentionally preserved in Artist Popular songs even when ytmHideMusicVideos is enabled.
     if (source === "auto" || source === "ytsearch" || source === "ytmsearch") {
       const ytQueries =
         sort === "recent"
-          ? [`${cleanName} official`, `${cleanName} audio`, cleanName]
-          : [cleanName, `${cleanName} official`];
+          ? [`"${cleanName}" - Topic`, `"${cleanName}" official audio`, `"${cleanName}" music`]
+          : [`"${cleanName}" - Topic`, `"${cleanName}" music`, `"${cleanName}" official`];
       const ytResults = await Promise.all(
         ytQueries.map((q) => fetchSortedYouTubeSearch(q, sort))
       );
@@ -1256,6 +1433,48 @@ export class MusicService {
     const wasIdle = !player.playing && !player.paused && !player.queue.current;
 
     let filtered = dtos;
+
+    // Enforce Song Blacklist & Max Track Duration Guard
+    const blacklist = settings.blacklistedTerms ?? [];
+    const maxDurMs =
+      settings.maxTrackDurationMinutes > 0 ? settings.maxTrackDurationMinutes * 60_000 : 0;
+    if (blacklist.length > 0 || maxDurMs > 0) {
+      let blockedByBlacklist = 0;
+      let blockedByDuration = 0;
+      let firstBlockedTerm: string | null = null;
+      const guarded = filtered.filter((t) => {
+        const hit = matchesTrackBlacklist(t, blacklist);
+        if (hit) {
+          blockedByBlacklist += 1;
+          if (!firstBlockedTerm) firstBlockedTerm = hit;
+          return false;
+        }
+        if (maxDurMs > 0 && !t.isStream && t.duration > maxDurMs) {
+          blockedByDuration += 1;
+          return false;
+        }
+        return true;
+      });
+      if (guarded.length === 0) {
+        if (blockedByBlacklist > 0) {
+          throw new Error(
+            `Track blocked by server blacklist (${firstBlockedTerm ? `"${firstBlockedTerm}"` : "restricted"}).`
+          );
+        }
+        throw new Error(
+          `Track exceeds the server max duration limit of ${settings.maxTrackDurationMinutes} minute${settings.maxTrackDurationMinutes === 1 ? "" : "s"}.`
+        );
+      }
+      if (blockedByBlacklist > 0 || blockedByDuration > 0) {
+        const reasons: string[] = [];
+        if (blockedByBlacklist > 0) reasons.push(`${blockedByBlacklist} blacklisted`);
+        if (blockedByDuration > 0)
+          reasons.push(`${blockedByDuration} over ${settings.maxTrackDurationMinutes}m limit`);
+        this.onGuildToast(guildId, "info", `Skipped ${reasons.join(" and ")} track(s).`);
+      }
+      filtered = guarded;
+    }
+
     if (!settings.allowDuplicates && (mode === "end" || mode === "next")) {
       const existingIds = new Set<string>();
       if (player.queue.current) {
@@ -2347,12 +2566,31 @@ export class MusicService {
         return 0;
       }
 
-      if (candidates.length > 0) {
-        await player.queue.add(candidates);
+      const settings = this.db.getGuildSettings(guildId);
+      const maxDurMs =
+        settings.maxTrackDurationMinutes > 0 ? settings.maxTrackDurationMinutes * 60_000 : 0;
+      const safeCandidates = candidates.filter((cand) => {
+        const dto = trackToDTO(cand);
+        if (matchesTrackBlacklist(dto, settings.blacklistedTerms ?? [])) return false;
+        if (maxDurMs > 0 && !dto.isStream && dto.duration > maxDurMs) return false;
+        if (
+          settings.ytmHideMusicVideos &&
+          (dto.sourceName.toLowerCase() === "youtubemusic" ||
+            dto.sourceName.toLowerCase() === "youtube") &&
+          isOfficialMusicVideoTitle(dto.title)
+        ) {
+          return false;
+        }
+        return true;
+      });
+      const finalCandidates = safeCandidates.length > 0 ? safeCandidates : candidates;
+
+      if (finalCandidates.length > 0) {
+        await player.queue.add(finalCandidates);
         await player.queue.utils.save();
         this.onStateChange(guildId);
       }
-      return candidates.length;
+      return finalCandidates.length;
     } catch (error) {
       console.warn(`[Autoplay] Failed to populate queue for guild ${guildId}:`, error);
       return 0;
@@ -2361,6 +2599,14 @@ export class MusicService {
         this.autoplayInFlight.delete(guildId);
       }
     }
+  }
+
+  async refreshAutoplay(guildId: string, preferredUserId?: string): Promise<number> {
+    if (!this.isAutoplayEnabled(guildId)) {
+      this.autoplayOverrides.set(guildId, true);
+      this.emitStateChange(guildId);
+    }
+    return this.populateAutoplayQueue(guildId, true, preferredUserId);
   }
 
   async toggleAutoplay(
@@ -3046,6 +3292,12 @@ export class MusicService {
     const vc = vcId ? guild?.channels.cache.get(vcId) : null;
     const listeners = this.getActiveListeners(guildId);
     const voteSkip = this.getVoteSkipState(guildId, listeners);
+    const savedSnapshot = !player || (!player.queue.current && player.queue.tracks.length === 0)
+      ? this.db.getQueueSnapshot(guildId)
+      : null;
+    const savedCount = savedSnapshot
+      ? (savedSnapshot.current ? 1 : 0) + savedSnapshot.queue.length + savedSnapshot.previous.length
+      : 0;
 
     if (!player) {
       return {
@@ -3067,6 +3319,8 @@ export class MusicService {
         activeFilter: "none",
         sleepTimer: null,
         voteSkip,
+        hasSavedSession: savedCount > 0,
+        savedSessionCount: savedCount,
         current: null,
         queue: [],
         previous: [],
@@ -3101,6 +3355,8 @@ export class MusicService {
       activeFilter: this.activeFilters.get(guildId) ?? "none",
       sleepTimer: this.getSleepTimer(guildId),
       voteSkip,
+      hasSavedSession: savedCount > 0,
+      savedSessionCount: savedCount,
       current: player.queue.current ? trackToDTO(player.queue.current) : null,
       queue: player.queue.tracks.map(trackToDTO),
       previous: player.queue.previous.map(trackToDTO),
@@ -3122,6 +3378,14 @@ export class MusicService {
     }
     for (const guildId of [...this.sleepTimers.keys()]) {
       this.clearSleepTimer(guildId);
+    }
+    for (const timer of this.snapshotTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.snapshotTimers.clear();
+    // Flush active queue snapshots to SQLite before shutdown so Session Restore works after restarts
+    for (const player of this.manager.players.values()) {
+      this.saveQueueSnapshotNow(player.guildId);
     }
     this.pendingSleepPause.clear();
     this.voteSkips.clear();

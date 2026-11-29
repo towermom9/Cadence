@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import {
   ArrowLeft,
+  Copy,
   ExternalLink,
   GripVertical,
   Link2,
@@ -29,6 +30,8 @@ interface Props {
   onTogglePinPlaylist: (playlistId: string) => void;
   onRenamePlaylist: (playlistId: string, name: string) => void;
   onSyncPlaylist: (playlistId: string, url?: string) => void;
+  onPublishToCommunity?: (playlistId: string) => void;
+  onDuplicateAsLocal?: (playlistId: string) => void;
   onDeletePlaylist: (playlistId: string) => void;
   onRemoveTrack: (playlistId: string, index: number) => void;
   onReorderTracks: (playlistId: string, fromIndex: number, toIndex: number) => void;
@@ -43,6 +46,8 @@ export function PlaylistDetailView({
   onTogglePinPlaylist,
   onRenamePlaylist,
   onSyncPlaylist,
+  onPublishToCommunity,
+  onDuplicateAsLocal,
   onDeletePlaylist,
   onRemoveTrack,
   onReorderTracks,
@@ -244,26 +249,53 @@ export function PlaylistDetailView({
 
             {!playlist.isLiked && !playlist.isCommunity && (
               playlist.sourceUrl ? (
-                <button
-                  type="button"
-                  onClick={() => onSyncPlaylist(playlist.id)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-4 py-2 text-sm font-medium text-white transition hover:bg-white/15"
-                >
-                  <RefreshCw className="h-4 w-4" />
-                  Sync
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onSyncPlaylist(playlist.id)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-4 py-2 text-sm font-medium text-white transition hover:bg-white/15"
+                  >
+                    <RefreshCw className="h-4 w-4" />
+                    Sync
+                  </button>
+                  {onDuplicateAsLocal && (
+                    <button
+                      type="button"
+                      onClick={() => onDuplicateAsLocal(playlist.id)}
+                      title="Create an editable local copy detached from the synced URL"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/15 hover:text-white"
+                    >
+                      <Copy className="h-4 w-4" />
+                      Make Local Copy
+                    </button>
+                  )}
+                </>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUrlInput("");
-                    setLinkingUrl((v) => !v);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/15 hover:text-white"
-                >
-                  <Link2 className="h-4 w-4" />
-                  Link URL
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUrlInput("");
+                      setLinkingUrl((v) => !v);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/15 hover:text-white"
+                  >
+                    <Link2 className="h-4 w-4" />
+                    Link URL
+                  </button>
+                  {onPublishToCommunity && (
+                    <button
+                      type="button"
+                      disabled={playlist.tracks.length === 0}
+                      onClick={() => onPublishToCommunity(playlist.id)}
+                      title="Publish a copy of this local playlist to this server's Community Playlists"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/15 hover:text-white disabled:opacity-40"
+                    >
+                      <Users className="h-4 w-4" />
+                      Make Community
+                    </button>
+                  )}
+                </>
               )
             )}
 

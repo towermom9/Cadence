@@ -65,7 +65,7 @@
 
       <main class="docs-content">
         <h1>Commands &amp; Shortcuts</h1>
-        <p class="docs-lead">Complete reference for all 41 Discord slash commands, customizable prefix commands, and web dashboard keyboard shortcuts.</p>
+        <p class="docs-lead">Complete reference for all 42 Discord slash commands, customizable prefix commands, dedicated request channel mode, and web dashboard keyboard shortcuts.</p>
 
         <h2 id="slash-commands">Playback, Effects &amp; Queue Slash Commands</h2>
         <div class="docs-table-wrap">
@@ -174,9 +174,14 @@
                 <td>Generate Personal or Server listening stats and a downloadable/DM Wrapped PNG image card</td>
               </tr>
               <tr>
+                <td><code>/restore</code></td>
+                <td>-</td>
+                <td>Restore the server's last saved playback queue and resume where playback left off after a restart</td>
+              </tr>
+              <tr>
                 <td><code>/settings</code></td>
-                <td><code>view</code>, <code>volume</code>, <code>247</code>, <code>autoplay</code>, <code>dj</code>, <code>duplicates</code>, <code>prefix</code>, <code>emptyvc</code>, <code>playnext</code>, <code>related</code>, <code>maxhistory</code>, <code>lyrics</code>, <code>voteskip</code>, <code>queue</code>, <code>timezone</code>, <code>wrapped</code>, <code>reset</code></td>
-                <td>Configure or reset server-wide settings including live synced chat lyrics, Vote-Skip, Fair Queue, per-user track limits, IANA timezone, and monthly Wrapped schedule (Tier 3 Admin / Owner)</td>
+                <td><code>view</code>, <code>volume</code>, <code>247</code>, <code>autoplay</code>, <code>dj</code>, <code>duplicates</code>, <code>prefix</code>, <code>emptyvc</code>, <code>playnext</code>, <code>related</code>, <code>maxhistory</code>, <code>lyrics</code>, <code>ytmvideos</code>, <code>guard</code>, <code>requestchannel</code>, <code>voteskip</code>, <code>queue</code>, <code>timezone</code>, <code>wrapped</code>, <code>reset</code></td>
+                <td>Configure or reset server-wide settings including live synced chat lyrics (with keep-as-newest-message mode), YouTube Music official video hiding, max duration &amp; blacklist guardrails, dedicated request channel mode, Vote-Skip, Fair Queue, per-user track limits, and monthly Wrapped schedule (Tier 3 Admin / Owner)</td>
               </tr>
             </tbody>
           </table>
@@ -185,7 +190,7 @@
         <h2 id="prefix-commands">Text Prefix Commands</h2>
         <p>Using the configurable server prefix (default <code>?</code>):</p>
         <ul>
-          <li><code>?play &lt;query&gt;</code> / <code>?p &lt;query&gt;</code>, <code>?playnext &lt;query&gt;</code> / <code>?pn &lt;query&gt;</code>, <code>?connect</code> / <code>?join</code></li>
+          <li><code>?play &lt;query&gt;</code> / <code>?p &lt;query&gt;</code>, <code>?playnext &lt;query&gt;</code> / <code>?pn &lt;query&gt;</code>, <code>?connect</code> / <code>?join</code>, <code>?restore</code></li>
           <li><code>?skip</code> / <code>?s</code>, <code>?skipto &lt;pos&gt;</code>, <code>?back</code> / <code>?prev</code>, <code>?replay</code>, <code>?forward [sec]</code> / <code>?ff</code>, <code>?rewind [sec]</code> / <code>?rw</code></li>
           <li><code>?pause</code>, <code>?resume</code>, <code>?stop</code> / <code>?leave</code>, <code>?volume &lt;0-100&gt;</code> / <code>?vol</code></li>
           <li><code>?loop &lt;off|track|queue&gt;</code>, <code>?shuffle</code>, <code>?autoplay</code>, <code>?sleeptimer &lt;min|end|off&gt;</code> / <code>?sleep</code>, <code>?move &lt;from&gt; &lt;to&gt;</code> / <code>?mv</code>, <code>?swap &lt;a&gt; &lt;b&gt;</code>, <code>?clear</code></li>

@@ -76,7 +76,7 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
     const names = definitions.map((d) => d.name);
 
     expect(new Set(names).size).toBe(definitions.length);
-    expect(definitions.length).toBe(41);
+    expect(definitions.length).toBe(42);
     expect(names).toContain("play");
     expect(names).toContain("playnow");
     expect(names).toContain("playnext");
@@ -84,6 +84,7 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
     expect(names).toContain("sleeptimer");
     expect(names).toContain("community");
     expect(names).toContain("wrapped");
+    expect(names).toContain("restore");
     expect(names).toContain("settings");
     expect(names).toContain("volume");
 
@@ -152,6 +153,9 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
     expect(subNames).toContain("related");
     expect(subNames).toContain("maxhistory");
     expect(subNames).toContain("lyrics");
+    expect(subNames).toContain("ytmvideos");
+    expect(subNames).toContain("guard");
+    expect(subNames).toContain("requestchannel");
     expect(subNames).toContain("voteskip");
     expect(subNames).toContain("queue");
     expect(subNames).toContain("timezone");
@@ -281,7 +285,7 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
 
       const synced = await bot.registerSlashCommands(3, 1);
       expect(attempts).toBe(2);
-      expect(synced.length).toBe(41);
+      expect(synced.length).toBe(42);
       expect(synced).toContain("related");
       expect(synced).toContain("sleeptimer");
       expect(synced).toContain("community");
@@ -315,7 +319,7 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
       };
       const skipped = await bot.registerSlashCommands(3, 1);
       expect(redundantSetCalled).toBe(false);
-      expect(skipped.length).toBe(41);
+      expect(skipped.length).toBe(42);
     } finally {
       internal.client.application = originalApp;
       internal.client.guilds.cache.values = originalValues;

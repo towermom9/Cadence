@@ -590,12 +590,12 @@ export class CadenceBot {
       lines,
       initialIdx
     );
-    const sent = await ch.send({ embeds: [initialEmbed] }).catch(() => null);
-    if (!sent) return;
+    let currentSent = await ch.send({ embeds: [initialEmbed] }).catch(() => null);
+    if (!currentSent) return;
 
     const session = {
       channelId: ch.id,
-      messageId: sent.id,
+      messageId: currentSent.id,
       trackId: track.identifier,
       title: track.title,
       author: track.author,
@@ -610,10 +610,11 @@ export class CadenceBot {
     session.timer = setInterval(() => {
       if (session.stopped || session.editing) return;
       const curState = this.music.serializePlayer(guildId);
+      const guildSettings = this.db.getGuildSettings(guildId);
       if (
         !curState.current ||
         curState.current.identifier !== session.trackId ||
-        !this.db.getGuildSettings(guildId).liveLyricsInChat
+        !guildSettings.liveLyricsInChat
       ) {
         void this.stopLiveLyricsSession(guildId);
         return;
@@ -631,14 +632,38 @@ export class CadenceBot {
         session.lines,
         nextIdx
       );
-      void sent
-        .edit({ embeds: [updatedEmbed] })
-        .catch(() => {
-          void this.stopLiveLyricsSession(guildId);
-        })
-        .finally(() => {
+
+      const shouldRepostNewest =
+        guildSettings.liveLyricsRepostNewest &&
+        Boolean("lastMessageId" in ch && ch.lastMessageId && ch.lastMessageId !== session.messageId);
+
+      void (async () => {
+        try {
+          if (shouldRepostNewest) {
+            const oldId = session.messageId;
+            if (oldId) {
+              await this.deleteMessageRef({ channelId: session.channelId, messageId: oldId });
+            }
+            const freshMsg = await ch.send({ embeds: [updatedEmbed] }).catch(() => null);
+            if (!freshMsg || session.stopped) {
+              if (freshMsg && session.stopped) {
+                await this.deleteMessageRef({ channelId: ch.id, messageId: freshMsg.id });
+              } else {
+                await this.stopLiveLyricsSession(guildId);
+              }
+              return;
+            }
+            currentSent = freshMsg;
+            session.messageId = freshMsg.id;
+          } else if (currentSent) {
+            await currentSent.edit({ embeds: [updatedEmbed] });
+          }
+        } catch {
+          await this.stopLiveLyricsSession(guildId);
+        } finally {
           session.editing = false;
-        });
+        }
+      })();
     }, 1250);
 
     this.liveLyricsSessions.set(guildId, session);
@@ -1378,6 +1403,9 @@ export class CadenceBot {
           opt.setName("dm").setDescription("Send the Wrapped card image to your DMs")
         ),
       new SlashCommandBuilder()
+        .setName("restore")
+        .setDescription("Restore the last saved queue session for this server"),
+      new SlashCommandBuilder()
         .setName("settings")
         .setDescription("Configure server settings (Manage Server required)")
         .addSubcommand((sub) => sub.setName("view").setDescription("View current server settings"))
@@ -1499,12 +1527,66 @@ export class CadenceBot {
         .addSubcommand((sub) =>
           sub
             .setName("lyrics")
-            .setDescription("Toggle live synced lyrics in Discord chat (edits in place)")
+            .setDescription("Toggle live synced lyrics in Discord chat")
             .addBooleanOption((opt) =>
               opt
                 .setName("enabled")
                 .setDescription("Display live line-by-line synced lyrics during playback")
                 .setRequired(true)
+            )
+            .addBooleanOption((opt) =>
+              opt
+                .setName("keep_newest")
+                .setDescription("Delete and repost lyrics as newest message when other chat messages arrive")
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("ytmvideos")
+            .setDescription("Hide Official Video / Music Video tracks when searching YouTube Music")
+            .addBooleanOption((opt) =>
+              opt
+                .setName("hide_videos")
+                .setDescription("Filter out Official Video / Music Video titles on YouTube Music")
+                .setRequired(true)
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("guard")
+            .setDescription("Configure Max Track Duration and Song/Artist Blacklist")
+            .addIntegerOption((opt) =>
+              opt
+                .setName("max_duration_minutes")
+                .setDescription("Max track length in minutes (0 = Unlimited, max 360)")
+                .setMinValue(0)
+                .setMaxValue(360)
+            )
+            .addStringOption((opt) =>
+              opt
+                .setName("blacklist_add")
+                .setDescription("Add a track ID, artist, or keyword to the server blacklist")
+                .setMaxLength(80)
+            )
+            .addStringOption((opt) =>
+              opt
+                .setName("blacklist_remove")
+                .setDescription("Remove a term from the server blacklist")
+                .setMaxLength(80)
+            )
+            .addBooleanOption((opt) =>
+              opt.setName("blacklist_clear").setDescription("Clear all blacklisted terms")
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("requestchannel")
+            .setDescription("Set or clear a dedicated music request channel (queue by typing song names)")
+            .addChannelOption((opt) =>
+              opt
+                .setName("channel")
+                .setDescription("Dedicated text channel (leave empty to disable)")
+                .addChannelTypes(ChannelType.GuildText)
             )
         )
         .addSubcommand((sub) =>
@@ -2178,14 +2260,17 @@ export class CadenceBot {
       )
       .slice(0, 4);
 
-    const cacheKey = `${resolvedSource}:${qLower}`;
+    const guildHideMv = interaction.guildId
+      ? this.db.getGuildSettings(interaction.guildId).ytmHideMusicVideos
+      : false;
+    const cacheKey = `${resolvedSource}:${guildHideMv ? "nomv" : "all"}:${qLower}`;
     const { tracks: searchTracks, suggestions: ytSuggestions } = await this.autocompleteCache
       .getOrCompute(
         cacheKey,
         async () => {
           const [searchRes, ytSuggestRes] = await Promise.allSettled([
             Promise.race([
-              this.music.search(raw, resolvedSource).catch(() => ({
+              this.music.search(raw, resolvedSource, undefined, interaction.guildId ?? undefined).catch(() => ({
                 tracks: [] as TrackDTO[],
                 playlistName: null,
               })),
@@ -2326,7 +2411,7 @@ export class CadenceBot {
               ? this.db.getUserPreferences(member.id).defaultSearchSource
               : rawSource;
           const requester = userToRequester(member);
-          const { tracks, playlistName } = await this.music.search(query, source, requester);
+          const { tracks, playlistName } = await this.music.search(query, source, requester, guildId);
           if (tracks.length === 0) {
             await this.editAndTrackReply(guildId, interaction, "No matching tracks were found.");
             return;
@@ -2380,7 +2465,7 @@ export class CadenceBot {
               ? this.db.getUserPreferences(member.id).defaultSearchSource
               : rawSource;
           const requester = userToRequester(member);
-          const { tracks } = await this.music.search(query, source, requester);
+          const { tracks } = await this.music.search(query, source, requester, guildId);
           const top = tracks.slice(0, 10);
           if (top.length === 0) {
             await interaction.editReply({
@@ -2959,6 +3044,26 @@ export class CadenceBot {
           return;
         }
 
+        case "restore": {
+          const vcId = this.requireSameVoice(guildId, member);
+          const res = await this.music.restoreSession(
+            guildId,
+            vcId,
+            userToRequester(member),
+            interaction.channelId
+          );
+          await this.editAndTrackReply(
+            guildId,
+            interaction,
+            `Restored **${res.restored}** track${res.restored === 1 ? "" : "s"} from the last saved session${res.currentTitle ? ` (now playing **${res.currentTitle}**)` : ""}.`
+          );
+          void this.invokeController(guildId, {
+            repostIfStale: true,
+            forceChannelId: interaction.channelId,
+          });
+          return;
+        }
+
         case "settings": {
           await this.handleSettingsCommand(interaction, member);
           return;
@@ -3004,7 +3109,7 @@ export class CadenceBot {
               {
                 name: "Queue, History & Lyrics",
                 value: [
-                  "`/queue`, `/related`, `/history`, `/nowplaying`, `/grab`, `/lyrics`",
+                  "`/queue`, `/related`, `/restore`, `/history`, `/nowplaying`, `/grab`, `/lyrics`",
                   "`/shuffle`, `/move <from> <to>`, `/swap <a> <b>`, `/remove <pos>`, `/clear`",
                 ].join("\n"),
               },
@@ -3014,7 +3119,7 @@ export class CadenceBot {
                   "`/playlist list|view|create|add|savequeue|remove|rename|play|delete`",
                   "`/community list|view|create|add|savequeue|play`",
                   "`/wrapped [scope] [period] [dm]`",
-                  "`/settings view|volume|247|autoplay|dj|duplicates|prefix|emptyvc|playnext|related|maxhistory|lyrics|voteskip|queue|timezone|wrapped|reset`",
+                  "`/settings view|volume|247|autoplay|dj|duplicates|prefix|emptyvc|playnext|related|maxhistory|lyrics|ytmvideos|guard|requestchannel|voteskip|queue|timezone|wrapped|reset`",
                   "`/dashboard`, `/ping`, `/help`",
                 ].join("\n"),
               }
@@ -3357,7 +3462,7 @@ export class CadenceBot {
       let tracksToAdd: TrackDTO[] = [];
       if (query) {
         const userSource = this.db.getUserPreferences(member.id).defaultSearchSource;
-        const { tracks, playlistName } = await this.music.search(query, userSource, contributor);
+        const { tracks, playlistName } = await this.music.search(query, userSource, contributor, guildId);
         if (tracks.length === 0) {
           throw new Error("No matching tracks were found.");
         }
@@ -3465,7 +3570,33 @@ export class CadenceBot {
           },
           {
             name: "Live Synced Lyrics",
-            value: s.liveLyricsInChat ? "Enabled" : "Disabled",
+            value: s.liveLyricsInChat
+              ? s.liveLyricsRepostNewest
+                ? "Enabled (Keep Newest)"
+                : "Enabled (Edit in Place)"
+              : "Disabled",
+            inline: true,
+          },
+          {
+            name: "YT Music Videos",
+            value: s.ytmHideMusicVideos ? "Hidden (Audio Only)" : "Shown",
+            inline: true,
+          },
+          {
+            name: "Max Track Duration",
+            value:
+              s.maxTrackDurationMinutes > 0 ? `${s.maxTrackDurationMinutes}m` : "Unlimited",
+            inline: true,
+          },
+          {
+            name: "Blacklist Terms",
+            value:
+              s.blacklistedTerms.length > 0 ? `${s.blacklistedTerms.length} rule(s)` : "None",
+            inline: true,
+          },
+          {
+            name: "Request Channel",
+            value: s.requestChannelId ? `<#${s.requestChannelId}>` : "Disabled",
             inline: true,
           },
           {
@@ -3616,12 +3747,64 @@ export class CadenceBot {
       );
     } else if (sub === "lyrics") {
       const enabled = interaction.options.getBoolean("enabled", true);
-      const updated = this.db.updateGuildSettings(guildId, { liveLyricsInChat: enabled });
+      const keepNewest = interaction.options.getBoolean("keep_newest");
+      const updated = this.db.updateGuildSettings(guildId, {
+        liveLyricsInChat: enabled,
+        ...(keepNewest !== null ? { liveLyricsRepostNewest: keepNewest } : {}),
+      });
       this.onLiveLyricsSettingChanged(guildId, updated.liveLyricsInChat);
       await this.editAndTrackReply(
         guildId,
         interaction,
-        `Live synced lyrics in Discord chat are now **${updated.liveLyricsInChat ? "enabled" : "disabled"}**.`
+        `Live synced lyrics in Discord chat are now **${updated.liveLyricsInChat ? "enabled" : "disabled"}** (${updated.liveLyricsRepostNewest ? "reposting as newest when chat moves" : "editing in place"}).`
+      );
+    } else if (sub === "ytmvideos") {
+      const hide = interaction.options.getBoolean("hide_videos", true);
+      const updated = this.db.updateGuildSettings(guildId, { ytmHideMusicVideos: hide });
+      await this.editAndTrackReply(
+        guildId,
+        interaction,
+        updated.ytmHideMusicVideos
+          ? "Official Video / Music Video tracks are now **hidden** on YouTube Music (still shown in Artist Popular songs)."
+          : "Official Video / Music Video tracks are now **shown** on YouTube Music."
+      );
+    } else if (sub === "guard") {
+      const maxDur = interaction.options.getInteger("max_duration_minutes");
+      const addTerm = interaction.options.getString("blacklist_add")?.trim();
+      const removeTerm = interaction.options.getString("blacklist_remove")?.trim();
+      const clearAll = interaction.options.getBoolean("blacklist_clear");
+      const current = this.db.getGuildSettings(guildId);
+      let nextBlacklist = [...(current.blacklistedTerms ?? [])];
+      if (clearAll) {
+        nextBlacklist = [];
+      }
+      if (removeTerm) {
+        const lower = removeTerm.toLowerCase();
+        nextBlacklist = nextBlacklist.filter((t) => t.toLowerCase() !== lower);
+      }
+      if (addTerm && !nextBlacklist.some((t) => t.toLowerCase() === addTerm.toLowerCase())) {
+        nextBlacklist.push(addTerm);
+      }
+      const updated = this.db.updateGuildSettings(guildId, {
+        ...(maxDur !== null ? { maxTrackDurationMinutes: maxDur } : {}),
+        ...(clearAll || removeTerm || addTerm ? { blacklistedTerms: nextBlacklist } : {}),
+      });
+      await this.editAndTrackReply(
+        guildId,
+        interaction,
+        `Queue guard updated: Max duration is **${updated.maxTrackDurationMinutes > 0 ? `${updated.maxTrackDurationMinutes}m` : "Unlimited"}**, Blacklist has **${updated.blacklistedTerms.length}** term${updated.blacklistedTerms.length === 1 ? "" : "s"}.`
+      );
+    } else if (sub === "requestchannel") {
+      const ch = interaction.options.getChannel("channel");
+      const updated = this.db.updateGuildSettings(guildId, {
+        requestChannelId: ch ? ch.id : null,
+      });
+      await this.editAndTrackReply(
+        guildId,
+        interaction,
+        updated.requestChannelId
+          ? `Dedicated Request Channel set to <#${updated.requestChannelId}> - type any song name or URL there to queue directly.`
+          : "Disabled Dedicated Request Channel mode."
       );
     } else if (sub === "voteskip") {
       const enabled = interaction.options.getBoolean("enabled", true);
@@ -4244,18 +4427,25 @@ export class CadenceBot {
 
     const settings = this.db.getGuildSettings(message.guild.id);
     const prefix = settings.prefix || config.botPrefix;
-    if (!message.content.startsWith(prefix)) return;
+    const isRequestChannel = Boolean(
+      settings.requestChannelId && message.channelId === settings.requestChannelId
+    );
+    if (!isRequestChannel && !message.content.startsWith(prefix)) return;
 
-    const raw = message.content.slice(prefix.length).trim();
-    if (!raw) return;
-
-    const [cmdRaw, ...rest] = raw.split(/\s+/);
-    const cmd = cmdRaw.toLowerCase();
-    const arg = rest.join(" ").trim();
     const guildId = message.guild.id;
     const member = message.member;
 
     const replyTracked = async (content: string, tone: "brand" | "error" = "brand") => {
+      const ch = message.channel;
+      if (isRequestChannel && ch.isTextBased() && "send" in ch) {
+        const sent = await ch
+          .send({ embeds: [this.buildBotEmbed(content, { guildId, tone })] })
+          .catch(() => null);
+        if (sent) {
+          this.trackBotReply(guildId, sent.channelId, sent.id, 12_000);
+        }
+        return;
+      }
       const sent = await message
         .reply({ embeds: [this.buildBotEmbed(content, { guildId, tone })] })
         .catch(() => null);
@@ -4263,6 +4453,69 @@ export class CadenceBot {
         this.trackBotReply(guildId, sent.channelId, sent.id);
       }
     };
+
+    // Dedicated Request Channel mode: typing any song title or URL directly queues it, cleans up user msg, and keeps Music Controller pinned
+    if (isRequestChannel && !message.content.startsWith(prefix)) {
+      const query = message.content.trim();
+      void message.delete().catch(() => {});
+      if (!query) return;
+      try {
+        if (!this.hasGuildAccess(guildId, member.id)) {
+          await replyTracked(
+            "You don't have a Discord role with access to Cadence in this server.",
+            "error"
+          );
+          return;
+        }
+        const vcId = this.requireSameVoice(guildId, member);
+        const requester = userToRequester(member);
+        const userSource = this.db.getUserPreferences(member.id).defaultSearchSource;
+        const { tracks, playlistName } = await this.music.search(
+          query,
+          userSource,
+          requester,
+          guildId
+        );
+        if (tracks.length === 0) {
+          await replyTracked(`No matching tracks found for **${query.slice(0, 80)}**.`, "error");
+          return;
+        }
+        const toQueue = playlistName ? tracks : [tracks[0]];
+        const mode = settings.defaultPlayNext ? "next" : "end";
+        const res = await this.music.enqueue(
+          guildId,
+          vcId,
+          toQueue,
+          mode,
+          requester,
+          message.channelId,
+          playlistName ? { queueName: playlistName } : undefined
+        );
+        await replyTracked(
+          playlistName
+            ? `Queued **${res.added}** tracks from **${playlistName}**.`
+            : `Queued **${toQueue[0].title}** by *${toQueue[0].author}*.`
+        );
+        void this.invokeController(guildId, {
+          forceChannelId: message.channelId,
+          forcePost: true,
+        });
+      } catch (error) {
+        await replyTracked(error instanceof Error ? error.message : "Request failed.", "error");
+      }
+      return;
+    }
+
+    if (isRequestChannel) {
+      void message.delete().catch(() => {});
+    }
+
+    const raw = message.content.slice(prefix.length).trim();
+    if (!raw) return;
+
+    const [cmdRaw, ...rest] = raw.split(/\s+/);
+    const cmd = cmdRaw.toLowerCase();
+    const arg = rest.join(" ").trim();
 
     try {
       if (!this.hasGuildAccess(guildId, member.id)) {
@@ -4278,7 +4531,7 @@ export class CadenceBot {
         const vcId = this.requireSameVoice(guildId, member);
         const requester = userToRequester(member);
         const userSource = this.db.getUserPreferences(member.id).defaultSearchSource;
-        const { tracks, playlistName } = await this.music.search(arg, userSource, requester);
+        const { tracks, playlistName } = await this.music.search(arg, userSource, requester, guildId);
         if (tracks.length === 0) {
           await replyTracked("No matching tracks found.");
           return;
@@ -4534,6 +4787,21 @@ export class CadenceBot {
         if (sentRelated) {
           this.trackBotReply(guildId, sentRelated.channelId, sentRelated.id, 120_000);
         }
+      } else if (cmd === "restore") {
+        const vcId = this.requireSameVoice(guildId, member);
+        const res = await this.music.restoreSession(
+          guildId,
+          vcId,
+          userToRequester(member),
+          message.channelId
+        );
+        await replyTracked(
+          `Restored **${res.restored}** track${res.restored === 1 ? "" : "s"} from the last saved session.`
+        );
+        void this.invokeController(guildId, {
+          repostIfStale: true,
+          forceChannelId: message.channelId,
+        });
       } else if (cmd === "np" || cmd === "nowplaying") {
         await this.invokeController(guildId, {
           repostIfStale: true,

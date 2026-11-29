@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Ban,
   BarChart3,
   Check,
   ChevronDown,
   Clock,
   Copy,
   Download,
+  Film,
   Globe,
+  Hash,
   Languages,
   Loader2,
   Mic2,
   Palette,
   Play,
+  Plus,
   RefreshCw,
   RotateCcw,
   Server,
@@ -20,6 +24,7 @@ import {
   Sparkles,
   Terminal,
   Users,
+  X,
 } from "lucide-react";
 import { SUPPORTED_LOCALES } from "@shared/i18n";
 import { COMMON_TIMEZONES, getZonedDateTime, normalizeTimeZone } from "@shared/timezone";
@@ -332,11 +337,22 @@ export function SettingsView({
   const [relatedPlayNext, setRelatedPlayNext] = useState(false);
   const [maxHistory, setMaxHistory] = useState(500);
   const [liveLyricsInChat, setLiveLyricsInChat] = useState(false);
+  const [liveLyricsRepostNewest, setLiveLyricsRepostNewest] = useState(true);
+  const [ytmHideMusicVideos, setYtmHideMusicVideos] = useState(false);
+  const [maxTrackDurationMinutes, setMaxTrackDurationMinutes] = useState(0);
+  const [blacklistedTerms, setBlacklistedTerms] = useState<string[]>([]);
+  const [blacklistInput, setBlacklistInput] = useState("");
+  const [requestChannelId, setRequestChannelId] = useState<string>("");
   const [voteSkipEnabled, setVoteSkipEnabled] = useState(false);
   const [voteSkipPercent, setVoteSkipPercent] = useState(50);
   const [maxTracksPerUser, setMaxTracksPerUser] = useState(0);
   const [fairQueue, setFairQueue] = useState(false);
-  const [timezone, setTimezone] = useState("UTC");
+  const [systemTimezone, setSystemTimezone] = useState("UTC");
+  const [timezoneSaving, setTimezoneSaving] = useState(false);
+  const [timezoneStatus, setTimezoneStatus] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
   const [monthlyWrappedEnabled, setMonthlyWrappedEnabled] = useState(false);
   const [monthlyWrappedChannelId, setMonthlyWrappedChannelId] = useState<string>("");
   const [clockTick, setClockTick] = useState(() => Date.now());
@@ -393,6 +409,9 @@ export function SettingsView({
         }
         if (typeof data.info.trackStuckTimeoutMs === "number") {
           setStuckTimeoutSec(Math.max(5, Math.min(60, Math.round(data.info.trackStuckTimeoutMs / 1000))));
+        }
+        if (data.info.timezone) {
+          setSystemTimezone(normalizeTimeZone(data.info.timezone, "UTC"));
         }
       }
       setSysLogs(data.logs ?? []);
@@ -488,6 +507,41 @@ export function SettingsView({
     }
   }, [stuckTimeoutSec]);
 
+  const handleSaveTimezone = useCallback(async (overrideTz?: string) => {
+    const tz = normalizeTimeZone(overrideTz ?? systemTimezone, "UTC");
+    setTimezoneSaving(true);
+    setTimezoneStatus(null);
+    try {
+      const res = await fetch("/api/system/timezone", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ timezone: tz }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        info?: SystemInfoDTO;
+      };
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      if (data.info) {
+        setSysInfo(data.info);
+        setSystemTimezone(normalizeTimeZone(data.info.timezone, "UTC"));
+      }
+      setTimezoneStatus({
+        type: "success",
+        message: `System timezone saved (${tz}).`,
+      });
+    } catch (error) {
+      setTimezoneStatus({
+        type: "error",
+        message: error instanceof Error ? error.message : "Failed to save system timezone.",
+      });
+    } finally {
+      setTimezoneSaving(false);
+    }
+  }, [systemTimezone]);
+
   useEffect(() => {
     if (guildId && canAccessServerSettings) {
       onLoadSettings(guildId);
@@ -517,17 +571,23 @@ export function SettingsView({
     setRelatedPlayNext(Boolean(settings.relatedPlayNext));
     setMaxHistory(Math.max(0, Math.min(10000, Math.round(settings.maxHistory ?? 500))));
     setLiveLyricsInChat(Boolean(settings.liveLyricsInChat));
+    setLiveLyricsRepostNewest(settings.liveLyricsRepostNewest !== false);
+    setYtmHideMusicVideos(Boolean(settings.ytmHideMusicVideos));
+    setMaxTrackDurationMinutes(
+      Math.max(0, Math.min(360, Math.round(settings.maxTrackDurationMinutes ?? 0)))
+    );
+    setBlacklistedTerms(Array.isArray(settings.blacklistedTerms) ? settings.blacklistedTerms : []);
+    setRequestChannelId(settings.requestChannelId ?? "");
     setVoteSkipEnabled(Boolean(settings.voteSkipEnabled));
     setVoteSkipPercent(Math.max(10, Math.min(100, Math.round(settings.voteSkipPercent ?? 50))));
     setMaxTracksPerUser(Math.max(0, Math.min(100, Math.round(settings.maxTracksPerUser ?? 0))));
     setFairQueue(Boolean(settings.fairQueue));
-    setTimezone(normalizeTimeZone(settings.timezone, "UTC"));
     setMonthlyWrappedEnabled(Boolean(settings.monthlyWrappedEnabled));
     setMonthlyWrappedChannelId(settings.monthlyWrappedChannelId ?? "");
   }, [settings]);
 
   useEffect(() => {
-    if (tab !== "server") return;
+    if (tab !== "system") return;
     setClockTick(Date.now());
     const id = setInterval(() => setClockTick(Date.now()), 1000);
     return () => clearInterval(id);
@@ -1647,91 +1707,73 @@ export function SettingsView({
                 </div>
               </div>
 
-              {/* Server Timezone & Live Date/Time */}
-              {(() => {
-                const zonedNow = getZonedDateTime(new Date(clockTick), timezone);
-                const browserTz =
-                  typeof Intl !== "undefined"
-                    ? normalizeTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone, "UTC")
-                    : "UTC";
-                const tzOptions = COMMON_TIMEZONES.some((z) => z.id === timezone)
-                  ? COMMON_TIMEZONES
-                  : [{ id: timezone, label: timezone }, ...COMMON_TIMEZONES];
-                return (
-                  <div className="space-y-3 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-2">
-                        <Clock className="h-4 w-4 text-zinc-400" />
-                        <div>
-                          <p className="text-sm font-medium text-white">Server Timezone &amp; Clock</p>
-                          <p className="text-xs text-zinc-400">
-                            Used for server date/time displays, Wrapped periods, and scheduled monthly summaries.
-                          </p>
-                        </div>
-                      </div>
-                      <div className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-right">
-                        <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                          Server Date &amp; Time
-                        </p>
-                        <p className="text-xs font-semibold tabular-nums text-white">
-                          {zonedNow.dateStr} • {zonedNow.timeStr}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <select
-                        aria-label="Server timezone"
-                        value={timezone}
-                        onChange={(e) => {
-                          const nextTz = normalizeTimeZone(e.target.value, "UTC");
-                          setTimezone(nextTz);
-                          commitServerPatch({ timezone: nextTz });
-                        }}
-                        className="min-w-0 flex-1 rounded-lg border border-white/15 bg-[#121212] px-3 py-2 text-xs text-white outline-none focus:border-white/40"
-                      >
-                        {tzOptions.map((tz) => (
-                          <option key={tz.id} value={tz.id} className="bg-[#181818] text-white">
-                            {tz.label}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTimezone(browserTz);
-                          commitServerPatch({ timezone: browserTz });
-                        }}
-                        className="shrink-0 rounded-lg border border-white/15 bg-white/[0.06] px-3 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/12 hover:text-white"
-                      >
-                        Use My Timezone ({browserTz})
-                      </button>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Live Synced Lyrics, Vote-Skip, Queue Fairness & Request Limits */}
+              {/* Live Synced Lyrics, YouTube Music Filter, Vote-Skip, Queue Fairness & Request Limits */}
               <div className="space-y-3 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
-                <div className="flex items-center justify-between gap-4">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex items-start gap-2.5">
+                      <Mic2 className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                      <div>
+                        <p className="text-sm font-medium text-white">
+                          Live Synced Lyrics in Discord Chat
+                        </p>
+                        <p className="text-xs text-zinc-400">
+                          Automatically display synced line-by-line lyrics in Discord chat and clean them up when the track finishes.
+                        </p>
+                      </div>
+                    </div>
+                    <ThemeSwitch
+                      checked={liveLyricsInChat}
+                      onChange={(next) => {
+                        setLiveLyricsInChat(next);
+                        commitServerPatch({ liveLyricsInChat: next });
+                      }}
+                      label="Toggle Live Synced Lyrics in Discord Chat"
+                    />
+                  </div>
+                  <div
+                    className={`flex items-center justify-between gap-4 pl-6 transition-opacity ${
+                      liveLyricsInChat ? "opacity-100" : "opacity-45"
+                    }`}
+                  >
+                    <div>
+                      <p className="text-xs font-medium text-zinc-200">
+                        Keep Lyrics as Newest Message
+                      </p>
+                      <p className="text-[11px] text-zinc-400">
+                        When someone chats after the lyrics embed, delete the older lyrics message and post a fresh one at the bottom on the next line update.
+                      </p>
+                    </div>
+                    <ThemeSwitch
+                      checked={liveLyricsRepostNewest}
+                      onChange={(next) => {
+                        setLiveLyricsRepostNewest(next);
+                        commitServerPatch({ liveLyricsRepostNewest: next });
+                      }}
+                      label="Keep Live Synced Lyrics as Newest Message"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-4 border-t border-white/8 pt-3">
                   <div className="flex items-start gap-2.5">
-                    <Mic2 className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                    <Film className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
                     <div>
                       <p className="text-sm font-medium text-white">
-                        Live Synced Lyrics in Discord Chat
+                        Hide Official / Music Videos on YouTube Music
                       </p>
                       <p className="text-xs text-zinc-400">
-                        Automatically display synced line-by-line lyrics in Discord chat by editing a single live embed in place and deleting it when the track finishes.
+                        Filter out Official Video, Music Video, and MV uploads when searching or autoplaying from YouTube Music. Artist Popular songs still display them.
                       </p>
                     </div>
                   </div>
                   <ThemeSwitch
-                    checked={liveLyricsInChat}
+                    checked={ytmHideMusicVideos}
                     onChange={(next) => {
-                      setLiveLyricsInChat(next);
-                      commitServerPatch({ liveLyricsInChat: next });
+                      setYtmHideMusicVideos(next);
+                      commitServerPatch({ ytmHideMusicVideos: next });
                     }}
-                    label="Toggle Live Synced Lyrics in Discord Chat"
+                    label="Hide Official Video and Music Video on YouTube Music"
                   />
                 </div>
 
@@ -1880,6 +1922,160 @@ export function SettingsView({
                       ))}
                     </select>
                   </div>
+                </div>
+              </div>
+
+              {/* Dedicated Music Request Channel */}
+              <div className="space-y-3 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
+                <div className="flex items-start gap-2.5">
+                  <Hash className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                  <div>
+                    <p className="text-sm font-medium text-white">
+                      Dedicated Music Request Channel
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      Designate a channel where typing any song title or URL queues it directly without a slash command or prefix. User messages are auto-cleaned and the Music Controller stays pinned at the bottom.
+                    </p>
+                  </div>
+                </div>
+                <select
+                  aria-label="Dedicated music request channel"
+                  value={requestChannelId}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setRequestChannelId(val);
+                    commitServerPatch({ requestChannelId: val || null });
+                  }}
+                  className="w-full rounded-lg border border-white/15 bg-[#121212] px-3 py-2 text-xs text-white outline-none focus:border-white/40"
+                >
+                  <option value="" className="bg-[#181818] text-zinc-300">
+                    Disabled (use slash or prefix commands)
+                  </option>
+                  {(settings?.textChannels ?? []).map((ch) => (
+                    <option key={ch.id} value={ch.id} className="bg-[#181818] text-white">
+                      #{ch.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Queue Guardrails: Max Track Duration & Song Blacklist */}
+              <div className="space-y-4 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
+                <div className="flex items-start gap-2.5">
+                  <Ban className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                  <div>
+                    <p className="text-sm font-medium text-white">
+                      Queue Guardrails (Max Duration &amp; Song Blacklist)
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      Prevent overly long tracks (like 10-hour loops) or blocked track IDs, channels, and keywords from entering the queue or Autoplay.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <div>
+                      <span className="font-medium text-zinc-200">Max Single-Track Duration</span>
+                      <p className="text-[11px] text-zinc-500">
+                        Reject tracks longer than this limit (0 = Unlimited, up to 360 minutes).
+                      </p>
+                    </div>
+                    <span className="rounded-md bg-white/10 px-2 py-0.5 font-semibold tabular-nums text-white">
+                      {maxTrackDurationMinutes === 0
+                        ? "Unlimited"
+                        : `${maxTrackDurationMinutes}m`}
+                    </span>
+                  </div>
+                  <NumericSlider
+                    value={maxTrackDurationMinutes}
+                    min={0}
+                    max={360}
+                    step={5}
+                    suffix="m"
+                    zeroLabel="Unlimited"
+                    ariaLabel="Max Single-Track Duration in Minutes"
+                    onChange={(next, source) => {
+                      setMaxTrackDurationMinutes(next);
+                      commitServerPatch(
+                        { maxTrackDurationMinutes: next },
+                        { debounce: source === "slider" }
+                      );
+                    }}
+                  />
+                </div>
+
+                <div className="space-y-2.5 border-t border-white/8 pt-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-zinc-200">
+                      Blacklisted Tracks, Channels &amp; Keywords
+                    </span>
+                    <span className="text-[11px] text-zinc-500">
+                      {blacklistedTerms.length} / 50
+                    </span>
+                  </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const clean = blacklistInput.trim().slice(0, 100);
+                      if (!clean || blacklistedTerms.length >= 50) return;
+                      if (blacklistedTerms.some((t) => t.toLowerCase() === clean.toLowerCase())) {
+                        setBlacklistInput("");
+                        return;
+                      }
+                      const next = [...blacklistedTerms, clean];
+                      setBlacklistedTerms(next);
+                      setBlacklistInput("");
+                      commitServerPatch({ blacklistedTerms: next });
+                    }}
+                    className="flex items-center gap-2"
+                  >
+                    <input
+                      type="text"
+                      value={blacklistInput}
+                      onChange={(e) => setBlacklistInput(e.target.value)}
+                      placeholder="Track ID, artist/channel name, or keyword..."
+                      maxLength={100}
+                      className="min-w-0 flex-1 rounded-lg border border-white/15 bg-[#121212] px-3 py-2 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/40"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!blacklistInput.trim() || blacklistedTerms.length >= 50}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/15 bg-white/[0.08] px-3 py-2 text-xs font-medium text-white transition hover:bg-white/15 disabled:opacity-40"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Add
+                    </button>
+                  </form>
+
+                  {blacklistedTerms.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {blacklistedTerms.map((term) => (
+                        <span
+                          key={term}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/25 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-100"
+                        >
+                          <span className="max-w-[200px] truncate">{term}</span>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${term} from blacklist`}
+                            onClick={() => {
+                              const next = blacklistedTerms.filter((t) => t !== term);
+                              setBlacklistedTerms(next);
+                              commitServerPatch({ blacklistedTerms: next });
+                            }}
+                            className="rounded-full p-0.5 text-rose-200/80 transition hover:bg-rose-500/25 hover:text-white"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-zinc-500">
+                      No blacklisted terms configured.
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -2344,6 +2540,98 @@ export function SettingsView({
                     </div>
                   )}
                 </section>
+
+                {/* System Timezone & Live Clock */}
+                {(() => {
+                  const zonedNow = getZonedDateTime(new Date(clockTick), systemTimezone);
+                  const browserTz =
+                    typeof Intl !== "undefined"
+                      ? normalizeTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone, "UTC")
+                      : "UTC";
+                  const tzOptions = COMMON_TIMEZONES.some((z) => z.id === systemTimezone)
+                    ? COMMON_TIMEZONES
+                    : [{ id: systemTimezone, label: systemTimezone }, ...COMMON_TIMEZONES];
+                  return (
+                    <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-start gap-2.5">
+                          <Clock className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                          <div>
+                            <h3 className="text-sm font-semibold text-white">
+                              System Timezone &amp; Live Clock
+                            </h3>
+                            <p className="text-xs text-zinc-400">
+                              Default timezone for Cadence date/time displays, Wrapped periods, and scheduled monthly summaries.
+                            </p>
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-white/10 bg-[#0b0b0b] px-3 py-1.5 text-right">
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                            System Date &amp; Time
+                          </p>
+                          <p className="text-xs font-semibold tabular-nums text-white">
+                            {zonedNow.dateStr} • {zonedNow.timeStr}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          aria-label="System timezone"
+                          value={systemTimezone}
+                          onChange={(e) => {
+                            const nextTz = normalizeTimeZone(e.target.value, "UTC");
+                            setSystemTimezone(nextTz);
+                            if (timezoneStatus) setTimezoneStatus(null);
+                          }}
+                          className="min-w-0 flex-1 rounded-xl border border-white/15 bg-[#0b0b0b] px-3 py-2 text-xs text-white outline-none focus:border-white/40"
+                        >
+                          {tzOptions.map((tz) => (
+                            <option key={tz.id} value={tz.id} className="bg-[#181818] text-white">
+                              {tz.label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={timezoneSaving}
+                          onClick={() => {
+                            setSystemTimezone(browserTz);
+                            void handleSaveTimezone(browserTz);
+                          }}
+                          className="shrink-0 rounded-xl border border-white/15 bg-white/[0.06] px-3 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/12 hover:text-white disabled:opacity-50"
+                        >
+                          Use My Timezone ({browserTz})
+                        </button>
+                        <button
+                          type="button"
+                          disabled={timezoneSaving}
+                          onClick={() => void handleSaveTimezone()}
+                          style={{
+                            backgroundColor: "var(--cadence-accent)",
+                            color: "var(--cadence-accent-fg)",
+                          }}
+                          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold shadow-sm transition hover:brightness-110 disabled:opacity-50"
+                        >
+                          {timezoneSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                          {timezoneSaving ? "Saving..." : "Save Timezone"}
+                        </button>
+                      </div>
+
+                      {timezoneStatus && (
+                        <div
+                          className={`rounded-xl border px-3.5 py-2 text-xs ${
+                            timezoneStatus.type === "success"
+                              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+                              : "border-rose-500/30 bg-rose-500/10 text-rose-200"
+                          }`}
+                        >
+                          {timezoneStatus.message}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })()}
 
                 <div className="grid gap-4 sm:grid-cols-2">
                   <section className="space-y-3 rounded-2xl border border-white/10 bg-[#121212] p-5">

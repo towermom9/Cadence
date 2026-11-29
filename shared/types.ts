@@ -145,6 +145,8 @@ export interface PlayerStateDTO {
   activeFilter: FilterPreset;
   sleepTimer?: SleepTimerDTO | null;
   voteSkip?: VoteSkipStateDTO | null;
+  hasSavedSession?: boolean;
+  savedSessionCount?: number;
   current: TrackDTO | null;
   queue: TrackDTO[];
   previous: TrackDTO[];
@@ -193,15 +195,34 @@ export interface GuildSettingsDTO {
   relatedPlayNext: boolean;
   maxHistory: number;
   liveLyricsInChat: boolean;
+  liveLyricsRepostNewest: boolean;
+  ytmHideMusicVideos: boolean;
   voteSkipEnabled: boolean;
   voteSkipPercent: number;
   maxTracksPerUser: number;
   fairQueue: boolean;
+  maxTrackDurationMinutes: number;
+  blacklistedTerms: string[];
+  requestChannelId: string | null;
   timezone: string;
   monthlyWrappedEnabled: boolean;
   monthlyWrappedChannelId: string | null;
   roles?: { id: string; name: string }[];
   textChannels?: { id: string; name: string }[];
+}
+
+export interface QueueSnapshotDTO {
+  guildId: string;
+  voiceChannelId: string | null;
+  textChannelId: string | null;
+  queueName: string | null;
+  repeatMode: RepeatModeType;
+  volume: number;
+  positionMs: number;
+  current: TrackDTO | null;
+  queue: TrackDTO[];
+  previous: TrackDTO[];
+  updatedAt: number;
 }
 
 export type WrappedPeriod = "month" | "year" | "all";
@@ -379,6 +400,7 @@ export interface DebugLogEntryDTO {
 export interface SystemInfoDTO {
   appVersion: string;
   trackStuckTimeoutMs: number;
+  timezone: string;
   domain: {
     dashboardUrl: string;
     redirectUri: string;
@@ -432,6 +454,8 @@ export type WsClientMessage =
   | { type: "stop"; guildId: string }
   | { type: "toggleAutoplay"; guildId: string; enabled: boolean }
   | { type: "setAutoplayMood"; guildId: string; mood: AutoplayMood }
+  | { type: "refreshAutoplay"; guildId: string }
+  | { type: "restoreSession"; guildId: string }
   | { type: "setFilter"; guildId: string; preset: FilterPreset }
   | {
       type: "setSleepTimer";
@@ -473,6 +497,8 @@ export type WsClientMessage =
   | { type: "createPlaylistWithTracks"; name: string; tracks: TrackDTO[]; pin?: boolean }
   | { type: "importPlaylist"; url: string; name?: string }
   | { type: "syncPlaylist"; playlistId: string; url?: string }
+  | { type: "publishPlaylistToCommunity"; guildId: string; playlistId: string }
+  | { type: "duplicatePlaylistAsLocal"; playlistId: string }
   | { type: "renamePlaylist"; playlistId: string; name: string }
   | { type: "deletePlaylist"; playlistId: string }
   | { type: "togglePinPlaylist"; playlistId: string }

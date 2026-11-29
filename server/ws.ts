@@ -438,7 +438,11 @@ export class CadenceWsHub {
             const settings = this.db.getGuildSettings(msg.guildId);
             this.send(ws, {
               type: "settings",
-              settings: { ...settings, roles: this.bot.getGuildRoles(msg.guildId) },
+              settings: {
+                ...settings,
+                roles: this.bot.getGuildRoles(msg.guildId),
+                textChannels: this.bot.getGuildTextChannels(msg.guildId),
+              },
             });
           }
           return;
@@ -452,7 +456,8 @@ export class CadenceWsHub {
           const { tracks, playlistName } = await this.bot.music.search(
             msg.query,
             resolvedSource,
-            requester
+            requester,
+            meta.selectedGuildId ?? undefined
           );
           this.send(ws, {
             type: "searchResults",
@@ -684,6 +689,31 @@ export class CadenceWsHub {
           await this.requireSameVoice(msg.guildId, user.id);
           this.requirePrivileged(msg.guildId, user.id);
           await this.bot.music.setAutoplayMood(msg.guildId, msg.mood, user.id);
+          return;
+        }
+
+        case "refreshAutoplay": {
+          await this.requireSameVoice(msg.guildId, user.id);
+          this.requirePrivileged(msg.guildId, user.id);
+          const count = await this.bot.music.refreshAutoplay(msg.guildId, user.id);
+          this.sendToast(
+            ws,
+            "info",
+            count > 0
+              ? `Refreshed Autoplay with ${count} fresh suggestion${count === 1 ? "" : "s"}`
+              : "Could not find new Autoplay suggestions right now"
+          );
+          return;
+        }
+
+        case "restoreSession": {
+          const vcId = await this.requireSameVoice(msg.guildId, user.id);
+          const res = await this.bot.music.restoreSession(msg.guildId, vcId, requester);
+          this.sendToast(
+            ws,
+            "success",
+            `Restored ${res.restored} track${res.restored === 1 ? "" : "s"} from last session`
+          );
           return;
         }
 
@@ -971,6 +1001,42 @@ export class CadenceWsHub {
           const created = this.db.createPlaylist(user.id, msg.name);
           this.sendPlaylists(ws, user.id);
           this.sendToast(ws, "success", `Created playlist "${created.name}"`);
+          return;
+        }
+
+        case "publishPlaylistToCommunity": {
+          await this.ensureMemberInGuild(msg.guildId, user.id);
+          const source = this.db.getPlaylist(user.id, msg.playlistId);
+          if (!source) throw new Error("Playlist not found.");
+          if (source.isLiked) throw new Error("Liked Music cannot be published as a community playlist.");
+          if (source.sourceUrl) {
+            throw new Error(
+              "Synced playlists cannot be made public directly. Make a local copy first, then publish it."
+            );
+          }
+          const created = this.db.createGuildPlaylist(
+            msg.guildId,
+            source.name,
+            requester,
+            source.tracks
+          );
+          this.broadcastGuildPlaylists(msg.guildId);
+          this.sendToast(
+            ws,
+            "success",
+            `Published "${created.name}" as a server Community Playlist (${created.tracks.length} track${created.tracks.length === 1 ? "" : "s"})`
+          );
+          return;
+        }
+
+        case "duplicatePlaylistAsLocal": {
+          const copied = this.db.duplicatePlaylistAsLocal(user.id, msg.playlistId);
+          this.sendPlaylists(ws, user.id);
+          this.sendToast(
+            ws,
+            "success",
+            `Created local copy "${copied.name}" (${copied.tracks.length} track${copied.tracks.length === 1 ? "" : "s"})`
+          );
           return;
         }
 

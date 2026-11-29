@@ -641,6 +641,15 @@ export function useCadenceSocket(
       send({ type: "toggleAutoplay", guildId: selectedGuildId, enabled: enabledValue }),
     setAutoplayMood: (mood: AutoplayMood) =>
       selectedGuildId && send({ type: "setAutoplayMood", guildId: selectedGuildId, mood }),
+    refreshAutoplay: () =>
+      selectedGuildId && send({ type: "refreshAutoplay", guildId: selectedGuildId }),
+    restoreSession: () =>
+      selectedGuildId && send({ type: "restoreSession", guildId: selectedGuildId }),
+    publishPlaylistToCommunity: (playlistId: string) =>
+      selectedGuildId &&
+      send({ type: "publishPlaylistToCommunity", guildId: selectedGuildId, playlistId }),
+    duplicatePlaylistAsLocal: (playlistId: string) =>
+      send({ type: "duplicatePlaylistAsLocal", playlistId }),
     setFilter: (preset: FilterPreset) =>
       selectedGuildId && send({ type: "setFilter", guildId: selectedGuildId, preset }),
     setSleepTimer: (

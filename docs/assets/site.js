@@ -125,7 +125,7 @@
       section: "Reference / Commands",
       title: "Discord Slash Commands & Prefix Aliases",
       path: "docs/reference/commands/#slash-commands",
-      content: "/play /playnext /playnow /search /connect /pause /resume /skip /skipto /back /replay /seek /forward /rewind /stop /volume /loop /shuffle /move /swap /remove /clear /history /grab /autoplay /sleeptimer /related /community /wrapped /filter /speed /pitch /cleareffect /queue /nowplaying /lyrics /playlist /settings maxhistory voteskip fairqueue timezone live lyrics /dashboard /help /ping community playlist.",
+      content: "/play /playnext /playnow /search /connect /pause /resume /skip /skipto /back /replay /seek /forward /rewind /stop /restore /volume /loop /shuffle /move /swap /remove /clear /history /grab /autoplay /sleeptimer /related /community /wrapped /filter /speed /pitch /cleareffect /queue /nowplaying /lyrics /playlist /settings maxhistory voteskip fairqueue timezone live lyrics ytmvideos guard blacklist requestchannel /dashboard /help /ping community playlist.",
     },
     {
       section: "Reference / Commands",

@@ -316,4 +316,100 @@ describe("server/db (isolated SQLite)", () => {
     expect(userStats.totalPlays).toBe(2);
     expect(userStats.uniqueTracks).toBe(1);
   });
+
+  test("persists system timezone, v0.2.19 guild guardrails/settings, queue snapshots, and local playlist duplication", () => {
+    // System timezone
+    expect(db.getSystemTimezone()).toBe("UTC");
+    const sysCfg = db.updateSystemTimezone("Asia/Jakarta");
+    expect(sysCfg.systemTimezone).toBe("Asia/Jakarta");
+    expect(db.getSystemTimezone()).toBe("Asia/Jakarta");
+
+    // New guild inherits system timezone by default
+    const defaults = db.getGuildSettings("guild-v19");
+    expect(defaults.timezone).toBe("Asia/Jakarta");
+    expect(defaults.liveLyricsRepostNewest).toBe(true);
+    expect(defaults.ytmHideMusicVideos).toBe(false);
+    expect(defaults.maxTrackDurationMinutes).toBe(0);
+    expect(defaults.blacklistedTerms).toEqual([]);
+    expect(defaults.requestChannelId).toBeNull();
+
+    // Update v0.2.19 guild settings & verify clamping/deduplication
+    const updated = db.updateGuildSettings("guild-v19", {
+      liveLyricsRepostNewest: false,
+      ytmHideMusicVideos: true,
+      maxTrackDurationMinutes: 999,
+      blacklistedTerms: ["  10 hours  ", "10 HOURS", "badArtist", ""],
+      requestChannelId: "chan-req-1",
+    });
+    expect(updated.liveLyricsRepostNewest).toBe(false);
+    expect(updated.ytmHideMusicVideos).toBe(true);
+    expect(updated.maxTrackDurationMinutes).toBe(360);
+    expect(updated.blacklistedTerms).toEqual(["10 hours", "badArtist"]);
+    expect(updated.requestChannelId).toBe("chan-req-1");
+
+    // Queue snapshots save / read / clear
+    const snapTrack1 = {
+      encoded: "enc-1",
+      identifier: "snap-id-1",
+      title: "Track One",
+      author: "Artist One",
+      duration: 180_000,
+      uri: "https://youtu.be/snap-id-1",
+      artworkUrl: null,
+      sourceName: "youtube",
+      isStream: false,
+    };
+    const snapTrack2 = {
+      encoded: "enc-2",
+      identifier: "snap-id-2",
+      title: "Track Two",
+      author: "Artist Two",
+      duration: 210_000,
+      uri: "https://youtu.be/snap-id-2",
+      artworkUrl: null,
+      sourceName: "youtube",
+      isStream: false,
+    };
+    db.saveQueueSnapshot({
+      guildId: "guild-v19",
+      voiceChannelId: "vc-1",
+      textChannelId: "tc-1",
+      queueName: "Late Night Mix",
+      current: snapTrack1,
+      positionMs: 42_500,
+      queue: [snapTrack2],
+      previous: [],
+      repeatMode: "queue",
+      volume: 85,
+    });
+    const restored = db.getQueueSnapshot("guild-v19");
+    expect(restored).not.toBeNull();
+    expect(restored!.queueName).toBe("Late Night Mix");
+    expect(restored!.current?.title).toBe("Track One");
+    expect(restored!.positionMs).toBe(42_500);
+    expect(restored!.queue.length).toBe(1);
+    expect(restored!.repeatMode).toBe("queue");
+    expect(restored!.volume).toBe(85);
+
+    db.clearQueueSnapshot("guild-v19");
+    expect(db.getQueueSnapshot("guild-v19")).toBeNull();
+
+    // Duplicate a synced playlist as a detached local copy
+    const created = db.createPlaylist("dup-user", "My Synced Mix");
+    const { playlist: synced } = db.syncPlaylistTracks(
+      "dup-user",
+      created.id,
+      [snapTrack1, snapTrack2],
+      "https://youtube.com/playlist?list=PL123"
+    );
+    expect(synced.sourceUrl).toBe("https://youtube.com/playlist?list=PL123");
+
+    const localCopy = db.duplicatePlaylistAsLocal("dup-user", synced.id);
+    expect(localCopy).not.toBeNull();
+    expect(localCopy!.id).not.toBe(synced.id);
+    expect(localCopy!.name).toBe("My Synced Mix (Local Copy)");
+    expect(localCopy!.sourceUrl).toBeNull();
+    expect(localCopy!.lastSyncedAt).toBeNull();
+    expect(localCopy!.tracks.map((t) => t.identifier)).toEqual(["snap-id-1", "snap-id-2"]);
+  });
 });
