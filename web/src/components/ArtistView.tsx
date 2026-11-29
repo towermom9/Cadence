@@ -36,11 +36,12 @@ const ARTIST_SOURCES: { id: SearchSource; label: string }[] = [
   { id: "dzsearch", label: "Deezer" },
 ];
 
-function formatViewCount(views: number): string {
-  if (views >= 1_000_000_000) return `${(views / 1_000_000_000).toFixed(1).replace(/\.0$/, "")}B views`;
-  if (views >= 1_000_000) return `${(views / 1_000_000).toFixed(1).replace(/\.0$/, "")}M views`;
-  if (views >= 1_000) return `${(views / 1_000).toFixed(1).replace(/\.0$/, "")}K views`;
-  return `${views} views`;
+function formatPlayOrViewCount(count: number, sourceName?: string): string {
+  const unit = sourceName === "youtubemusic" ? "plays" : "views";
+  if (count >= 1_000_000_000) return `${(count / 1_000_000_000).toFixed(1).replace(/\.0$/, "")}B ${unit}`;
+  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, "")}M ${unit}`;
+  if (count >= 1_000) return `${(count / 1_000).toFixed(1).replace(/\.0$/, "")}K ${unit}`;
+  return `${count} ${unit}`;
 }
 
 interface Props {
@@ -423,7 +424,7 @@ export function ArtistView({
                     <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
                     <span> • {sourceLabel(track.sourceName)}</span>
                     {track.viewCount && track.viewCount > 0 ? (
-                      <span> • {formatViewCount(track.viewCount)}</span>
+                      <span> • {formatPlayOrViewCount(track.viewCount, track.sourceName)}</span>
                     ) : null}
                     {track.publishedText ? <span> • {track.publishedText}</span> : null}
                   </p>

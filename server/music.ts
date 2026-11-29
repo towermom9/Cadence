@@ -1101,6 +1101,13 @@ function parseYtmResponsiveTrackItem(
   };
 }
 
+export interface YtmReleaseRef {
+  title: string;
+  playlistId: string;
+  year: number;
+  subtitle?: string;
+}
+
 export interface ParsedYtmArtistPage {
   name: string;
   artworkUrl: string | null;
@@ -1109,6 +1116,7 @@ export interface ParsedYtmArtistPage {
   videosPlaylistBrowseId: string | null;
   inlineSongs: TrackDTO[];
   inlineVideos: TrackDTO[];
+  releases: YtmReleaseRef[];
   relatedArtists: RelatedArtistDTO[];
 }
 
@@ -1182,6 +1190,8 @@ export function extractYtmArtistPageData(
   let videosPlaylistBrowseId: string | null = null;
   const inlineSongs: TrackDTO[] = [];
   const inlineVideos: TrackDTO[] = [];
+  const releases: YtmReleaseRef[] = [];
+  const seenReleaseIds = new Set<string>();
   const relatedArtists: RelatedArtistDTO[] = [];
 
   for (const shelf of shelves) {
@@ -1262,6 +1272,42 @@ export function extractYtmArtistPageData(
             requester,
           });
         }
+      } else if (/singles|albums?|eps?/i.test(shelfTitle)) {
+        for (const item of mcs.contents ?? []) {
+          const mtr = item.musicTwoRowItemRenderer as
+            | {
+                title?: unknown;
+                subtitle?: unknown;
+                thumbnailOverlay?: {
+                  musicItemThumbnailOverlayRenderer?: {
+                    content?: {
+                      musicPlayButtonRenderer?: {
+                        playNavigationEndpoint?: {
+                          watchPlaylistEndpoint?: { playlistId?: string };
+                        };
+                      };
+                    };
+                  };
+                };
+              }
+            | undefined;
+          const relTitle = readYtText(mtr?.title).trim();
+          const subText = readYtText(mtr?.subtitle).trim();
+          const playlistId =
+            mtr?.thumbnailOverlay?.musicItemThumbnailOverlayRenderer?.content
+              ?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchPlaylistEndpoint
+              ?.playlistId ?? "";
+          if (!relTitle || !playlistId || seenReleaseIds.has(playlistId)) continue;
+          seenReleaseIds.add(playlistId);
+          const yearMatch = subText.match(/\b(19\d{2}|20\d{2})\b/);
+          const year = yearMatch ? Number.parseInt(yearMatch[1], 10) : 0;
+          releases.push({
+            title: relTitle,
+            playlistId,
+            year,
+            subtitle: subText || undefined,
+          });
+        }
       } else if (/fans might also like|similar artists|related/i.test(shelfTitle)) {
         for (const item of mcs.contents ?? []) {
           const mtr = item.musicTwoRowItemRenderer as
@@ -1299,6 +1345,7 @@ export function extractYtmArtistPageData(
     videosPlaylistBrowseId,
     inlineSongs,
     inlineVideos,
+    releases,
     relatedArtists: relatedArtists.slice(0, 12),
   };
 }
@@ -1388,14 +1435,11 @@ async function fetchYtmPlaylistBrowse(
   }
 }
 
-async function fetchYouTubeMusicArtistProfile(
+async function fetchYtmArtistPageRaw(
   browseId: string,
   fallbackName: string,
-  sort: ArtistSortMode,
-  source: SearchSource,
-  requester?: RequesterInfo,
-  channelMeta?: { channelUrl?: string | null; channelHandle?: string | null }
-): Promise<ArtistProfileDTO | null> {
+  requester?: RequesterInfo
+): Promise<ParsedYtmArtistPage | null> {
   try {
     const res = await fetch("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false", {
       method: "POST",
@@ -1404,34 +1448,87 @@ async function fetchYouTubeMusicArtistProfile(
       body: JSON.stringify({ context: YTM_CONTEXT, browseId }),
     });
     if (!res.ok) return null;
-    const parsed = extractYtmArtistPageData(await res.json(), fallbackName, requester);
-    if (!parsed) return null;
+    return extractYtmArtistPageData(await res.json(), fallbackName, requester);
+  } catch {
+    return null;
+  }
+}
 
-    const [fullSongs, fullVideos] = await Promise.all([
-      parsed.topSongsPlaylistBrowseId
-        ? fetchYtmPlaylistBrowse(parsed.topSongsPlaylistBrowseId, parsed.name, requester)
-        : Promise.resolve<TrackDTO[]>([]),
-      source === "auto" && parsed.videosPlaylistBrowseId
-        ? fetchYtmPlaylistBrowse(parsed.videosPlaylistBrowseId, parsed.name, requester)
-        : Promise.resolve<TrackDTO[]>([]),
-    ]);
+async function fetchYouTubeMusicArtistProfile(
+  browseId: string,
+  fallbackName: string,
+  sort: ArtistSortMode,
+  source: SearchSource,
+  requester?: RequesterInfo,
+  channelMeta?: { channelUrl?: string | null; channelHandle?: string | null },
+  preloadedPage?: ParsedYtmArtistPage | null
+): Promise<ArtistProfileDTO | null> {
+  try {
+    const parsed = preloadedPage ?? (await fetchYtmArtistPageRaw(browseId, fallbackName, requester));
+    if (!parsed) return null;
 
     const seen = new Set<string>();
     const combined: TrackDTO[] = [];
-    const primaryList = fullSongs.length > 0 ? fullSongs : parsed.inlineSongs;
-    for (const t of primaryList) {
-      if (seen.has(t.identifier)) continue;
-      seen.add(t.identifier);
-      combined.push(t);
+
+    if (sort === "recent") {
+      // Load newest official Releases (Singles & EPs + Albums) ordered by release year descending
+      const orderedReleases = [...parsed.releases].sort((a, b) => b.year - a.year);
+      const topReleases = orderedReleases.slice(0, 10);
+      if (topReleases.length > 0) {
+        const releaseBatches = await Promise.all(
+          topReleases.map(async (rel) => {
+            const tracks = await fetchYtmPlaylistBrowse(
+              rel.playlistId.startsWith("VL") ? rel.playlistId : `VL${rel.playlistId}`,
+              parsed.name,
+              requester
+            );
+            return { rel, tracks };
+          })
+        );
+        for (const { rel, tracks } of releaseBatches) {
+          const pubLabel = rel.year > 0 ? String(rel.year) : rel.subtitle;
+          for (const t of tracks) {
+            if (seen.has(t.identifier)) continue;
+            seen.add(t.identifier);
+            combined.push({
+              ...t,
+              publishedText: t.publishedText || pubLabel,
+            });
+          }
+        }
+      }
     }
 
-    // Append artist's official Videos playlist entries on Auto if not already in Top Songs
-    if (source === "auto") {
-      const videoList = fullVideos.length > 0 ? fullVideos : parsed.inlineVideos;
-      for (const v of videoList) {
-        if (seen.has(v.identifier)) continue;
-        seen.add(v.identifier);
-        combined.push(v);
+    // For Popular (or if Recent found no releases), load full Top Songs + optional Videos playlist
+    if (sort === "popular" || combined.length === 0) {
+      const [fullSongs, fullVideos] = await Promise.all([
+        parsed.topSongsPlaylistBrowseId
+          ? fetchYtmPlaylistBrowse(parsed.topSongsPlaylistBrowseId, parsed.name, requester)
+          : Promise.resolve<TrackDTO[]>([]),
+        source === "auto" && parsed.videosPlaylistBrowseId
+          ? fetchYtmPlaylistBrowse(parsed.videosPlaylistBrowseId, parsed.name, requester)
+          : Promise.resolve<TrackDTO[]>([]),
+      ]);
+
+      const primaryList = fullSongs.length > 0 ? fullSongs : parsed.inlineSongs;
+      for (const t of primaryList) {
+        if (seen.has(t.identifier)) continue;
+        seen.add(t.identifier);
+        combined.push(t);
+      }
+
+      if (source === "auto") {
+        const videoList = fullVideos.length > 0 ? fullVideos : parsed.inlineVideos;
+        for (const v of videoList) {
+          if (seen.has(v.identifier)) continue;
+          seen.add(v.identifier);
+          combined.push(v);
+        }
+      }
+
+      // Popular must be strictly ordered by highest plays/views first
+      if (sort === "popular" && combined.some((t) => (t.viewCount ?? 0) > 0)) {
+        combined.sort((a, b) => (b.viewCount ?? 0) - (a.viewCount ?? 0));
       }
     }
 
@@ -2438,20 +2535,34 @@ export class MusicService {
       }
 
       // 1b. If opened without a seed track (e.g. Wrapped or a collaborator without a direct link),
-      //     resolve the canonical Artist entity on YouTube Music (or Channel entity on YouTube)
-      if (!ytmBrowseId && (source === "auto" || source === "ytmsearch")) {
+      //     resolve the canonical Artist entity on YouTube Music first (avoiding fan channels)
+      if (!ytmBrowseId) {
         const artistEntity = await searchYouTubeMusicArtist(cleanName);
         if (artistEntity) {
           ytmBrowseId = artistEntity.browseId;
         }
       }
+
+      // Preload the YTM Artist page once so we can reuse its metadata, releases, related artists,
+      // and discover the real YouTube @handle channel from its official Videos shelf when needed.
+      const ytmPage = ytmBrowseId
+        ? await fetchYtmArtistPageRaw(ytmBrowseId, cleanName, requester)
+        : null;
+
+      if (!targetChannelUrl && ytmPage?.inlineVideos[0]?.identifier) {
+        const discovered = await resolveYouTubeVideoChannel(ytmPage.inlineVideos[0].identifier);
+        if (discovered?.channelUrl) {
+          targetChannelUrl = discovered.channelUrl;
+        }
+      }
+
       if (!targetChannelUrl && source === "ytsearch") {
         targetChannelUrl =
           (await searchYouTubeChannel(cleanName)) ??
           (ytmBrowseId ? `https://www.youtube.com/channel/${ytmBrowseId}` : null);
       }
 
-      // 1c. Fetch the actual Channel / Artist Page
+      // 1c. Fetch the actual Channel / Artist Page honoring both sort (popular|recent) and source
       if (source === "ytsearch") {
         const urlToLoad =
           targetChannelUrl ??
@@ -2465,7 +2576,26 @@ export class MusicService {
             requester
           );
           if (channelProfile && channelProfile.topSongs.length > 0) {
-            return channelProfile;
+            return {
+              ...channelProfile,
+              browseId: ytmBrowseId ?? channelProfile.browseId ?? null,
+              subtitle: ytmPage?.subtitle ?? channelProfile.subtitle ?? null,
+              relatedArtists: ytmPage?.relatedArtists ?? [],
+            };
+          }
+        }
+        if (ytmBrowseId && ytmPage) {
+          const fallbackYtm = await fetchYouTubeMusicArtistProfile(
+            ytmBrowseId,
+            cleanName,
+            sort,
+            "auto",
+            requester,
+            { channelUrl: targetChannelUrl },
+            ytmPage
+          );
+          if (fallbackYtm && fallbackYtm.topSongs.length > 0) {
+            return { ...fallbackYtm, source: "ytsearch" };
           }
         }
       } else if (source === "ytmsearch") {
@@ -2476,7 +2606,8 @@ export class MusicService {
             sort,
             source,
             requester,
-            { channelUrl: targetChannelUrl }
+            { channelUrl: targetChannelUrl },
+            ytmPage
           );
           if (ytmProfile && ytmProfile.topSongs.length > 0) {
             return ytmProfile;
@@ -2495,46 +2626,59 @@ export class MusicService {
           }
         }
       } else {
-        // source === "auto": combine the best of the actual YouTube Channel & YouTube Music Artist Page
-        if (sort === "recent" && targetChannelUrl) {
-          const [channelProfile, ytmProfile] = await Promise.all([
-            fetchYouTubeChannelProfile(targetChannelUrl, cleanName, "recent", "auto", requester),
-            ytmBrowseId
-              ? fetchYouTubeMusicArtistProfile(ytmBrowseId, cleanName, "popular", "auto", requester, {
-                  channelUrl: targetChannelUrl,
-                })
-              : Promise.resolve(null),
-          ]);
-          if (channelProfile && channelProfile.topSongs.length > 0) {
-            return {
-              ...channelProfile,
-              browseId: ytmBrowseId ?? channelProfile.browseId ?? null,
-              subtitle: ytmProfile?.subtitle ?? channelProfile.subtitle ?? null,
-              relatedArtists: ytmProfile?.relatedArtists ?? [],
-            };
+        // source === "auto"
+        if (sort === "recent") {
+          if (targetChannelUrl) {
+            const channelProfile = await fetchYouTubeChannelProfile(
+              targetChannelUrl,
+              cleanName,
+              "recent",
+              "auto",
+              requester
+            );
+            if (channelProfile && channelProfile.topSongs.length > 0) {
+              return {
+                ...channelProfile,
+                browseId: ytmBrowseId ?? channelProfile.browseId ?? null,
+                subtitle: ytmPage?.subtitle ?? channelProfile.subtitle ?? null,
+                relatedArtists: ytmPage?.relatedArtists ?? [],
+              };
+            }
           }
-          if (ytmProfile && ytmProfile.topSongs.length > 0) {
-            return ytmProfile;
+          if (ytmBrowseId) {
+            const ytmRecent = await fetchYouTubeMusicArtistProfile(
+              ytmBrowseId,
+              cleanName,
+              "recent",
+              "auto",
+              requester,
+              { channelUrl: targetChannelUrl },
+              ytmPage
+            );
+            if (ytmRecent && ytmRecent.topSongs.length > 0) {
+              return ytmRecent;
+            }
           }
         } else {
           if (ytmBrowseId) {
-            const ytmProfile = await fetchYouTubeMusicArtistProfile(
+            const ytmPopular = await fetchYouTubeMusicArtistProfile(
               ytmBrowseId,
               cleanName,
-              sort,
+              "popular",
               "auto",
               requester,
-              { channelUrl: targetChannelUrl }
+              { channelUrl: targetChannelUrl },
+              ytmPage
             );
-            if (ytmProfile && ytmProfile.topSongs.length > 0) {
-              return ytmProfile;
+            if (ytmPopular && ytmPopular.topSongs.length > 0) {
+              return ytmPopular;
             }
           }
           if (targetChannelUrl) {
             const channelProfile = await fetchYouTubeChannelProfile(
               targetChannelUrl,
               cleanName,
-              sort,
+              "popular",
               "auto",
               requester
             );

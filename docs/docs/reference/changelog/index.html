@@ -68,7 +68,15 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-2-21">v0.2.21 <span class="release-badge">Latest</span> <span class="release-date">2026-11-29</span></h2>
+        <h2 id="v0-2-22">v0.2.22 <span class="release-badge">Latest</span> <span class="release-date">2026-11-29</span></h2>
+        <ul>
+          <li>Fixed <strong>Popular</strong> and <strong>Recent</strong> sorting in the Artist view across <strong>Auto</strong>, <strong>YouTube Music</strong>, and <strong>YouTube</strong> sources:</li>
+          <li><strong>Popular</strong> now strictly sorts YouTube Music artist catalogs and YouTube channel videos by highest plays / views first (<code>formatPlayOrViewCount</code> displays <code>plays</code> for YouTube Music tracks and <code>views</code> for YouTube videos in <code>ArtistView.tsx</code>).</li>
+          <li><strong>Recent</strong> now loads the artist's newest official <strong>Singles &amp; EPs</strong> and <strong>Albums</strong> releases ordered by release year descending on YouTube Music, and chronological <strong>Latest</strong> channel uploads on YouTube / Auto.</li>
+          <li>Added automatic YouTube <code>@handle</code> channel discovery from an artist's official YouTube Music <strong>Videos</strong> shelf so switching between <strong>YouTube Music</strong>, <strong>YouTube</strong>, <strong>Popular</strong>, and <strong>Recent</strong> stays locked to the real creator channel even when opened without a seed track.</li>
+        </ul>
+
+        <h2 id="v0-2-21">v0.2.21 <span class="release-date">2026-11-29</span></h2>
         <ul>
           <li>Reverted the <code>0.2.19</code> search-heuristic artist matcher (<code>doesTrackMatchArtist</code> / <code>&lt;artist&gt; - song name</code> title matching and <code>&quot;&lt;artist&gt;&quot; - Topic</code> / <code>&quot;&lt;artist&gt;&quot; music</code> video search queries) and replaced it with true <strong>Artist Page</strong> and <strong>YouTube Channel Page</strong> entity resolution.</li>
           <li>Added native YouTube Music Artist Page browsing in <code>server/music.ts</code> (<code>music.youtube.com/youtubei/v1/next</code> linked track artist <code>browseId</code> extraction, <code>music.youtube.com/youtubei/v1/search</code> Artists-only entity resolution when no seed track is present, and <code>music.youtube.com/youtubei/v1/browse</code> for the real Artist header, monthly audience / subscriber subtitle, full <strong>Top songs</strong> + <strong>Videos</strong> playlists, and <strong>Fans might also like</strong> related artists) paired with YouTube Channel <code>/videos</code> (<code>Popular</code> / <code>Latest</code>) resolution.</li>

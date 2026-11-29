@@ -3,6 +3,13 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.2.22] - 2026-11-29
+
+- Fixed **Popular** and **Recent** sorting in the Artist view across **Auto**, **YouTube Music**, and **YouTube** sources:
+  - **Popular** now strictly sorts YouTube Music artist catalogs and YouTube channel videos by highest plays / views first (`formatPlayOrViewCount` displays `plays` for YouTube Music tracks and `views` for YouTube videos in `ArtistView.tsx`).
+  - **Recent** now loads the artist's newest official **Singles & EPs** and **Albums** releases ordered by release year descending on YouTube Music, and chronological **Latest** channel uploads on YouTube / Auto.
+  - Added automatic YouTube `@handle` channel discovery from an artist's official YouTube Music **Videos** shelf so switching between **YouTube Music**, **YouTube**, **Popular**, and **Recent** stays locked to the real creator channel even when opened without a seed track.
+
 ## [0.2.21] - 2026-11-29
 
 - Reverted the `0.2.19` search-heuristic artist matcher (`doesTrackMatchArtist` / `<artist> - song name` title matching and `"<artist>" - Topic` / `"<artist>" music` video search queries) and replaced it with true **Artist Page** and **YouTube Channel Page** entity resolution.

@@ -128,6 +128,36 @@ describe("server/music artist page, YTM video filter & blacklist helpers", () =>
                         musicCarouselShelfRenderer: {
                           header: {
                             musicCarouselShelfBasicHeaderRenderer: {
+                              title: { runs: [{ text: "Singles & EPs" }] },
+                            },
+                          },
+                          contents: [
+                            {
+                              musicTwoRowItemRenderer: {
+                                title: { runs: [{ text: "Latest Single" }] },
+                                subtitle: { runs: [{ text: "Single • 2026" }] },
+                                thumbnailOverlay: {
+                                  musicItemThumbnailOverlayRenderer: {
+                                    content: {
+                                      musicPlayButtonRenderer: {
+                                        playNavigationEndpoint: {
+                                          watchPlaylistEndpoint: {
+                                            playlistId: "OLAK5uy_latest_single",
+                                          },
+                                        },
+                                      },
+                                    },
+                                  },
+                                },
+                              },
+                            },
+                          ],
+                        },
+                      },
+                      {
+                        musicCarouselShelfRenderer: {
+                          header: {
+                            musicCarouselShelfBasicHeaderRenderer: {
                               title: { runs: [{ text: "Fans might also like" }] },
                             },
                           },
@@ -168,6 +198,14 @@ describe("server/music artist page, YTM video filter & blacklist helpers", () =>
     expect(page!.name).toBe("Sample Artist");
     expect(page!.subtitle).toBe("341K monthly audience");
     expect(page!.topSongsPlaylistBrowseId).toBe("VLOLAK5uy_sample_top_songs");
+    expect(page!.releases).toEqual([
+      {
+        title: "Latest Single",
+        playlistId: "OLAK5uy_latest_single",
+        year: 2026,
+        subtitle: "Single • 2026",
+      },
+    ]);
     expect(page!.relatedArtists).toEqual([
       {
         name: "Related Creator",
