@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { Disc3, GripVertical, Pin, Play, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { Disc3, GripVertical, Pin, Play, Plus, RefreshCw, Sparkles, Trash2, Users } from "lucide-react";
 import type {
   DailyRecommendationsDTO,
   EnqueueMode,
@@ -22,6 +22,8 @@ interface Props {
   history: HistoryEntryDTO[];
   pinnedTracks: PinnedTrackDTO[];
   playlists: PlaylistDTO[];
+  communityPlaylists?: PlaylistDTO[];
+  guildName?: string;
   defaultSearchSource: SearchSource;
   onMoodSearch: (query: string, source?: SearchSource) => void;
   onEnqueue: (tracks: TrackDTO[], mode: EnqueueMode, sourceLabel?: string) => void;
@@ -89,6 +91,8 @@ export function HomeView({
   history,
   pinnedTracks,
   playlists,
+  communityPlaylists = [],
+  guildName,
   defaultSearchSource,
   onMoodSearch,
   onEnqueue,
@@ -647,6 +651,68 @@ export function HomeView({
               ))}
             </div>
           )}
+        </section>
+      )}
+
+      {/* Community Playlists (above Your playlists, under Recommended for today) */}
+      {communityPlaylists.length > 0 && (
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+                <Users className="h-3 w-3" style={{ color: "var(--cadence-accent)" }} />
+                {guildName ? `Shared in ${guildName}` : "Shared server playlists"}
+              </p>
+              <h2 className="text-2xl font-bold tracking-tight text-white">
+                {t("library.communityPlaylists")}
+              </h2>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+            {communityPlaylists.map((pl) => (
+              <div
+                key={pl.id}
+                onClick={() => onSelectPlaylist(pl.id)}
+                onContextMenu={(e) => onPlaylistContextMenu(e, pl)}
+                className="group cursor-pointer space-y-2.5"
+              >
+                <div className="relative aspect-square overflow-hidden rounded-lg bg-[#181818] ring-1 ring-white/10">
+                  <PlaylistArtwork
+                    playlist={pl}
+                    className="h-full w-full transition duration-300 group-hover:brightness-75"
+                  />
+                  <span
+                    title="Community playlist"
+                    className="absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded-full bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-zinc-100 shadow"
+                  >
+                    <Users className="h-3 w-3" />
+                    Server
+                  </span>
+                  {pl.tracks.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onPlayPlaylist(pl.id);
+                      }}
+                      title="Play playlist"
+                      className="absolute bottom-2.5 right-2.5 flex h-10 w-10 items-center justify-center rounded-full bg-black/80 text-white opacity-0 shadow-lg transition hover:scale-105 group-hover:opacity-100"
+                    >
+                      <Play className="ml-0.5 h-5 w-5 fill-current" />
+                    </button>
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-white">{pl.name}</p>
+                  <p className="truncate text-xs text-zinc-400">
+                    {pl.tracks.length} {pl.tracks.length === 1 ? "track" : "tracks"}
+                    {pl.createdBy ? ` • by ${pl.createdBy.username}` : ""}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
         </section>
       )}
 

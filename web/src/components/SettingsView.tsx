@@ -1,23 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  BarChart3,
   Check,
   ChevronDown,
+  Clock,
   Copy,
   Download,
   Globe,
   Languages,
   Loader2,
+  Mic2,
   Palette,
   Play,
   RefreshCw,
   RotateCcw,
   Server,
   ShieldCheck,
+  SkipForward,
   Sparkles,
   Terminal,
   Users,
 } from "lucide-react";
 import { SUPPORTED_LOCALES } from "@shared/i18n";
+import { COMMON_TIMEZONES, getZonedDateTime, normalizeTimeZone } from "@shared/timezone";
 import type {
   AccessTier,
   AutoplayClickBehavior,
@@ -326,6 +331,15 @@ export function SettingsView({
   const [defaultPlayNext, setDefaultPlayNext] = useState(false);
   const [relatedPlayNext, setRelatedPlayNext] = useState(false);
   const [maxHistory, setMaxHistory] = useState(500);
+  const [liveLyricsInChat, setLiveLyricsInChat] = useState(false);
+  const [voteSkipEnabled, setVoteSkipEnabled] = useState(false);
+  const [voteSkipPercent, setVoteSkipPercent] = useState(50);
+  const [maxTracksPerUser, setMaxTracksPerUser] = useState(0);
+  const [fairQueue, setFairQueue] = useState(false);
+  const [timezone, setTimezone] = useState("UTC");
+  const [monthlyWrappedEnabled, setMonthlyWrappedEnabled] = useState(false);
+  const [monthlyWrappedChannelId, setMonthlyWrappedChannelId] = useState<string>("");
+  const [clockTick, setClockTick] = useState(() => Date.now());
   const [stuckTimeoutSec, setStuckTimeoutSec] = useState(20);
   const [timeoutSaving, setTimeoutSaving] = useState(false);
   const [timeoutStatus, setTimeoutStatus] = useState<{
@@ -502,7 +516,22 @@ export function SettingsView({
     setDefaultPlayNext(Boolean(settings.defaultPlayNext));
     setRelatedPlayNext(Boolean(settings.relatedPlayNext));
     setMaxHistory(Math.max(0, Math.min(10000, Math.round(settings.maxHistory ?? 500))));
+    setLiveLyricsInChat(Boolean(settings.liveLyricsInChat));
+    setVoteSkipEnabled(Boolean(settings.voteSkipEnabled));
+    setVoteSkipPercent(Math.max(10, Math.min(100, Math.round(settings.voteSkipPercent ?? 50))));
+    setMaxTracksPerUser(Math.max(0, Math.min(100, Math.round(settings.maxTracksPerUser ?? 0))));
+    setFairQueue(Boolean(settings.fairQueue));
+    setTimezone(normalizeTimeZone(settings.timezone, "UTC"));
+    setMonthlyWrappedEnabled(Boolean(settings.monthlyWrappedEnabled));
+    setMonthlyWrappedChannelId(settings.monthlyWrappedChannelId ?? "");
   }, [settings]);
+
+  useEffect(() => {
+    if (tab !== "server") return;
+    setClockTick(Date.now());
+    const id = setInterval(() => setClockTick(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [tab]);
 
   const clearAutoSaveTimers = useCallback(() => {
     if (autoSaveTimerRef.current) {
@@ -1614,6 +1643,242 @@ export function SettingsView({
                       }}
                       label="Toggle Ignore Deafened Listeners"
                     />
+                  </div>
+                </div>
+              </div>
+
+              {/* Server Timezone & Live Date/Time */}
+              {(() => {
+                const zonedNow = getZonedDateTime(new Date(clockTick), timezone);
+                const browserTz =
+                  typeof Intl !== "undefined"
+                    ? normalizeTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone, "UTC")
+                    : "UTC";
+                const tzOptions = COMMON_TIMEZONES.some((z) => z.id === timezone)
+                  ? COMMON_TIMEZONES
+                  : [{ id: timezone, label: timezone }, ...COMMON_TIMEZONES];
+                return (
+                  <div className="space-y-3 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2">
+                        <Clock className="h-4 w-4 text-zinc-400" />
+                        <div>
+                          <p className="text-sm font-medium text-white">Server Timezone &amp; Clock</p>
+                          <p className="text-xs text-zinc-400">
+                            Used for server date/time displays, Wrapped periods, and scheduled monthly summaries.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-right">
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                          Server Date &amp; Time
+                        </p>
+                        <p className="text-xs font-semibold tabular-nums text-white">
+                          {zonedNow.dateStr} • {zonedNow.timeStr}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label="Server timezone"
+                        value={timezone}
+                        onChange={(e) => {
+                          const nextTz = normalizeTimeZone(e.target.value, "UTC");
+                          setTimezone(nextTz);
+                          commitServerPatch({ timezone: nextTz });
+                        }}
+                        className="min-w-0 flex-1 rounded-lg border border-white/15 bg-[#121212] px-3 py-2 text-xs text-white outline-none focus:border-white/40"
+                      >
+                        {tzOptions.map((tz) => (
+                          <option key={tz.id} value={tz.id} className="bg-[#181818] text-white">
+                            {tz.label}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTimezone(browserTz);
+                          commitServerPatch({ timezone: browserTz });
+                        }}
+                        className="shrink-0 rounded-lg border border-white/15 bg-white/[0.06] px-3 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/12 hover:text-white"
+                      >
+                        Use My Timezone ({browserTz})
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Live Synced Lyrics, Vote-Skip, Queue Fairness & Request Limits */}
+              <div className="space-y-3 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex items-start gap-2.5">
+                    <Mic2 className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                    <div>
+                      <p className="text-sm font-medium text-white">
+                        Live Synced Lyrics in Discord Chat
+                      </p>
+                      <p className="text-xs text-zinc-400">
+                        Automatically display synced line-by-line lyrics in Discord chat by editing a single live embed in place and deleting it when the track finishes.
+                      </p>
+                    </div>
+                  </div>
+                  <ThemeSwitch
+                    checked={liveLyricsInChat}
+                    onChange={(next) => {
+                      setLiveLyricsInChat(next);
+                      commitServerPatch({ liveLyricsInChat: next });
+                    }}
+                    label="Toggle Live Synced Lyrics in Discord Chat"
+                  />
+                </div>
+
+                <div className="space-y-3 border-t border-white/8 pt-3">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex items-start gap-2.5">
+                      <SkipForward className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                      <div>
+                        <p className="text-sm font-medium text-white">Listener Vote-Skip</p>
+                        <p className="text-xs text-zinc-400">
+                          Allow non-DJ voice channel listeners to vote to skip the current track once the threshold is reached.
+                        </p>
+                      </div>
+                    </div>
+                    <ThemeSwitch
+                      checked={voteSkipEnabled}
+                      onChange={(next) => {
+                        setVoteSkipEnabled(next);
+                        commitServerPatch({ voteSkipEnabled: next });
+                      }}
+                      label="Toggle Listener Vote-Skip"
+                    />
+                  </div>
+                  <div className={`space-y-1.5 pl-6 transition-opacity ${voteSkipEnabled ? "opacity-100" : "opacity-45"}`}>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-zinc-300">Vote-Skip Threshold</span>
+                      <span className="rounded-md bg-white/10 px-2 py-0.5 font-semibold tabular-nums text-white">
+                        {voteSkipPercent}%
+                      </span>
+                    </div>
+                    <NumericSlider
+                      value={voteSkipPercent}
+                      min={10}
+                      max={100}
+                      step={5}
+                      suffix="%"
+                      disabled={!voteSkipEnabled}
+                      ariaLabel="Vote-Skip Threshold Percentage"
+                      onChange={(next, source) => {
+                        setVoteSkipPercent(next);
+                        commitServerPatch(
+                          { voteSkipPercent: next },
+                          { debounce: source === "slider" }
+                        );
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-3 border-t border-white/8 pt-3">
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <p className="text-sm font-medium text-white">
+                        Queue Fairness (Round-Robin Mode)
+                      </p>
+                      <p className="text-xs text-zinc-400">
+                        Automatically interleave queued tracks by requester so one person queuing many songs does not block others.
+                      </p>
+                    </div>
+                    <ThemeSwitch
+                      checked={fairQueue}
+                      onChange={(next) => {
+                        setFairQueue(next);
+                        commitServerPatch({ fairQueue: next });
+                      }}
+                      label="Toggle Queue Fairness Round-Robin Mode"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <div>
+                        <span className="font-medium text-zinc-200">
+                          Max Queued Tracks per User
+                        </span>
+                        <p className="text-[11px] text-zinc-500">
+                          Caps simultaneous queued tracks for non-DJ listeners (0 = Unlimited).
+                        </p>
+                      </div>
+                      <span className="rounded-md bg-white/10 px-2 py-0.5 font-semibold tabular-nums text-white">
+                        {maxTracksPerUser === 0 ? "Unlimited" : maxTracksPerUser}
+                      </span>
+                    </div>
+                    <NumericSlider
+                      value={maxTracksPerUser}
+                      min={0}
+                      max={100}
+                      step={1}
+                      zeroLabel="Unlimited"
+                      ariaLabel="Max Queued Tracks per User"
+                      onChange={(next, source) => {
+                        setMaxTracksPerUser(next);
+                        commitServerPatch(
+                          { maxTracksPerUser: next },
+                          { debounce: source === "slider" }
+                        );
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-3 border-t border-white/8 pt-3">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex items-start gap-2.5">
+                      <BarChart3 className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                      <div>
+                        <p className="text-sm font-medium text-white">
+                          Scheduled Monthly Server Wrapped
+                        </p>
+                        <p className="text-xs text-zinc-400">
+                          Automatically generate and post a Server Wrapped PNG card on the 1st of each month (09:00 server timezone) and DM opted-in listeners.
+                        </p>
+                      </div>
+                    </div>
+                    <ThemeSwitch
+                      checked={monthlyWrappedEnabled}
+                      onChange={(next) => {
+                        setMonthlyWrappedEnabled(next);
+                        commitServerPatch({ monthlyWrappedEnabled: next });
+                      }}
+                      label="Toggle Scheduled Monthly Server Wrapped"
+                    />
+                  </div>
+                  <div className={`pl-6 transition-opacity ${monthlyWrappedEnabled ? "opacity-100" : "opacity-45"}`}>
+                    <label className="mb-1 block text-xs text-zinc-300">
+                      Wrapped Announcement Channel
+                    </label>
+                    <select
+                      aria-label="Monthly Wrapped channel"
+                      disabled={!monthlyWrappedEnabled}
+                      value={monthlyWrappedChannelId}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setMonthlyWrappedChannelId(val);
+                        commitServerPatch({ monthlyWrappedChannelId: val || null });
+                      }}
+                      className="w-full rounded-lg border border-white/15 bg-[#121212] px-3 py-2 text-xs text-white outline-none focus:border-white/40 disabled:opacity-50"
+                    >
+                      <option value="" className="bg-[#181818] text-zinc-300">
+                        None (DM opted-in users only)
+                      </option>
+                      {(settings?.textChannels ?? []).map((ch) => (
+                        <option key={ch.id} value={ch.id} className="bg-[#181818] text-white">
+                          #{ch.name}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
               </div>

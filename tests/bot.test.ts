@@ -76,12 +76,14 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
     const names = definitions.map((d) => d.name);
 
     expect(new Set(names).size).toBe(definitions.length);
-    expect(definitions.length).toBe(39);
+    expect(definitions.length).toBe(41);
     expect(names).toContain("play");
     expect(names).toContain("playnow");
     expect(names).toContain("playnext");
     expect(names).toContain("related");
     expect(names).toContain("sleeptimer");
+    expect(names).toContain("community");
+    expect(names).toContain("wrapped");
     expect(names).toContain("settings");
     expect(names).toContain("volume");
 
@@ -149,6 +151,11 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
     expect(subNames).toContain("playnext");
     expect(subNames).toContain("related");
     expect(subNames).toContain("maxhistory");
+    expect(subNames).toContain("lyrics");
+    expect(subNames).toContain("voteskip");
+    expect(subNames).toContain("queue");
+    expect(subNames).toContain("timezone");
+    expect(subNames).toContain("wrapped");
   });
 
   test("keeps 100% parity between slash definitions, interaction handlers, and /help", () => {
@@ -191,12 +198,24 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
     const playlistSubs = new Set((playlistDef?.options ?? []).map((o) => o.name));
     const playlistSection = src.slice(
       src.indexOf("private async handlePlaylistCommand"),
-      src.indexOf("private async handleSettingsCommand")
+      src.indexOf("private async handleCommunityCommand")
     );
     const handledPlaylistSubs = new Set(
       [...playlistSection.matchAll(/sub === "([a-z0-9_-]+)"/g)].map((m) => m[1])
     );
     expect([...playlistSubs].filter((s) => !handledPlaylistSubs.has(s))).toEqual([]);
+
+    // Verify /community subcommands match handleCommunityCommand
+    const communityDef = definitions.find((d) => d.name === "community");
+    const communitySubs = new Set((communityDef?.options ?? []).map((o) => o.name));
+    const communitySection = src.slice(
+      src.indexOf("private async handleCommunityCommand"),
+      src.indexOf("private async handleSettingsCommand")
+    );
+    const handledCommunitySubs = new Set(
+      [...communitySection.matchAll(/sub === "([a-z0-9_-]+)"/g)].map((m) => m[1])
+    );
+    expect([...communitySubs].filter((s) => !handledCommunitySubs.has(s))).toEqual([]);
   });
 
   test("registerSlashCommands syncs all commands with retry and clears stale guild copies", async () => {
@@ -262,11 +281,15 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
 
       const synced = await bot.registerSlashCommands(3, 1);
       expect(attempts).toBe(2);
-      expect(synced.length).toBe(39);
+      expect(synced.length).toBe(41);
       expect(synced).toContain("related");
       expect(synced).toContain("sleeptimer");
+      expect(synced).toContain("community");
+      expect(synced).toContain("wrapped");
       expect(syncedPayload.map((c) => c.name)).toContain("related");
       expect(syncedPayload.map((c) => c.name)).toContain("sleeptimer");
+      expect(syncedPayload.map((c) => c.name)).toContain("community");
+      expect(syncedPayload.map((c) => c.name)).toContain("wrapped");
       expect(staleGuildCleared).toBe(true);
       expect(cleanGuildTouched).toBe(false);
 
@@ -292,7 +315,7 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
       };
       const skipped = await bot.registerSlashCommands(3, 1);
       expect(redundantSetCalled).toBe(false);
-      expect(skipped.length).toBe(39);
+      expect(skipped.length).toBe(41);
     } finally {
       internal.client.application = originalApp;
       internal.client.guilds.cache.values = originalValues;

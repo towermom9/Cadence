@@ -129,15 +129,16 @@ Cadence/
 ├── server/
 │   ├── index.ts                # Unified process entrypoint (HTTP, WS, Discord Bot, SQLite)
 │   ├── auth.ts                 # Discord OAuth2 session & guild cache helpers
-│   ├── bot.ts                  # Discord.js client, 38 global slash commands, prefix commands, VC controller
+│   ├── bot.ts                  # Discord.js client, 41 global slash commands, prefix commands, VC controller, live lyrics & Wrapped
 │   ├── cache.ts                # Bounded LRU/TTL cache with in-flight promise deduplication
 │   ├── config.ts               # Environment & SQLite app_config overlay
-│   ├── db.ts                   # bun:sqlite schema, idempotent migrations, read-through settings cache
+│   ├── db.ts                   # bun:sqlite schema, idempotent migrations, read-through settings cache & listening stats
 │   ├── logger.ts               # Ring-buffer logger with automatic secret/PII redaction
 │   ├── lyrics.ts               # LavaLyrics & LRCLIB synced/ELRC lyrics fetcher
-│   ├── music.ts                # LavalinkManager wrapper, timeline queue, autoplay moods, filters
+│   ├── music.ts                # LavalinkManager wrapper, timeline queue, fair queue, vote-skip, autoplay moods, filters
 │   ├── setup.ts                # 4-step web onboarding wizard API routes (/api/setup/*)
-│   ├── web.ts                  # Hono REST endpoints, compression, caching & SPA fallback
+│   ├── web.ts                  # Hono REST endpoints, compression, caching, Wrapped PNG API & SPA fallback
+│   ├── wrapped.ts              # Zero-dependency PNG card renderer for Personal & Server Wrapped stats
 │   └── ws.ts                   # Real-time WebSocket hub (/ws) & lightweight positionSync
 ├── shared/
 │   ├── artists.ts              # Multi-artist collaboration parser & "- Topic" cleaner
@@ -153,7 +154,8 @@ Cadence/
 
 - **Timeline Queue & Autoplay Separation:** Queue sections are strictly ordered as `previous` -> `current` -> `manualQueue` -> `autoplayQueue`. Never allow dragging tracks across the Autoplay boundary, keep Queue Loop ignoring Autoplay tracks, and use `collectSaveableQueueTracks()` (`shared/queue.ts`) when saving the queue so previous + current + upcoming manual tracks are saved without Autoplay or live streams.
 - **4-Tier Cascading Discord RBAC:** Tier 1 User (`accessRoleIds`), Tier 2 DJ (`djRoleId` or alone in VC), Tier 3 Admin (`adminRoleIds` / `ManageGuild` / `Administrator`), Tier 4 Server Owner & Bot Owner. Never reintroduce DM OTP flows.
-- **Global Slash Commands Only:** Keep all 38 commands synced globally via `CadenceBot.buildSlashCommandDefinitions()` with explicit Guild contexts/integration types, and never register duplicate guild-scoped copies.
+- **Global Slash Commands Only:** Keep all 41 commands synced globally via `CadenceBot.buildSlashCommandDefinitions()` with explicit Guild contexts/integration types, and never register duplicate guild-scoped copies.
+- **Consistent Discord Embeds & Reply Cleanup:** All user-facing Discord bot messages (slash replies, prefix replies, button/menu confirmations, errors, and status notices) must be rendered with `EmbedBuilder` (via `buildBotEmbed()` or a dedicated embed builder) instead of raw plain text, and all non-controller public messages (including interactive menus like `/related`) must be tracked with `editAndTrackReply()` / `trackBotReply()` so old replies are cleaned up automatically.
 - **Perceptual Volume & Resilient Audio:** Always convert UI volume (`0-100%`) via `uiVolumeToLavalink()` (`shared/volume.ts`), keep `WEB` and `ANDROID_VR` ahead of `IOS` in `lavalink/application.yml`, and preserve lightweight `positionSync` WebSocket heartbeats.
 
 ---

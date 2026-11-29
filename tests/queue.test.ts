@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { collectSaveableQueueTracks } from "../shared/queue";
+import { collectSaveableQueueTracks, interleaveFairQueue } from "../shared/queue";
 import type { TrackDTO } from "../shared/types";
 
 function makeTrack(id: string, opts?: Partial<TrackDTO>): TrackDTO {
@@ -56,5 +56,36 @@ describe("shared/queue collectSaveableQueueTracks", () => {
     expect(
       collectSaveableQueueTracks({ previous: [], current: null, queue: [] })
     ).toEqual([]);
+  });
+});
+
+describe("shared/queue interleaveFairQueue", () => {
+  test("interleaves tracks round-robin by requester while preserving per-user order and keeping autoplay at tail", () => {
+    const alice = { id: "u-alice", username: "Alice", avatarUrl: null };
+    const bob = { id: "u-bob", username: "Bob", avatarUrl: null };
+    const cara = { id: "u-cara", username: "Cara", avatarUrl: null };
+
+    const input = [
+      makeTrack("a1", { requester: alice }),
+      makeTrack("a2", { requester: alice }),
+      makeTrack("a3", { requester: alice }),
+      makeTrack("b1", { requester: bob }),
+      makeTrack("b2", { requester: bob }),
+      makeTrack("c1", { requester: cara }),
+      makeTrack("auto1", { isAutoplay: true }),
+      makeTrack("auto2", { isAutoplay: true }),
+    ];
+
+    const result = interleaveFairQueue(input);
+    expect(result.map((t) => t.identifier)).toEqual([
+      "a1",
+      "b1",
+      "c1",
+      "a2",
+      "b2",
+      "a3",
+      "auto1",
+      "auto2",
+    ]);
   });
 });

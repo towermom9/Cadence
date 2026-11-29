@@ -32,6 +32,10 @@ async function main() {
     wsHub.notifyPlaylistsChanged(userId);
   });
 
+  bot.setGuildCommunityPlaylistsChangeHandler((guildId) => {
+    wsHub.broadcastGuildPlaylists(guildId);
+  });
+
   bot.setUserVoiceGuildChangeHandler((userId, guildId) => {
     wsHub.syncUserVoiceGuild(userId, guildId);
   });

@@ -353,7 +353,11 @@ export class CadenceWsHub {
         const settings = this.db.getGuildSettings(guildId);
         this.send(rawWs, {
           type: "settings",
-          settings: { ...settings, roles: this.bot.getGuildRoles(guildId) },
+          settings: {
+            ...settings,
+            roles: this.bot.getGuildRoles(guildId),
+            textChannels: this.bot.getGuildTextChannels(guildId),
+          },
         });
       }
       this.sendToast(rawWs, "info", `Switched server to ${guild.name} (voice channel)`);
@@ -525,7 +529,26 @@ export class CadenceWsHub {
 
         case "skip": {
           await this.requireSameVoice(msg.guildId, user.id);
-          await this.bot.music.skip(msg.guildId, 1);
+          const settings = this.db.getGuildSettings(msg.guildId);
+          if (this.bot.music.isPrivileged(msg.guildId, user.id) || !settings.voteSkipEnabled) {
+            this.requirePrivileged(msg.guildId, user.id);
+            await this.bot.music.skip(msg.guildId, 1);
+            return;
+          }
+          const voteRes = await this.bot.music.castVoteSkip(msg.guildId, user.id);
+          if (voteRes.skipped) {
+            this.broadcastToast(
+              msg.guildId,
+              "info",
+              `Vote-skip passed (${voteRes.voters}/${voteRes.required}) - skipped track`
+            );
+          } else {
+            this.broadcastToast(
+              msg.guildId,
+              "info",
+              `${user.globalName || user.username} voted to skip (${voteRes.voters}/${voteRes.required})`
+            );
+          }
           return;
         }
 
@@ -737,7 +760,11 @@ export class CadenceWsHub {
           const settings = this.db.getGuildSettings(msg.guildId);
           this.send(ws, {
             type: "settings",
-            settings: { ...settings, roles: this.bot.getGuildRoles(msg.guildId) },
+            settings: {
+              ...settings,
+              roles: this.bot.getGuildRoles(msg.guildId),
+              textChannels: this.bot.getGuildTextChannels(msg.guildId),
+            },
           });
           return;
         }
@@ -749,6 +776,9 @@ export class CadenceWsHub {
           }
           const updated = this.db.updateGuildSettings(msg.guildId, msg.settings);
           this.bot.music.onGuildSettingsUpdated(msg.guildId);
+          if (msg.settings.liveLyricsInChat !== undefined) {
+            this.bot.onLiveLyricsSettingChanged(msg.guildId, updated.liveLyricsInChat);
+          }
           if (
             msg.settings.pauseOnEmpty !== undefined ||
             msg.settings.pauseOnEmptySeconds !== undefined
@@ -761,7 +791,11 @@ export class CadenceWsHub {
           }
           this.send(ws, {
             type: "settings",
-            settings: { ...updated, roles: this.bot.getGuildRoles(msg.guildId) },
+            settings: {
+              ...updated,
+              roles: this.bot.getGuildRoles(msg.guildId),
+              textChannels: this.bot.getGuildTextChannels(msg.guildId),
+            },
           });
           if (!msg.silent) {
             this.sendToast(ws, "success", "Server settings saved");

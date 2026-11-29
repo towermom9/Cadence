@@ -546,10 +546,21 @@ export const PlayerBar = memo(function PlayerBar({
             type="button"
             disabled={!hasPlayer}
             onClick={onSkip}
-            title="Next"
-            className="rounded-full p-2 text-zinc-200 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
+            title={
+              playerState?.voteSkip?.enabled && !privileged
+                ? `Vote to skip (${playerState.voteSkip.voters.length}/${playerState.voteSkip.required})`
+                : playerState?.voteSkip?.active
+                  ? `Next (${playerState.voteSkip.voters.length}/${playerState.voteSkip.required} vote-skip)`
+                  : "Next"
+            }
+            className="inline-flex items-center gap-1 rounded-full p-2 text-zinc-200 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
           >
             <SkipForward className="h-5 w-5 fill-current" />
+            {playerState?.voteSkip?.active && (
+              <span className="rounded-full bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white">
+                {playerState.voteSkip.voters.length}/{playerState.voteSkip.required}
+              </span>
+            )}
           </button>
 
           <span className="ml-2 hidden text-xs tabular-nums text-zinc-400 md:inline">

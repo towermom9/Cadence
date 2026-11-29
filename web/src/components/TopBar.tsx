@@ -16,12 +16,15 @@ import {
   PlusCircle,
   Search,
   Settings,
+  Users,
   Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import type {
   AppMetaDTO,
   GuildSummaryDTO,
+  ListenerDTO,
   SearchSource,
   SearchSuggestResponseDTO,
   TrackDTO,
@@ -40,6 +43,8 @@ interface Props {
   meta: AppMetaDTO | null;
   guilds: GuildSummaryDTO[];
   selectedGuildId: string | null;
+  listeners?: ListenerDTO[];
+  voiceChannelName?: string | null;
   defaultSearchSource: SearchSource;
   searching: boolean;
   onOpenMobileMenu: () => void;
@@ -67,6 +72,8 @@ export function TopBar({
   meta,
   guilds,
   selectedGuildId,
+  listeners = [],
+  voiceChannelName,
   defaultSearchSource,
   searching,
   onOpenMobileMenu,
@@ -86,7 +93,7 @@ export function TopBar({
     const saved = loadUiPrefs().searchSource;
     return saved === "auto" ? defaultSearchSource : saved;
   });
-  const [openMenu, setOpenMenu] = useState<"cast" | "user" | null>(null);
+  const [openMenu, setOpenMenu] = useState<"cast" | "listeners" | "user" | null>(null);
 
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [suggestLoading, setSuggestLoading] = useState(false);
@@ -429,8 +436,41 @@ export function TopBar({
         </form>
       </div>
 
-      {/* Right controls: Discord Server Pill (logo + name) + User Avatar */}
+      {/* Right controls: Listener Presence Pill + Discord Server Pill + User Avatar */}
       <div className="relative flex items-center gap-2">
+        {listeners.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setOpenMenu((m) => (m === "listeners" ? null : "listeners"))}
+            title={`${listeners.length} listening${voiceChannelName ? ` in #${voiceChannelName}` : ""}`}
+            aria-label="Active voice listeners"
+            className="hidden items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 py-1 pl-1.5 pr-2.5 text-xs font-medium text-emerald-200 transition hover:border-emerald-400/40 hover:bg-emerald-500/15 sm:inline-flex"
+          >
+            <div className="flex -space-x-1.5">
+              {listeners.slice(0, 3).map((l) =>
+                l.avatarUrl ? (
+                  <img
+                    key={l.id}
+                    src={l.avatarUrl}
+                    alt={l.username}
+                    referrerPolicy="no-referrer"
+                    className="h-5 w-5 rounded-full object-cover ring-1 ring-[#030303]"
+                  />
+                ) : (
+                  <div
+                    key={l.id}
+                    className="flex h-5 w-5 items-center justify-center rounded-full bg-zinc-700 text-[9px] font-bold text-white ring-1 ring-[#030303]"
+                  >
+                    {l.username.slice(0, 1).toUpperCase()}
+                  </div>
+                )
+              )}
+            </div>
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            <span className="tabular-nums">{listeners.length}</span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => setOpenMenu((m) => (m === "cast" ? null : "cast"))}
@@ -496,6 +536,52 @@ export function TopBar({
             </div>
           )}
         </button>
+
+        {/* Active Listeners Presence Popover */}
+        {openMenu === "listeners" && listeners.length > 0 && (
+          <div className="absolute right-12 top-11 z-30 w-64 rounded-xl border border-white/12 bg-[#212121] p-2 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/10 px-2.5 py-1.5">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-300">
+                <Users className="h-3.5 w-3.5 text-emerald-400" />
+                Listening ({listeners.length})
+              </span>
+              {voiceChannelName && (
+                <span className="max-w-28 truncate text-[11px] text-zinc-400">
+                  #{voiceChannelName}
+                </span>
+              )}
+            </div>
+            <div className="mt-1.5 max-h-60 space-y-1 overflow-y-auto">
+              {listeners.map((l) => (
+                <div
+                  key={l.id}
+                  className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-200"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    {l.avatarUrl ? (
+                      <img
+                        src={l.avatarUrl}
+                        alt={l.username}
+                        referrerPolicy="no-referrer"
+                        className="h-6 w-6 shrink-0 rounded-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-zinc-700 text-[10px] font-semibold text-white">
+                        {l.username.slice(0, 2).toUpperCase()}
+                      </div>
+                    )}
+                    <span className="truncate font-medium">{l.username}</span>
+                  </div>
+                  {l.deafened && (
+                    <span title="Deafened" className="shrink-0 text-zinc-500">
+                      <VolumeX className="h-3.5 w-3.5" />
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Server / Cast Popover */}
         {openMenu === "cast" && (

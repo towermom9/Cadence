@@ -24,6 +24,8 @@ import type {
   SystemInfoDTO,
   TrackDTO,
   UserPreferencesDTO,
+  WrappedPeriod,
+  WrappedScope,
 } from "@shared/types";
 import { cleanArtistTag } from "@shared/artists";
 import { TtlCache } from "./cache";
@@ -31,6 +33,7 @@ import { applyStoredConfig, config, VALID_SEARCH_SOURCES } from "./config";
 import type { CadenceDatabase } from "./db";
 import { formatLogsText, getLogCount, getRecentLogs } from "./logger";
 import { registerSetupRoutes } from "./setup";
+import { renderWrappedCardPng } from "./wrapped";
 import type { CadenceWsHub } from "./ws";
 
 const DISCORD_OAUTH_AUTHORIZE = "https://discord.com/oauth2/authorize";
@@ -151,7 +154,7 @@ export function createWebApp(
   const compressMiddleware = compress();
   app.use("*", async (c, next) => {
     const path = c.req.path;
-    if (path === "/ws" || path === "/api/artwork") {
+    if (path === "/ws" || path === "/api/artwork" || path === "/api/stats/card.png") {
       return next();
     }
     return compressMiddleware(c, next);
@@ -450,6 +453,119 @@ export function createWebApp(
       dailyRecCache.set(cacheKey, { at: Date.now(), data: payload });
     }
     return c.json(payload);
+  });
+
+  const buildStatsForRequest = (
+    userId: string,
+    username: string,
+    rawScope?: string | null,
+    rawPeriod?: string | null,
+    rawGuildId?: string | null
+  ) => {
+    const scope: WrappedScope = rawScope === "guild" ? "guild" : "user";
+    const period: WrappedPeriod =
+      rawPeriod === "year" || rawPeriod === "all" ? rawPeriod : "month";
+    const guildId = rawGuildId?.trim() || "";
+    const guildSettings = guildId ? db.getGuildSettings(guildId) : null;
+    const timezone = guildSettings?.timezone || "UTC";
+
+    if (scope === "guild") {
+      if (!guildId || !bot.hasGuildAccess(guildId, userId)) {
+        return { error: "Select a server you have access to for Server Wrapped.", status: 403 as const };
+      }
+      const guildName = bot.client.guilds.cache.get(guildId)?.name || "Server";
+      return {
+        stats: db.getListeningStats({
+          scope: "guild",
+          period,
+          guildId,
+          title: `${guildName} Wrapped`,
+          timezone,
+        }),
+      };
+    }
+
+    return {
+      stats: db.getListeningStats({
+        scope: "user",
+        period,
+        userId,
+        title: `${username}'s Wrapped`,
+        timezone,
+      }),
+    };
+  };
+
+  app.get("/api/stats", (c) => {
+    const session = getSessionFromContext(c, db);
+    if (!session) return c.json({ error: "Unauthorized" }, 401);
+
+    const res = buildStatsForRequest(
+      session.user.id,
+      session.user.globalName || session.user.username,
+      c.req.query("scope"),
+      c.req.query("period"),
+      c.req.query("guildId")
+    );
+    if ("error" in res) {
+      return c.json({ error: res.error }, res.status);
+    }
+    return c.json(res.stats);
+  });
+
+  app.get("/api/stats/card.png", (c) => {
+    const session = getSessionFromContext(c, db);
+    if (!session) return c.json({ error: "Unauthorized" }, 401);
+
+    const res = buildStatsForRequest(
+      session.user.id,
+      session.user.globalName || session.user.username,
+      c.req.query("scope"),
+      c.req.query("period"),
+      c.req.query("guildId")
+    );
+    if ("error" in res) {
+      return c.json({ error: res.error }, res.status);
+    }
+    const png = renderWrappedCardPng(res.stats);
+    return new Response(new Uint8Array(png), {
+      status: 200,
+      headers: {
+        "Content-Type": "image/png",
+        "Cache-Control": "no-store",
+        "Content-Disposition": `inline; filename="cadence-wrapped-${res.stats.scope}-${res.stats.period}.png"`,
+      },
+    });
+  });
+
+  app.post("/api/stats/send-dm", async (c) => {
+    const session = getSessionFromContext(c, db);
+    if (!session) return c.json({ error: "Unauthorized" }, 401);
+
+    const body = (await c.req.json().catch(() => ({}))) as {
+      scope?: string;
+      period?: string;
+      guildId?: string;
+    };
+    const res = buildStatsForRequest(
+      session.user.id,
+      session.user.globalName || session.user.username,
+      body.scope,
+      body.period,
+      body.guildId
+    );
+    if ("error" in res) {
+      return c.json({ error: res.error }, res.status);
+    }
+    try {
+      await bot.sendWrappedDm(session.user.id, res.stats);
+      return c.json({ ok: true });
+    } catch (error) {
+      return c.json(
+        { error: error instanceof Error ? error.message : "Could not send DM." },
+        400
+      );
+    }
   });
 
   app.get("/api/artwork", async (c) => {

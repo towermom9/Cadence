@@ -8,6 +8,7 @@ import {
   type UnresolvedTrack,
 } from "lavalink-client";
 import { cleanArtistTag, splitArtists } from "@shared/artists";
+import { interleaveFairQueue } from "@shared/queue";
 import { uiVolumeToLavalink } from "@shared/volume";
 import type {
   ArtistProfileDTO,
@@ -25,6 +26,7 @@ import type {
   SleepTimerMode,
   ToastLevel,
   TrackDTO,
+  VoteSkipStateDTO,
 } from "@shared/types";
 import { config } from "./config";
 import type { CadenceDatabase } from "./db";
@@ -331,6 +333,7 @@ export class MusicService {
     }
   >();
   private pendingSleepPause = new Set<string>();
+  private voteSkips = new Map<string, Set<string>>();
   private onStateChange: (guildId: string) => void;
   private onPositionSync: (
     guildId: string,
@@ -511,6 +514,7 @@ export class MusicService {
       }
       this.recentSeeks.delete(player.guildId);
       this.dismissedGuilds.delete(player.guildId);
+      this.voteSkips.delete(player.guildId);
       if (track) {
         this.clearAutoplayFlag(track);
         if (!this.queueNames.has(player.guildId) && track.info.title) {
@@ -522,7 +526,11 @@ export class MusicService {
           const playlistName = this.activePlaylistNames.get(player.guildId) ?? null;
           const requesterId = dto.requester?.id;
           if (requesterId && requesterId !== this.client.user?.id) {
-            this.db.recordPlayHistory(requesterId, dto, playlistName, guildSettings.maxHistory);
+            this.db.recordPlayHistory(requesterId, dto, playlistName, guildSettings.maxHistory, {
+              guildId: player.guildId,
+              username: dto.requester?.username ?? null,
+              avatarUrl: dto.requester?.avatarUrl ?? null,
+            });
           }
           // Also record for non-bot voice listeners so Discover "Recently Played" stays rich
           const guild = this.client.guilds.cache.get(player.guildId);
@@ -530,7 +538,11 @@ export class MusicService {
           if (channel && channel.isVoiceBased()) {
             for (const member of channel.members.values()) {
               if (!member.user.bot && member.id !== requesterId) {
-                this.db.recordPlayHistory(member.id, dto, playlistName, guildSettings.maxHistory);
+                this.db.recordPlayHistory(member.id, dto, playlistName, guildSettings.maxHistory, {
+                  guildId: player.guildId,
+                  username: member.displayName || member.user.globalName || member.user.username,
+                  avatarUrl: member.user.displayAvatarURL({ size: 64 }),
+                });
               }
             }
           }
@@ -1266,6 +1278,26 @@ export class MusicService {
       throw new Error("Duplicate tracks are disabled on this server.");
     }
 
+    // Enforce per-user queued track limit for non-privileged users when configured
+    if (
+      settings.maxTracksPerUser > 0 &&
+      (mode === "end" || mode === "next") &&
+      !this.isPrivileged(guildId, requester.id)
+    ) {
+      const existingByUser = player.queue.tracks.filter(
+        (item) => !this.isAutoplayTrack(item) && (item.requester as RequesterInfo | undefined)?.id === requester.id
+      ).length;
+      const remainingSlots = Math.max(0, settings.maxTracksPerUser - existingByUser);
+      if (remainingSlots <= 0) {
+        throw new Error(
+          `You already have ${existingByUser}/${settings.maxTracksPerUser} tracks queued. Wait for one to finish before adding more.`
+        );
+      }
+      if (filtered.length > remainingSlots) {
+        filtered = filtered.slice(0, remainingSlots);
+      }
+    }
+
     const requestedName = options?.queueName?.trim();
     if (mode === "replace" || mode === "now" || wasIdle || !this.queueNames.has(guildId)) {
       this.queueNames.set(guildId, requestedName || filtered[0].title);
@@ -1328,6 +1360,15 @@ export class MusicService {
         await player.queue.add(tracks, firstAutoIdx);
       } else {
         await player.queue.add(tracks);
+      }
+      if (settings.fairQueue && player.queue.tracks.length > 2) {
+        const reordered = interleaveFairQueue(
+          player.queue.tracks,
+          (t) => ((t.requester as RequesterInfo | undefined)?.id ?? ""),
+          (t) => this.isAutoplayTrack(t)
+        );
+        player.queue.tracks.splice(0, player.queue.tracks.length, ...reordered);
+        await player.queue.utils.save().catch(() => {});
       }
       if (!player.playing && !player.paused && !player.queue.current) {
         await player.play();
@@ -1976,6 +2017,7 @@ export class MusicService {
     this.activePlaylistNames.delete(guildId);
     this.queueLoopWrapped.delete(guildId);
     this.autoPausedByEmptyVc.delete(guildId);
+    this.voteSkips.delete(guildId);
     await player.destroy("Stopped by user");
     this.onStateChange(guildId);
   }
@@ -2903,6 +2945,98 @@ export class MusicService {
     return false;
   }
 
+  clearVoteSkip(guildId: string): void {
+    this.voteSkips.delete(guildId);
+  }
+
+  getVoteSkipState(guildId: string, listeners?: ListenerDTO[]): VoteSkipStateDTO {
+    const settings = this.db.getGuildSettings(guildId);
+    const activeListeners = listeners ?? this.getActiveListeners(guildId);
+    const eligible = settings.ignoreDeafenedListeners
+      ? activeListeners.filter((l) => !l.deafened)
+      : activeListeners;
+    const eligibleIds = new Set(eligible.map((l) => l.id));
+    const currentSet = this.voteSkips.get(guildId);
+    if (currentSet) {
+      for (const id of [...currentSet]) {
+        if (!eligibleIds.has(id)) currentSet.delete(id);
+      }
+      if (currentSet.size === 0) {
+        this.voteSkips.delete(guildId);
+      }
+    }
+    const voters = currentSet ? [...currentSet] : [];
+    const pct = Math.max(10, Math.min(100, settings.voteSkipPercent || 50));
+    const required = Math.max(1, Math.ceil((Math.max(1, eligible.length) * pct) / 100));
+    return {
+      enabled: settings.voteSkipEnabled,
+      active: settings.voteSkipEnabled && voters.length > 0,
+      voters,
+      required,
+      thresholdPercent: pct,
+    };
+  }
+
+  async castVoteSkip(
+    guildId: string,
+    userId: string
+  ): Promise<{ skipped: boolean; voters: number; required: number; alreadyVoted: boolean }> {
+    const player = this.getPlayer(guildId);
+    if (!player || !player.queue.current) {
+      throw new Error("Nothing is currently playing.");
+    }
+    const settings = this.db.getGuildSettings(guildId);
+    if (!settings.voteSkipEnabled) {
+      throw new Error("Vote-skip is not enabled on this server (DJ role required).");
+    }
+    const listeners = this.getActiveListeners(guildId);
+    const inVc = listeners.some((l) => l.id === userId);
+    if (!inVc) {
+      throw new Error("You must be in the bot's voice channel to vote to skip.");
+    }
+    let set = this.voteSkips.get(guildId);
+    if (!set) {
+      set = new Set<string>();
+      this.voteSkips.set(guildId, set);
+    }
+    const alreadyVoted = set.has(userId);
+    set.add(userId);
+    const state = this.getVoteSkipState(guildId, listeners);
+    if (state.voters.length >= state.required) {
+      this.voteSkips.delete(guildId);
+      await this.skip(guildId, 1);
+      return {
+        skipped: true,
+        voters: state.voters.length,
+        required: state.required,
+        alreadyVoted,
+      };
+    }
+    this.emitStateChange(guildId);
+    return {
+      skipped: false,
+      voters: state.voters.length,
+      required: state.required,
+      alreadyVoted,
+    };
+  }
+
+  private getActiveListeners(guildId: string): ListenerDTO[] {
+    const guild = this.client.guilds.cache.get(guildId);
+    const player = this.getPlayer(guildId);
+    const vcId = player?.voiceChannelId ?? null;
+    const vc = vcId ? guild?.channels.cache.get(vcId) : null;
+    if (!vc || !vc.isVoiceBased()) return [];
+    return vc.members
+      .filter((member) => !member.user.bot)
+      .map((member) => ({
+        id: member.id,
+        username: member.displayName || member.user.globalName || member.user.username,
+        avatarUrl: member.user.displayAvatarURL({ size: 64 }),
+        deafened: Boolean(member.voice.deaf || member.voice.selfDeaf),
+      }));
+  }
+
   serializePlayer(guildId: string, userId?: string): PlayerStateDTO {
     const guild = this.client.guilds.cache.get(guildId);
     const player = this.getPlayer(guildId);
@@ -2910,16 +3044,8 @@ export class MusicService {
 
     const vcId = player?.voiceChannelId ?? null;
     const vc = vcId ? guild?.channels.cache.get(vcId) : null;
-    const listeners: ListenerDTO[] =
-      vc && vc.isVoiceBased()
-        ? vc.members
-            .filter((member) => !member.user.bot)
-            .map((member) => ({
-              id: member.id,
-              username: member.displayName || member.user.globalName || member.user.username,
-              avatarUrl: member.user.displayAvatarURL({ size: 64 }),
-            }))
-        : [];
+    const listeners = this.getActiveListeners(guildId);
+    const voteSkip = this.getVoteSkipState(guildId, listeners);
 
     if (!player) {
       return {
@@ -2940,6 +3066,7 @@ export class MusicService {
         autoplayMood: this.getAutoplayMood(guildId),
         activeFilter: "none",
         sleepTimer: null,
+        voteSkip,
         current: null,
         queue: [],
         previous: [],
@@ -2973,6 +3100,7 @@ export class MusicService {
       autoplayMood: this.getAutoplayMood(guildId),
       activeFilter: this.activeFilters.get(guildId) ?? "none",
       sleepTimer: this.getSleepTimer(guildId),
+      voteSkip,
       current: player.queue.current ? trackToDTO(player.queue.current) : null,
       queue: player.queue.tracks.map(trackToDTO),
       previous: player.queue.previous.map(trackToDTO),
@@ -2996,6 +3124,7 @@ export class MusicService {
       this.clearSleepTimer(guildId);
     }
     this.pendingSleepPause.clear();
+    this.voteSkips.clear();
     this.autoPausedByEmptyVc.clear();
     this.queueLoopWrapped.clear();
     this.activePlaylistNames.clear();

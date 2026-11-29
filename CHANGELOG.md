@@ -3,6 +3,18 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.2.18] - 2026-11-29
+
+- Fixed old Discord bot messages (including `/related` and `?related` menus and follow-up confirmations) not being deleted automatically by routing all non-controller public replies through `editAndTrackReply` / `trackBotReply` with self-delete protection.
+- Standardized **all** Discord bot responses (slash replies, prefix commands, button/menu responses, and errors) onto consistent `EmbedBuilder` cards (`buildBotEmbed`), and documented this requirement in `AGENTS.md` and `CONTRIBUTING.md`.
+- Added **Community Playlists** to the **Home** page (`HomeView.tsx`) directly under **Recommended for today** and above **Your playlists**.
+- Added **Live Synced Lyrics in Discord Chat** (`liveLyricsInChat` server setting under **Settings -> Server** and `/settings lyrics`), editing a single live synced lyrics embed in place line-by-line during playback and automatically deleting it when the song finishes or the setting is toggled off.
+- Added **Discord `/community` Slash Commands** (`/community list|view|create|add|savequeue|play`) synced live with the web dashboard, bringing Cadence to **41** global slash commands.
+- Added **Listener Presence Pill** (live active VC listener avatar stack + popover in `TopBar` and `NowPlayingView`) and **Listener Vote-Skip** (`voteSkipEnabled` + `voteSkipPercent` threshold in **Settings -> Server**, `/settings voteskip`, Web PlayerBar, Discord `/skip`, `?skip`, and Music Controller button).
+- Added **Track Request Limits** (`maxTracksPerUser`) and **Queue Fairness (Round-Robin Mode)** (`fairQueue` via `interleaveFairQueue` in `shared/queue.ts`), configurable in **Settings -> Server** and `/settings queue`.
+- Added **Listening Stats & Server Wrapped** (`Library -> Wrapped` tab, `/api/stats`, `/api/stats/card.png`, `/api/stats/send-dm`, zero-dependency PNG card generator in `server/wrapped.ts`, Discord `/wrapped [scope] [period] [dm]`, and optional scheduled monthly Server Wrapped + DM delivery).
+- Added **Server Timezone** (`timezone` IANA setting under **Settings -> Server** and `/settings timezone`) with a live-ticking **Server Date & Time** clock display.
+
 ## [0.2.17] - 2026-11-29
 
 - Added per-server **Community Playlists** (`guild_playlists` table, real-time WebSocket sync, **Library -> Community** tab, and **Save to playlist** modal support) where members of a Discord server can collaborate on shared playlists and see contributor attribution (`Added by <username>`) on every track.

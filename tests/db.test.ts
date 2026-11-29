@@ -236,4 +236,84 @@ describe("server/db (isolated SQLite)", () => {
     expect(db.deleteGuildPlaylist("guild-comm-1", created.id)).toBe(true);
     expect(db.getGuildPlaylists("guild-comm-1")).toHaveLength(0);
   });
+
+  test("persists v0.2.18 guild settings (lyrics, vote-skip, fair queue, timezone, wrapped) and aggregates listening stats", () => {
+    const updated = db.updateGuildSettings("guild-v18", {
+      liveLyricsInChat: true,
+      voteSkipEnabled: true,
+      voteSkipPercent: 75,
+      maxTracksPerUser: 5,
+      fairQueue: true,
+      timezone: "Asia/Tokyo",
+      monthlyWrappedEnabled: true,
+      monthlyWrappedChannelId: "chan-wrapped-1",
+    });
+    expect(updated.liveLyricsInChat).toBe(true);
+    expect(updated.voteSkipEnabled).toBe(true);
+    expect(updated.voteSkipPercent).toBe(75);
+    expect(updated.maxTracksPerUser).toBe(5);
+    expect(updated.fairQueue).toBe(true);
+    expect(updated.timezone).toBe("Asia/Tokyo");
+    expect(updated.monthlyWrappedEnabled).toBe(true);
+    expect(updated.monthlyWrappedChannelId).toBe("chan-wrapped-1");
+
+    // Clamping & invalid timezone fallback
+    const clamped = db.updateGuildSettings("guild-v18", {
+      voteSkipPercent: 5,
+      maxTracksPerUser: 999,
+      timezone: "Invalid/Zone",
+    });
+    expect(clamped.voteSkipPercent).toBe(10);
+    expect(clamped.maxTracksPerUser).toBe(100);
+    expect(clamped.timezone).toBe("Asia/Tokyo");
+
+    // Record plays and aggregate server & user Wrapped stats
+    const t1 = {
+      encoded: "",
+      identifier: "wrap-1",
+      title: "Midnight City",
+      author: "M83",
+      duration: 243_000,
+      uri: null,
+      artworkUrl: null,
+      sourceName: "youtube",
+      isStream: false,
+    };
+    const t2 = {
+      encoded: "",
+      identifier: "wrap-2",
+      title: "Blinding Lights",
+      author: "The Weeknd",
+      duration: 200_000,
+      uri: null,
+      artworkUrl: null,
+      sourceName: "youtube",
+      isStream: false,
+    };
+    db.recordPlayHistory("wrap-u1", t1, null, 0, { guildId: "guild-v18", username: "Alice" });
+    db.recordPlayHistory("wrap-u1", t1, null, 0, { guildId: "guild-v18", username: "Alice" });
+    db.recordPlayHistory("wrap-u2", t2, null, 0, { guildId: "guild-v18", username: "Bob" });
+
+    const serverStats = db.getListeningStats({
+      scope: "guild",
+      period: "all",
+      guildId: "guild-v18",
+      timezone: "Asia/Tokyo",
+    });
+    expect(serverStats.totalPlays).toBe(3);
+    expect(serverStats.topTracks[0].title).toBe("Midnight City");
+    expect(serverStats.topTracks[0].plays).toBe(2);
+    expect(serverStats.topArtists[0].name).toBe("M83");
+    expect(serverStats.topListeners[0].username).toBe("Alice");
+    expect(serverStats.topListeners[0].plays).toBe(2);
+
+    const userStats = db.getListeningStats({
+      scope: "user",
+      period: "all",
+      userId: "wrap-u1",
+      timezone: "Asia/Tokyo",
+    });
+    expect(userStats.totalPlays).toBe(2);
+    expect(userStats.uniqueTracks).toBe(1);
+  });
 });

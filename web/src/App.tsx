@@ -151,7 +151,7 @@ export function App() {
   const [activeView, setActiveView] = useState<MainView>("home");
   const [viewHistory, setViewHistory] = useState<MainView[]>([]);
   const prevViewRef = useRef<MainView>("home");
-  const [libraryTab, setLibraryTab] = useState<"playlists" | "community" | "history">("playlists");
+  const [libraryTab, setLibraryTab] = useState<"playlists" | "community" | "wrapped" | "history">("playlists");
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [selectedArtist, setSelectedArtist] = useState("");
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
@@ -1030,6 +1030,8 @@ export function App() {
             meta={effectiveMeta}
             guilds={guilds}
             selectedGuildId={socket.selectedGuildId}
+            listeners={socket.playerState?.listeners}
+            voiceChannelName={socket.playerState?.voiceChannelName}
             defaultSearchSource={socket.preferences.defaultSearchSource}
             searching={socket.searching}
             onOpenMobileMenu={handleOpenMobileMenu}
@@ -1056,6 +1058,8 @@ export function App() {
                     history={socket.history}
                     pinnedTracks={socket.pinnedTracks}
                     playlists={sortedPlaylists}
+                    communityPlaylists={socket.communityPlaylists}
+                    guildName={currentGuild?.name}
                     defaultSearchSource={socket.preferences.defaultSearchSource}
                     onMoodSearch={(q, src) =>
                       handleSearch(q, src ?? socket.preferences.defaultSearchSource)
@@ -1097,7 +1101,13 @@ export function App() {
                   <LibraryView
                     playlists={sortedPlaylists}
                     communityPlaylists={socket.communityPlaylists}
+                    guildId={socket.selectedGuildId}
                     guildName={currentGuild?.name}
+                    monthlyWrappedDm={Boolean(socket.preferences.monthlyWrappedDm)}
+                    onToggleMonthlyWrappedDm={(enabled) =>
+                      socket.updatePreferences({ monthlyWrappedDm: enabled })
+                    }
+                    onToast={socket.pushToast}
                     playlistSort={socket.playlistSort}
                     history={socket.history}
                     historyTotal={socket.historyTotal}

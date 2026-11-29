@@ -2525,9 +2525,20 @@ export function NowPlayingView({
             <div className="mb-2.5 flex shrink-0 items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-[11px] text-zinc-400">{t("np.playingFrom")}</p>
-                <p className="truncate text-sm font-semibold text-white">
-                  {resolvedQueueName}
-                </p>
+                <div className="flex items-center gap-2">
+                  <p className="truncate text-sm font-semibold text-white">
+                    {resolvedQueueName}
+                  </p>
+                  {playerState && playerState.listeners.length > 0 && (
+                    <span
+                      title={playerState.listeners.map((l) => l.username).join(", ")}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-200"
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                      {playerState.listeners.length} in VC
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">

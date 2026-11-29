@@ -3,6 +3,7 @@ import {
   ActionRowBuilder,
   ActivityType,
   ApplicationIntegrationType,
+  AttachmentBuilder,
   type AutocompleteInteraction,
   ButtonBuilder,
   ButtonStyle,
@@ -24,16 +25,21 @@ import {
   type Message,
   type StringSelectMenuInteraction,
 } from "discord.js";
+import { parseSyncedLyrics, type SyncedLine } from "@shared/lrc";
 import { collectSaveableQueueTracks } from "@shared/queue";
+import { getZonedDateTime, isValidTimeZone } from "@shared/timezone";
 import type {
   AppMetaDTO,
   FilterPreset,
   GuildSummaryDTO,
+  ListeningStatsDTO,
   RepeatModeType,
   SearchSource,
   SleepTimerAction,
   ToastLevel,
   TrackDTO,
+  WrappedPeriod,
+  WrappedScope,
 } from "@shared/types";
 import type { SearchPlatform } from "lavalink-client";
 import { TtlCache } from "./cache";
@@ -41,6 +47,7 @@ import { config } from "./config";
 import type { CadenceDatabase } from "./db";
 import { fetchLyrics, stripEnhancedLrcTags } from "./lyrics";
 import { MusicService, trackToDTO, userToRequester } from "./music";
+import { formatListeningHours, renderWrappedCardPng } from "./wrapped";
 
 export interface DiscordOAuthGuild {
   id: string;
@@ -51,6 +58,9 @@ export interface DiscordOAuthGuild {
 }
 
 const BRAND_COLOR = 0xff0033;
+const SUCCESS_COLOR = 0x22c55e;
+const WARN_COLOR = 0xf59e0b;
+const ERROR_COLOR = 0xef4444;
 const INACTIVE_COLOR = 0xb3b3b3;
 
 function getSourceColor(sourceName: string): number {
@@ -133,11 +143,29 @@ export class CadenceBot {
     string,
     { channelId: string; messageId: string; timer?: ReturnType<typeof setTimeout> }[]
   >();
+  private liveLyricsSessions = new Map<
+    string,
+    {
+      channelId: string;
+      messageId: string | null;
+      trackId: string;
+      title: string;
+      author: string;
+      sourceName: string;
+      lines: SyncedLine[];
+      lastLineIdx: number;
+      timer?: ReturnType<typeof setInterval>;
+      stopped: boolean;
+      editing: boolean;
+    }
+  >();
+  private wrappedSchedulerTimer: ReturnType<typeof setInterval> | null = null;
   private lastNonZeroVolume = new Map<string, number>();
   private buttonCooldowns = new Map<string, number>();
   private onGuildStateChange: (guildId: string) => void;
   private onGuildToast: (guildId: string, level: ToastLevel, message: string) => void;
   private onUserPlaylistsChange: (userId: string) => void = () => {};
+  private onGuildCommunityPlaylistsChange: (guildId: string) => void = () => {};
   private onUserVoiceGuildChange: (userId: string, guildId: string) => void = () => {};
 
   constructor(
@@ -175,14 +203,21 @@ export class CadenceBot {
     this.music.setControllerEventHandler((event, guildId) => {
       if (event === "trackStart") {
         void this.invokeController(guildId, { repostIfStale: true });
+        if (this.db.getGuildSettings(guildId).liveLyricsInChat) {
+          void this.startLiveLyricsSession(guildId);
+        } else {
+          void this.stopLiveLyricsSession(guildId);
+        }
       } else if (event === "stateChange") {
         this.scheduleControllerUpdate(guildId);
       } else if (event === "queueEnd") {
         void this.invokeController(guildId, { repostIfStale: false });
+        void this.stopLiveLyricsSession(guildId);
       } else if (event === "playerDestroy") {
         void this.deleteControllerMessage(guildId);
         void this.clearStatusMessage(guildId);
         void this.clearBotReplies(guildId);
+        void this.stopLiveLyricsSession(guildId);
       }
     });
 
@@ -205,12 +240,21 @@ export class CadenceBot {
         if (item.timer) clearTimeout(item.timer);
       }
     }
+    for (const session of this.liveLyricsSessions.values()) {
+      session.stopped = true;
+      if (session.timer) clearInterval(session.timer);
+    }
+    if (this.wrappedSchedulerTimer) {
+      clearInterval(this.wrappedSchedulerTimer);
+      this.wrappedSchedulerTimer = null;
+    }
     this.controllerTimers.clear();
     this.controllerMessages.clear();
     this.controllerQueues.clear();
     this.statusMessages.clear();
     this.statusMessageTimers.clear();
     this.recentBotReplies.clear();
+    this.liveLyricsSessions.clear();
   }
 
   private async resetClient(): Promise<void> {
@@ -228,6 +272,10 @@ export class CadenceBot {
 
   setUserPlaylistsChangeHandler(handler: (userId: string) => void): void {
     this.onUserPlaylistsChange = handler;
+  }
+
+  setGuildCommunityPlaylistsChangeHandler(handler: (guildId: string) => void): void {
+    this.onGuildCommunityPlaylistsChange = handler;
   }
 
   setUserVoiceGuildChangeHandler(handler: (userId: string, guildId: string) => void): void {
@@ -389,6 +437,325 @@ export class CadenceBot {
       .filter((role) => role.id !== guild.id && !role.managed)
       .sort((a, b) => b.position - a.position)
       .map((role) => ({ id: role.id, name: role.name }));
+  }
+
+  getGuildTextChannels(guildId: string): { id: string; name: string }[] {
+    const guild = this.client.guilds.cache.get(guildId);
+    if (!guild) return [];
+    return guild.channels.cache
+      .filter(
+        (ch) =>
+          ch.type === ChannelType.GuildText || ch.type === ChannelType.GuildAnnouncement
+      )
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((ch) => ({ id: ch.id, name: ch.name }));
+  }
+
+  private buildBotEmbed(
+    description: string,
+    opts?: {
+      title?: string;
+      tone?: "brand" | "success" | "warn" | "error" | "muted";
+      guildId?: string;
+      footer?: string;
+    }
+  ): EmbedBuilder {
+    const color =
+      opts?.tone === "success"
+        ? SUCCESS_COLOR
+        : opts?.tone === "warn"
+          ? WARN_COLOR
+          : opts?.tone === "error"
+            ? ERROR_COLOR
+            : opts?.tone === "muted"
+              ? INACTIVE_COLOR
+              : BRAND_COLOR;
+    const guildName = opts?.guildId
+      ? this.client.guilds.cache.get(opts.guildId)?.name
+      : undefined;
+    const botAvatarUrl = this.client.user?.displayAvatarURL({ size: 128 }) ?? undefined;
+    const embed = new EmbedBuilder()
+      .setColor(color)
+      .setAuthor({
+        name: guildName ? `Cadence | ${guildName}` : "Cadence",
+        ...(botAvatarUrl ? { iconURL: botAvatarUrl } : {}),
+      })
+      .setDescription(description.slice(0, 4000));
+    if (opts?.title) {
+      embed.setTitle(opts.title.slice(0, 256));
+    }
+    if (opts?.footer) {
+      embed.setFooter({ text: opts.footer.slice(0, 2048) });
+    }
+    return embed;
+  }
+
+  onLiveLyricsSettingChanged(guildId: string, enabled: boolean): void {
+    if (!enabled) {
+      void this.stopLiveLyricsSession(guildId);
+      return;
+    }
+    const state = this.music.serializePlayer(guildId);
+    if (state.current && (state.playing || state.paused)) {
+      void this.startLiveLyricsSession(guildId);
+    }
+  }
+
+  private async stopLiveLyricsSession(guildId: string): Promise<void> {
+    const existing = this.liveLyricsSessions.get(guildId);
+    if (!existing) return;
+    existing.stopped = true;
+    if (existing.timer) {
+      clearInterval(existing.timer);
+      existing.timer = undefined;
+    }
+    this.liveLyricsSessions.delete(guildId);
+    if (existing.messageId) {
+      await this.deleteMessageRef({
+        channelId: existing.channelId,
+        messageId: existing.messageId,
+      });
+    }
+  }
+
+  private buildLiveLyricsEmbed(
+    title: string,
+    author: string,
+    sourceName: string,
+    lines: SyncedLine[],
+    activeIdx: number
+  ): EmbedBuilder {
+    const prev = activeIdx > 0 ? lines[activeIdx - 1]?.text : null;
+    const current = activeIdx >= 0 ? lines[activeIdx]?.text : lines[0]?.text || "♪";
+    const next = activeIdx >= 0 && activeIdx + 1 < lines.length ? lines[activeIdx + 1]?.text : null;
+    const parts: string[] = [];
+    if (prev) parts.push(`*${prev}*`);
+    parts.push(`**▸ ${current}**`);
+    if (next) parts.push(`*${next}*`);
+
+    return new EmbedBuilder()
+      .setColor(getSourceColor(sourceName))
+      .setAuthor({
+        name: `Live Lyrics | ${title}`.slice(0, 256),
+        ...(this.client.user ? { iconURL: this.client.user.displayAvatarURL({ size: 128 }) } : {}),
+      })
+      .setDescription(parts.join("\n"))
+      .setFooter({ text: `${author} · Synced live lyrics (edits in place)` });
+  }
+
+  private async startLiveLyricsSession(guildId: string): Promise<void> {
+    await this.stopLiveLyricsSession(guildId);
+    const state = this.music.serializePlayer(guildId);
+    const track = state.current;
+    if (!track || track.isStream) return;
+
+    const player = this.music.getPlayer(guildId);
+    const channelId =
+      player?.textChannelId || player?.voiceChannelId || this.controllerMessages.get(guildId)?.channelId;
+    if (!channelId) return;
+
+    const lyrics = await fetchLyrics(track.title, track.author, track.duration, player).catch(
+      () => null
+    );
+    const lines = parseSyncedLyrics(lyrics?.syncedLyrics);
+    if (lines.length === 0) return;
+
+    // Guard against track changing while lyrics were being fetched
+    const freshState = this.music.serializePlayer(guildId);
+    if (!freshState.current || freshState.current.identifier !== track.identifier) return;
+    if (!this.db.getGuildSettings(guildId).liveLyricsInChat) return;
+
+    const ch =
+      this.client.channels.cache.get(channelId) ??
+      (await this.client.channels.fetch(channelId).catch(() => null));
+    if (!ch || !ch.isTextBased() || !("send" in ch) || !("messages" in ch)) return;
+
+    const findLineIndex = (posMs: number): number => {
+      let idx = -1;
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].timeMs <= posMs + 350) {
+          idx = i;
+        } else {
+          break;
+        }
+      }
+      return idx;
+    };
+
+    const initialIdx = Math.max(0, findLineIndex(freshState.position));
+    const initialEmbed = this.buildLiveLyricsEmbed(
+      track.title,
+      track.author,
+      track.sourceName,
+      lines,
+      initialIdx
+    );
+    const sent = await ch.send({ embeds: [initialEmbed] }).catch(() => null);
+    if (!sent) return;
+
+    const session = {
+      channelId: ch.id,
+      messageId: sent.id,
+      trackId: track.identifier,
+      title: track.title,
+      author: track.author,
+      sourceName: track.sourceName,
+      lines,
+      lastLineIdx: initialIdx,
+      timer: undefined as ReturnType<typeof setInterval> | undefined,
+      stopped: false,
+      editing: false,
+    };
+
+    session.timer = setInterval(() => {
+      if (session.stopped || session.editing) return;
+      const curState = this.music.serializePlayer(guildId);
+      if (
+        !curState.current ||
+        curState.current.identifier !== session.trackId ||
+        !this.db.getGuildSettings(guildId).liveLyricsInChat
+      ) {
+        void this.stopLiveLyricsSession(guildId);
+        return;
+      }
+      if (curState.paused) return;
+      const nextIdx = findLineIndex(curState.position);
+      if (nextIdx < 0 || nextIdx === session.lastLineIdx) return;
+
+      session.lastLineIdx = nextIdx;
+      session.editing = true;
+      const updatedEmbed = this.buildLiveLyricsEmbed(
+        session.title,
+        session.author,
+        session.sourceName,
+        session.lines,
+        nextIdx
+      );
+      void sent
+        .edit({ embeds: [updatedEmbed] })
+        .catch(() => {
+          void this.stopLiveLyricsSession(guildId);
+        })
+        .finally(() => {
+          session.editing = false;
+        });
+    }, 1250);
+
+    this.liveLyricsSessions.set(guildId, session);
+  }
+
+  private buildWrappedEmbed(stats: ListeningStatsDTO): EmbedBuilder {
+    const topTracksText =
+      stats.topTracks.length > 0
+        ? stats.topTracks
+            .slice(0, 5)
+            .map((t, i) => `**${i + 1}.** ${t.title} - *${t.author}* (\`${t.plays}x\`)`)
+            .join("\n")
+        : "*No tracks recorded for this period yet.*";
+    const topArtistsText =
+      stats.topArtists.length > 0
+        ? stats.topArtists
+            .slice(0, 5)
+            .map((a, i) => `**${i + 1}.** ${a.name} (\`${a.plays} plays\`)`)
+            .join("\n")
+        : "*No artists recorded yet.*";
+
+    const embed = new EmbedBuilder()
+      .setColor(BRAND_COLOR)
+      .setTitle(stats.title)
+      .setDescription(
+        `**${stats.totalPlays}** plays • **${formatListeningHours(stats.totalDurationMs)}** listened • **${stats.uniqueArtists}** artists • **${stats.activeDays}** active days`
+      )
+      .addFields(
+        { name: "Top Tracks", value: topTracksText, inline: false },
+        { name: "Top Artists", value: topArtistsText, inline: false }
+      )
+      .setImage("attachment://cadence-wrapped.png")
+      .setFooter({ text: `${stats.periodLabel} · Timezone: ${stats.timezone}` });
+
+    if (stats.scope === "guild" && stats.topListeners.length > 0) {
+      embed.addFields({
+        name: "Most Active Listeners",
+        value: stats.topListeners
+          .slice(0, 5)
+          .map((l, i) => `**${i + 1}.** ${l.username} (\`${l.plays} plays\`)`)
+          .join("\n"),
+        inline: false,
+      });
+    }
+    return embed;
+  }
+
+  async sendWrappedDm(userId: string, stats: ListeningStatsDTO): Promise<void> {
+    const user =
+      this.client.users.cache.get(userId) ??
+      (await this.client.users.fetch(userId).catch(() => null));
+    if (!user) {
+      throw new Error("Could not find your Discord user profile to send a DM.");
+    }
+    const png = renderWrappedCardPng(stats);
+    const file = new AttachmentBuilder(png, { name: "cadence-wrapped.png" });
+    const embed = this.buildWrappedEmbed(stats);
+    await user.send({ embeds: [embed], files: [file] });
+  }
+
+  private async runMonthlyWrappedCheck(): Promise<void> {
+    if (!this.isReady()) return;
+    const now = new Date();
+    const guilds = this.db.getMonthlyWrappedGuilds();
+
+    for (const g of guilds) {
+      const zoned = getZonedDateTime(now, g.timezone);
+      if (zoned.day !== 1 || zoned.hour < 9) continue;
+      if (g.lastWrappedMonth === zoned.prevMonthKey) continue;
+
+      const guild = this.client.guilds.cache.get(g.guildId);
+      if (!guild) continue;
+      const stats = this.db.getListeningStats({
+        scope: "guild",
+        period: "month",
+        guildId: g.guildId,
+        title: `${guild.name} Monthly Wrapped`,
+        timezone: g.timezone,
+        targetMonthKey: zoned.prevMonthKey,
+      });
+      if (stats.totalPlays === 0) {
+        this.db.markGuildWrappedSent(g.guildId, zoned.prevMonthKey);
+        continue;
+      }
+
+      if (g.channelId) {
+        const ch =
+          guild.channels.cache.get(g.channelId) ??
+          (await guild.channels.fetch(g.channelId).catch(() => null));
+        if (ch && ch.isTextBased() && "send" in ch) {
+          const png = renderWrappedCardPng(stats);
+          const file = new AttachmentBuilder(png, { name: "cadence-wrapped.png" });
+          const embed = this.buildWrappedEmbed(stats);
+          await ch.send({ embeds: [embed], files: [file] }).catch(() => {});
+        }
+      }
+
+      // Also DM opted-in listeners in this guild
+      const optedInUsers = this.db.getMonthlyWrappedDmUserIds();
+      for (const uid of optedInUsers) {
+        if (!guild.members.cache.has(uid)) continue;
+        const member = guild.members.cache.get(uid);
+        const userStats = this.db.getListeningStats({
+          scope: "user",
+          period: "month",
+          userId: uid,
+          title: `${member?.displayName || member?.user.username || "Your"} Monthly Wrapped`,
+          timezone: g.timezone,
+          targetMonthKey: zoned.prevMonthKey,
+        });
+        if (userStats.totalPlays > 0) {
+          await this.sendWrappedDm(uid, userStats).catch(() => {});
+        }
+      }
+
+      this.db.markGuildWrappedSent(g.guildId, zoned.prevMonthKey);
+    }
   }
 
   getUserGuildContext(userId: string, oauthGuilds: DiscordOAuthGuild[]): GuildSummaryDTO[] {
@@ -577,6 +944,13 @@ export class CadenceBot {
           console.error("[Lavalink] Failed to initialize manager:", error);
         }),
       ]);
+
+      if (!this.wrappedSchedulerTimer) {
+        this.wrappedSchedulerTimer = setInterval(() => {
+          void this.runMonthlyWrappedCheck().catch(() => {});
+        }, 15 * 60_000);
+        void this.runMonthlyWrappedCheck().catch(() => {});
+      }
     });
 
     this.client.on(Events.VoiceStateUpdate, (oldState, newState) => {
@@ -927,6 +1301,83 @@ export class CadenceBot {
             )
         ),
       new SlashCommandBuilder()
+        .setName("community")
+        .setDescription("Manage and play shared server Community Playlists")
+        .addSubcommand((sub) =>
+          sub.setName("list").setDescription("List all Community Playlists in this server")
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("view")
+            .setDescription("View tracks and contributors in a Community Playlist")
+            .addStringOption((opt) =>
+              opt.setName("name").setDescription("Community playlist name").setRequired(true)
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("create")
+            .setDescription("Create a new shared Community Playlist for this server")
+            .addStringOption((opt) =>
+              opt.setName("name").setDescription("Playlist name").setRequired(true).setMaxLength(64)
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("add")
+            .setDescription("Add the current song or a search query to a Community Playlist")
+            .addStringOption((opt) =>
+              opt.setName("name").setDescription("Community playlist name").setRequired(true)
+            )
+            .addStringOption((opt) =>
+              opt.setName("query").setDescription("Song name or URL (leave empty for current song)")
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("savequeue")
+            .setDescription("Save the current queue into a server Community Playlist")
+            .addStringOption((opt) =>
+              opt.setName("name").setDescription("Community playlist name").setRequired(true).setMaxLength(64)
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("play")
+            .setDescription("Play a server Community Playlist in your voice channel")
+            .addStringOption((opt) =>
+              opt.setName("name").setDescription("Community playlist name").setRequired(true)
+            )
+            .addBooleanOption((opt) =>
+              opt.setName("shuffle").setDescription("Shuffle tracks before playing")
+            )
+        ),
+      new SlashCommandBuilder()
+        .setName("wrapped")
+        .setDescription("View your personal or server listening stats and Wrapped PNG card")
+        .addStringOption((opt) =>
+          opt
+            .setName("scope")
+            .setDescription("Personal or Server stats")
+            .addChoices(
+              { name: "Personal", value: "user" },
+              { name: "Server", value: "guild" }
+            )
+        )
+        .addStringOption((opt) =>
+          opt
+            .setName("period")
+            .setDescription("Time period to summarize")
+            .addChoices(
+              { name: "This Month", value: "month" },
+              { name: "This Year", value: "year" },
+              { name: "All Time", value: "all" }
+            )
+        )
+        .addBooleanOption((opt) =>
+          opt.setName("dm").setDescription("Send the Wrapped card image to your DMs")
+        ),
+      new SlashCommandBuilder()
         .setName("settings")
         .setDescription("Configure server settings (Manage Server required)")
         .addSubcommand((sub) => sub.setName("view").setDescription("View current server settings"))
@@ -1043,6 +1494,72 @@ export class CadenceBot {
                 .setRequired(true)
                 .setMinValue(0)
                 .setMaxValue(10000)
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("lyrics")
+            .setDescription("Toggle live synced lyrics in Discord chat (edits in place)")
+            .addBooleanOption((opt) =>
+              opt
+                .setName("enabled")
+                .setDescription("Display live line-by-line synced lyrics during playback")
+                .setRequired(true)
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("voteskip")
+            .setDescription("Configure listener Vote-Skip threshold for non-DJ members")
+            .addBooleanOption((opt) =>
+              opt.setName("enabled").setDescription("Enable Vote-Skip").setRequired(true)
+            )
+            .addIntegerOption((opt) =>
+              opt
+                .setName("percent")
+                .setDescription("Percent of VC listeners needed to skip (10 - 100)")
+                .setMinValue(10)
+                .setMaxValue(100)
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("queue")
+            .setDescription("Configure per-user queue limit and Fair Queue round-robin mode")
+            .addBooleanOption((opt) =>
+              opt.setName("fair_queue").setDescription("Interleave queued tracks round-robin by user")
+            )
+            .addIntegerOption((opt) =>
+              opt
+                .setName("max_tracks_per_user")
+                .setDescription("Max queued tracks per non-DJ listener (0 = Unlimited, max 100)")
+                .setMinValue(0)
+                .setMaxValue(100)
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("timezone")
+            .setDescription("Set the server timezone (IANA name, e.g. Asia/Tokyo or America/New_York)")
+            .addStringOption((opt) =>
+              opt
+                .setName("zone")
+                .setDescription("IANA timezone (e.g. UTC, Asia/Jakarta, America/New_York, Europe/London)")
+                .setRequired(true)
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("wrapped")
+            .setDescription("Configure scheduled monthly Server Wrapped PNG cards")
+            .addBooleanOption((opt) =>
+              opt.setName("enabled").setDescription("Post monthly Server Wrapped card").setRequired(true)
+            )
+            .addChannelOption((opt) =>
+              opt
+                .setName("channel")
+                .setDescription("Text channel to post monthly Server Wrapped cards")
+                .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
             )
         )
         .addSubcommand((sub) =>
@@ -1222,7 +1739,9 @@ export class CadenceBot {
     while (list.length > 0) {
       const prev = list.shift()!;
       if (prev.timer) clearTimeout(prev.timer);
-      void this.deleteMessageRef(prev);
+      if (prev.messageId !== messageId) {
+        void this.deleteMessageRef(prev);
+      }
     }
     const entry: { channelId: string; messageId: string; timer?: ReturnType<typeof setTimeout> } = {
       channelId,
@@ -1244,13 +1763,18 @@ export class CadenceBot {
     guildId: string,
     interaction: ChatInputCommandInteraction,
     payload: Parameters<ChatInputCommandInteraction["editReply"]>[0],
-    track = true
+    track = true,
+    ttlMs = 20_000
   ): Promise<void> {
-    await interaction.editReply(payload);
+    const normalized =
+      typeof payload === "string"
+        ? { content: "", embeds: [this.buildBotEmbed(payload, { guildId })] }
+        : payload;
+    await interaction.editReply(normalized);
     if (!track) return;
     const reply = await interaction.fetchReply().catch(() => null);
     if (reply) {
-      this.trackBotReply(guildId, reply.channelId, reply.id);
+      this.trackBotReply(guildId, reply.channelId, reply.id, ttlMs);
     }
   }
 
@@ -1463,6 +1987,9 @@ export class CadenceBot {
         footerParts.push(`Sleep: ${remMins}m`);
       }
     }
+    if (state.voteSkip?.active) {
+      footerParts.push(`Vote-Skip: ${state.voteSkip.voters.length}/${state.voteSkip.required}`);
+    }
 
     const safeTitle = track.title.replace(/```/g, "'''").slice(0, 180);
     const embed = new EmbedBuilder()
@@ -1526,10 +2053,20 @@ export class CadenceBot {
   }
 
   private async replyError(interaction: ChatInputCommandInteraction, message: string): Promise<void> {
+    const embed = this.buildBotEmbed(message, {
+      tone: "error",
+      guildId: interaction.guildId ?? undefined,
+    });
     if (interaction.deferred || interaction.replied) {
-      await interaction.editReply({ content: message }).catch(() => {});
+      await interaction.editReply({ content: "", embeds: [embed], components: [] }).catch(() => {});
+      if (interaction.guildId) {
+        const reply = await interaction.fetchReply().catch(() => null);
+        if (reply && !reply.flags.has(MessageFlags.Ephemeral)) {
+          this.trackBotReply(interaction.guildId, reply.channelId, reply.id, 15_000);
+        }
+      }
     } else {
-      await interaction.reply({ content: message, flags: MessageFlags.Ephemeral }).catch(() => {});
+      await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral }).catch(() => {});
     }
   }
 
@@ -1750,6 +2287,14 @@ export class CadenceBot {
       let isEphemeral = ephemeralCommands.has(interaction.commandName);
       if (interaction.commandName === "playlist") {
         isEphemeral = interaction.options.getSubcommand() !== "play";
+      } else if (interaction.commandName === "community") {
+        const csub = interaction.options.getSubcommand();
+        isEphemeral = csub === "list" || csub === "view";
+      } else if (interaction.commandName === "wrapped") {
+        const scope = (interaction.options.getString("scope") || "user") as WrappedScope;
+        const dmOpt = interaction.options.getBoolean("dm");
+        const shouldDm = dmOpt ?? scope === "user";
+        isEphemeral = shouldDm;
       } else if (interaction.commandName === "settings") {
         isEphemeral = interaction.options.getSubcommand() === "view";
       }
@@ -1838,7 +2383,9 @@ export class CadenceBot {
           const { tracks } = await this.music.search(query, source, requester);
           const top = tracks.slice(0, 10);
           if (top.length === 0) {
-            await interaction.editReply("No matching tracks found.");
+            await interaction.editReply({
+              embeds: [this.buildBotEmbed("No matching tracks found.", { guildId, tone: "muted" })],
+            });
             return;
           }
 
@@ -1857,7 +2404,12 @@ export class CadenceBot {
             );
 
           await interaction.editReply({
-            content: `Found ${top.length} results for **${query}**:`,
+            embeds: [
+              this.buildBotEmbed(
+                `Found **${top.length}** results for **${query}**. Pick a track below to queue it.`,
+                { title: "Search Results", guildId }
+              ),
+            ],
             components: [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu)],
           });
           return;
@@ -1880,11 +2432,26 @@ export class CadenceBot {
         case "skip": {
           this.requireSameVoice(guildId, member);
           const amount = interaction.options.getInteger("amount") ?? 1;
+          const settings = this.db.getGuildSettings(guildId);
+          if (amount === 1 && settings.voteSkipEnabled && !this.music.isPrivileged(guildId, member.id)) {
+            const vote = await this.music.castVoteSkip(guildId, member.id);
+            await this.editAndTrackReply(
+              guildId,
+              interaction,
+              vote.skipped
+                ? `Vote-skip passed (**${vote.voters}/${vote.required}**) - skipped the current track.`
+                : `${member.displayName} voted to skip (**${vote.voters}/${vote.required}** needed).`
+            );
+            return;
+          }
+          if (!this.music.isPrivileged(guildId, member.id)) {
+            this.requirePrivileged(guildId, member.id);
+          }
           await this.music.skip(guildId, amount);
           await this.editAndTrackReply(
             guildId,
             interaction,
-            amount > 1 ? `Skipped ${amount} tracks.` : "Skipped current track."
+            amount > 1 ? `Skipped **${amount}** tracks.` : "Skipped current track."
           );
           return;
         }
@@ -1965,7 +2532,13 @@ export class CadenceBot {
           }
           const cacheKey = this.createRelatedSession(guildId, member.id, state.current, related);
           const session = this.pendingRelatedCache.get(cacheKey)!;
-          await interaction.editReply(this.buildRelatedMenuPayload(cacheKey, session));
+          await this.editAndTrackReply(
+            guildId,
+            interaction,
+            this.buildRelatedMenuPayload(cacheKey, session),
+            true,
+            120_000
+          );
           return;
         }
 
@@ -1975,7 +2548,9 @@ export class CadenceBot {
             forceChannelId: interaction.channelId,
             forcePost: true,
           });
-          await interaction.editReply("Refreshed the music controller below.");
+          await interaction.editReply({
+            embeds: [this.buildBotEmbed("Refreshed the music controller below.", { guildId })],
+          });
           return;
         }
 
@@ -2089,7 +2664,14 @@ export class CadenceBot {
         case "history": {
           const state = this.music.serializePlayer(guildId);
           if (state.previous.length === 0) {
-            await interaction.editReply("No tracks have finished playing in this session yet.");
+            await interaction.editReply({
+              embeds: [
+                this.buildBotEmbed("No tracks have finished playing in this session yet.", {
+                  guildId,
+                  tone: "muted",
+                }),
+              ],
+            });
             return;
           }
           const lines = state.previous
@@ -2112,7 +2694,9 @@ export class CadenceBot {
         case "grab": {
           const state = this.music.serializePlayer(guildId);
           if (!state.current) {
-            await interaction.editReply("Nothing is playing right now.");
+            await interaction.editReply({
+              embeds: [this.buildBotEmbed("Nothing is playing right now.", { guildId, tone: "muted" })],
+            });
             return;
           }
           const track = state.current;
@@ -2127,11 +2711,21 @@ export class CadenceBot {
           }
           try {
             await member.user.send({ embeds: [grabEmbed] });
-            await interaction.editReply(`Sent **${track.title}** to your DMs.`);
+            await interaction.editReply({
+              embeds: [
+                this.buildBotEmbed(`Sent **${track.title}** to your DMs.`, {
+                  guildId,
+                  tone: "success",
+                }),
+              ],
+            });
           } catch {
             await interaction.editReply({
-              content: "Could not send a DM (check your privacy settings). Here is the current track:",
-              embeds: [grabEmbed],
+              embeds: [
+                grabEmbed.setFooter({
+                  text: "Could not send a DM (check your privacy settings) - shown here instead",
+                }),
+              ],
             });
           }
           return;
@@ -2303,6 +2897,68 @@ export class CadenceBot {
           return;
         }
 
+        case "community": {
+          await this.handleCommunityCommand(interaction, member);
+          return;
+        }
+
+        case "wrapped": {
+          const scope = (interaction.options.getString("scope") || "user") as WrappedScope;
+          const period = (interaction.options.getString("period") || "month") as WrappedPeriod;
+          const dmOpt = interaction.options.getBoolean("dm");
+          const shouldDm = dmOpt ?? scope === "user";
+          const settings = this.db.getGuildSettings(guildId);
+          const stats = this.db.getListeningStats({
+            scope,
+            period,
+            userId: member.id,
+            guildId,
+            title:
+              scope === "guild"
+                ? `${interaction.guild.name} Wrapped`
+                : `${member.displayName || member.user.username}'s Wrapped`,
+            timezone: settings.timezone,
+          });
+          if (shouldDm) {
+            try {
+              await this.sendWrappedDm(member.id, stats);
+              await interaction.editReply({
+                embeds: [
+                  this.buildBotEmbed(
+                    `Sent your **${stats.title}** (${stats.periodLabel}) card image to your DMs!`,
+                    { guildId, tone: "success" }
+                  ),
+                ],
+              });
+            } catch {
+              const png = renderWrappedCardPng(stats);
+              const file = new AttachmentBuilder(png, { name: "cadence-wrapped.png" });
+              await interaction.editReply({
+                embeds: [
+                  this.buildWrappedEmbed(stats).setFooter({
+                    text: "Could not DM you (check privacy settings) - shown privately here instead",
+                  }),
+                ],
+                files: [file],
+              });
+            }
+          } else {
+            const png = renderWrappedCardPng(stats);
+            const file = new AttachmentBuilder(png, { name: "cadence-wrapped.png" });
+            await this.editAndTrackReply(
+              guildId,
+              interaction,
+              {
+                embeds: [this.buildWrappedEmbed(stats)],
+                files: [file],
+              },
+              true,
+              120_000
+            );
+          }
+          return;
+        }
+
         case "settings": {
           await this.handleSettingsCommand(interaction, member);
           return;
@@ -2316,7 +2972,12 @@ export class CadenceBot {
               .setURL(config.dashboardUrl)
           );
           await interaction.editReply({
-            content: `Control playback, queue, filters, and playlists live at ${config.dashboardUrl}`,
+            embeds: [
+              this.buildBotEmbed(
+                `Control playback, queue, filters, community playlists, and Wrapped stats live at [Cadence Dashboard](${config.dashboardUrl}).`,
+                { title: "Cadence Web Dashboard", guildId }
+              ),
+            ],
             components: [row],
           });
           return;
@@ -2348,10 +3009,12 @@ export class CadenceBot {
                 ].join("\n"),
               },
               {
-                name: "Playlists & Utility",
+                name: "Playlists, Wrapped & Utility",
                 value: [
                   "`/playlist list|view|create|add|savequeue|remove|rename|play|delete`",
-                  "`/settings view|volume|247|autoplay|dj|duplicates|prefix|emptyvc|playnext|related|maxhistory|reset`",
+                  "`/community list|view|create|add|savequeue|play`",
+                  "`/wrapped [scope] [period] [dm]`",
+                  "`/settings view|volume|247|autoplay|dj|duplicates|prefix|emptyvc|playnext|related|maxhistory|lyrics|voteskip|queue|timezone|wrapped|reset`",
                   "`/dashboard`, `/ping`, `/help`",
                 ].join("\n"),
               }
@@ -2369,11 +3032,16 @@ export class CadenceBot {
         case "ping": {
           const player = this.music.getPlayer(guildId);
           const lavalinkStatus = this.music.isLavalinkConnected() ? "Connected" : "Disconnected";
-          await interaction.editReply(
-            `Pong! Discord WS: **${Math.round(this.client.ws.ping)}ms** • Lavalink: **${lavalinkStatus}**${
-              player ? ` (${player.ping.lavalink}ms)` : ""
-            }`
-          );
+          await interaction.editReply({
+            embeds: [
+              this.buildBotEmbed(
+                `Discord WS: **${Math.round(this.client.ws.ping)}ms** • Lavalink: **${lavalinkStatus}**${
+                  player ? ` (${player.ping.lavalink}ms)` : ""
+                }`,
+                { title: "Pong!", guildId }
+              ),
+            ],
+          });
           return;
         }
       }
@@ -2393,9 +3061,14 @@ export class CadenceBot {
     if (sub === "list") {
       const lists = this.db.getUserPlaylists(userId);
       if (lists.length === 0) {
-        await interaction.editReply(
-          "You have no playlists yet. Create one with `/playlist create` or in the web dashboard."
-        );
+        await interaction.editReply({
+          embeds: [
+            this.buildBotEmbed(
+              "You have no playlists yet. Create one with `/playlist create` or in the web dashboard.",
+              { guildId: interaction.guildId!, tone: "muted" }
+            ),
+          ],
+        });
         return;
       }
       const desc = lists.map((p) => `• **${p.name}** (${p.tracks.length} tracks)`).join("\n");
@@ -2409,7 +3082,14 @@ export class CadenceBot {
     if (sub === "create") {
       const created = this.db.createPlaylist(userId, name);
       this.onUserPlaylistsChange(userId);
-      await interaction.editReply(`Created playlist **${created.name}**.`);
+      await interaction.editReply({
+        embeds: [
+          this.buildBotEmbed(`Created playlist **${created.name}**.`, {
+            guildId: interaction.guildId!,
+            tone: "success",
+          }),
+        ],
+      });
       return;
     }
 
@@ -2427,9 +3107,14 @@ export class CadenceBot {
       const target = existing ?? this.db.createPlaylist(userId, name);
       const res = this.db.addTracksToPlaylist(userId, target.id, toSave);
       this.onUserPlaylistsChange(userId);
-      await interaction.editReply(
-        `Saved **${res.added}** track${res.added === 1 ? "" : "s"} into **${target.name}**.`
-      );
+      await interaction.editReply({
+        embeds: [
+          this.buildBotEmbed(
+            `Saved **${res.added}** track${res.added === 1 ? "" : "s"} into **${target.name}**.`,
+            { guildId: interaction.guildId!, tone: "success" }
+          ),
+        ],
+      });
       return;
     }
 
@@ -2440,7 +3125,14 @@ export class CadenceBot {
 
     if (sub === "view") {
       if (playlist.tracks.length === 0) {
-        await interaction.editReply(`Playlist **${playlist.name}** is currently empty.`);
+        await interaction.editReply({
+          embeds: [
+            this.buildBotEmbed(`Playlist **${playlist.name}** is currently empty.`, {
+              guildId: interaction.guildId!,
+              tone: "muted",
+            }),
+          ],
+        });
         return;
       }
       const lines = playlist.tracks
@@ -2468,7 +3160,14 @@ export class CadenceBot {
       const dto = trackToDTO(player.queue.current);
       this.db.addTrackToPlaylist(userId, playlist.id, dto);
       this.onUserPlaylistsChange(userId);
-      await interaction.editReply(`Added **${dto.title}** to **${playlist.name}**.`);
+      await interaction.editReply({
+        embeds: [
+          this.buildBotEmbed(`Added **${dto.title}** to **${playlist.name}**.`, {
+            guildId: interaction.guildId!,
+            tone: "success",
+          }),
+        ],
+      });
       return;
     }
 
@@ -2480,9 +3179,14 @@ export class CadenceBot {
       const removed = playlist.tracks[position - 1];
       this.db.removeTrackFromPlaylist(userId, playlist.id, position - 1);
       this.onUserPlaylistsChange(userId);
-      await interaction.editReply(
-        `Removed **${removed.title}** (#${position}) from **${playlist.name}**.`
-      );
+      await interaction.editReply({
+        embeds: [
+          this.buildBotEmbed(
+            `Removed **${removed.title}** (#${position}) from **${playlist.name}**.`,
+            { guildId: interaction.guildId!, tone: "success" }
+          ),
+        ],
+      });
       return;
     }
 
@@ -2490,7 +3194,14 @@ export class CadenceBot {
       const newName = interaction.options.getString("new_name", true);
       const renamed = this.db.renamePlaylist(userId, playlist.id, newName);
       this.onUserPlaylistsChange(userId);
-      await interaction.editReply(`Renamed playlist to **${renamed.name}**.`);
+      await interaction.editReply({
+        embeds: [
+          this.buildBotEmbed(`Renamed playlist to **${renamed.name}**.`, {
+            guildId: interaction.guildId!,
+            tone: "success",
+          }),
+        ],
+      });
       return;
     }
 
@@ -2519,7 +3230,193 @@ export class CadenceBot {
 
     if (sub === "delete") {
       this.db.deletePlaylist(userId, playlist.id);
-      await interaction.editReply(`Deleted playlist **${playlist.name}**.`);
+      this.onUserPlaylistsChange(userId);
+      await interaction.editReply({
+        embeds: [
+          this.buildBotEmbed(`Deleted playlist **${playlist.name}**.`, {
+            guildId: interaction.guildId!,
+            tone: "success",
+          }),
+        ],
+      });
+    }
+  }
+
+  private async handleCommunityCommand(
+    interaction: ChatInputCommandInteraction,
+    member: GuildMember
+  ): Promise<void> {
+    const guildId = interaction.guildId!;
+    const sub = interaction.options.getSubcommand();
+    const contributor = userToRequester(member);
+
+    if (sub === "list") {
+      const lists = this.db.getGuildPlaylists(guildId);
+      if (lists.length === 0) {
+        await interaction.editReply({
+          embeds: [
+            this.buildBotEmbed(
+              "No Community Playlists in this server yet. Create one with `/community create` or in the web dashboard.",
+              { guildId, tone: "muted" }
+            ),
+          ],
+        });
+        return;
+      }
+      const desc = lists
+        .map(
+          (p) =>
+            `• **${p.name}** (${p.tracks.length} tracks${p.createdBy ? ` · by ${p.createdBy.username}` : ""})`
+        )
+        .join("\n");
+      const embed = new EmbedBuilder()
+        .setColor(BRAND_COLOR)
+        .setTitle(`Community Playlists • ${interaction.guild!.name}`)
+        .setDescription(desc.slice(0, 3900));
+      await interaction.editReply({ embeds: [embed] });
+      return;
+    }
+
+    const name = interaction.options.getString("name", true);
+    const findByName = (target: string) =>
+      this.db
+        .getGuildPlaylists(guildId)
+        .find((p) => p.name.trim().toLowerCase() === target.trim().toLowerCase()) ?? null;
+
+    if (sub === "create") {
+      const existing = findByName(name);
+      if (existing) {
+        throw new Error(`A Community Playlist named "${existing.name}" already exists in this server.`);
+      }
+      const created = this.db.createGuildPlaylist(guildId, name, contributor);
+      this.onGuildCommunityPlaylistsChange(guildId);
+      await this.editAndTrackReply(
+        guildId,
+        interaction,
+        `Created Community Playlist **${created.name}** for **${interaction.guild!.name}**.`
+      );
+      return;
+    }
+
+    if (sub === "savequeue") {
+      const state = this.music.serializePlayer(guildId);
+      const toSave = collectSaveableQueueTracks({
+        previous: state.previous,
+        current: state.current,
+        queue: state.queue,
+      });
+      if (toSave.length === 0) {
+        throw new Error("There are no tracks playing or queued to save.");
+      }
+      const existing = findByName(name);
+      const target = existing ?? this.db.createGuildPlaylist(guildId, name, contributor);
+      const res = this.db.addTracksToGuildPlaylist(guildId, target.id, toSave, contributor);
+      this.onGuildCommunityPlaylistsChange(guildId);
+      await this.editAndTrackReply(
+        guildId,
+        interaction,
+        `Saved **${res?.added ?? 0}** track${(res?.added ?? 0) === 1 ? "" : "s"} into Community Playlist **${target.name}**.`
+      );
+      return;
+    }
+
+    const playlist = findByName(name);
+    if (!playlist) {
+      throw new Error(`Community Playlist "${name}" was not found in this server.`);
+    }
+
+    if (sub === "view") {
+      if (playlist.tracks.length === 0) {
+        await interaction.editReply({
+          embeds: [
+            this.buildBotEmbed(`Community Playlist **${playlist.name}** is currently empty.`, {
+              guildId,
+              tone: "muted",
+            }),
+          ],
+        });
+        return;
+      }
+      const lines = playlist.tracks.slice(0, 15).map((t, i) => {
+        const who = t.addedBy ? ` · added by **${t.addedBy.username}**` : "";
+        return `**${i + 1}.** [${t.title}](${t.uri || config.dashboardUrl}) - \`${t.isStream ? "LIVE" : formatDuration(t.duration)}\`${who}`;
+      });
+      const embed = new EmbedBuilder()
+        .setColor(BRAND_COLOR)
+        .setTitle(`Community Playlist • ${playlist.name}`)
+        .setDescription(lines.join("\n").slice(0, 3900));
+      if (playlist.tracks.length > 15) {
+        embed.setFooter({ text: `And ${playlist.tracks.length - 15} more in dashboard` });
+      }
+      await interaction.editReply({ embeds: [embed] });
+      return;
+    }
+
+    if (sub === "add") {
+      const query = interaction.options.getString("query")?.trim();
+      let tracksToAdd: TrackDTO[] = [];
+      if (query) {
+        const userSource = this.db.getUserPreferences(member.id).defaultSearchSource;
+        const { tracks, playlistName } = await this.music.search(query, userSource, contributor);
+        if (tracks.length === 0) {
+          throw new Error("No matching tracks were found.");
+        }
+        tracksToAdd = playlistName ? tracks : [tracks[0]];
+      } else {
+        const player = this.music.getPlayer(guildId);
+        if (!player?.queue.current) {
+          throw new Error("Play a song first or provide a `query` to add to a Community Playlist.");
+        }
+        tracksToAdd = [trackToDTO(player.queue.current)];
+      }
+      const res = this.db.addTracksToGuildPlaylist(guildId, playlist.id, tracksToAdd, contributor);
+      this.onGuildCommunityPlaylistsChange(guildId);
+      const added = res?.added ?? 0;
+      await this.editAndTrackReply(
+        guildId,
+        interaction,
+        added === 0
+          ? `That track is already in Community Playlist **${playlist.name}**.`
+          : added === 1
+            ? `Added **${tracksToAdd[0].title}** to Community Playlist **${playlist.name}**.`
+            : `Added **${added}** tracks to Community Playlist **${playlist.name}**.`
+      );
+      return;
+    }
+
+    if (sub === "play") {
+      const vcId = this.requireSameVoice(guildId, member);
+      if (playlist.tracks.length === 0) {
+        throw new Error(`Community Playlist "${playlist.name}" is empty.`);
+      }
+      const shuffle = Boolean(interaction.options.getBoolean("shuffle"));
+      const tracks = [...playlist.tracks];
+      if (shuffle && tracks.length > 1) {
+        for (let i = tracks.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [tracks[i], tracks[j]] = [tracks[j], tracks[i]];
+        }
+      }
+      this.db.markGuildPlaylistPlayed(guildId, playlist.id);
+      const mode = this.db.getGuildSettings(guildId).defaultPlayNext ? "next" : "end";
+      const res = await this.music.enqueue(
+        guildId,
+        vcId,
+        tracks,
+        mode,
+        contributor,
+        interaction.channelId,
+        { queueName: playlist.name }
+      );
+      await this.editAndTrackReply(
+        guildId,
+        interaction,
+        `Queued **${res.added}** tracks from Community Playlist **${playlist.name}**${shuffle ? " (shuffled)" : ""}.`
+      );
+      void this.invokeController(guildId, {
+        repostIfStale: true,
+        forceChannelId: interaction.channelId,
+      });
     }
   }
 
@@ -2536,6 +3433,7 @@ export class CadenceBot {
 
     if (sub === "view") {
       const s = this.db.getGuildSettings(guildId);
+      const zonedNow = getZonedDateTime(new Date(), s.timezone);
       const accessLabel =
         s.accessRoleIds && s.accessRoleIds.length > 0
           ? s.accessRoleIds.map((id) => `<@&${id}>`).join(", ")
@@ -2543,6 +3441,7 @@ export class CadenceBot {
       const embed = new EmbedBuilder()
         .setColor(BRAND_COLOR)
         .setTitle(`Settings • ${interaction.guild!.name}`)
+        .setDescription(`Server Time: **${zonedNow.shortDateTime}** (\`${s.timezone}\`)`)
         .addFields(
           { name: "Prefix", value: `\`${s.prefix}\``, inline: true },
           { name: "Default Volume", value: `${s.defaultVolume}%`, inline: true },
@@ -2565,6 +3464,26 @@ export class CadenceBot {
             inline: true,
           },
           {
+            name: "Live Synced Lyrics",
+            value: s.liveLyricsInChat ? "Enabled" : "Disabled",
+            inline: true,
+          },
+          {
+            name: "Vote-Skip",
+            value: s.voteSkipEnabled ? `Enabled (${s.voteSkipPercent}%)` : "Disabled",
+            inline: true,
+          },
+          {
+            name: "Queue Fairness",
+            value: s.fairQueue ? "Round-Robin" : "Standard FIFO",
+            inline: true,
+          },
+          {
+            name: "Max Tracks / User",
+            value: s.maxTracksPerUser === 0 ? "Unlimited" : `${s.maxTracksPerUser}`,
+            inline: true,
+          },
+          {
             name: "Empty VC Pause",
             value: s.pauseOnEmpty
               ? s.pauseOnEmptySeconds > 0
@@ -2583,8 +3502,12 @@ export class CadenceBot {
             inline: true,
           },
           {
-            name: "Ignore Deafened",
-            value: s.ignoreDeafenedListeners ? "Yes" : "No",
+            name: "Monthly Wrapped",
+            value: s.monthlyWrappedEnabled
+              ? s.monthlyWrappedChannelId
+                ? `Enabled (<#${s.monthlyWrappedChannelId}>)`
+                : "Enabled (DM only)"
+              : "Disabled",
             inline: true,
           },
           { name: "DJ Role", value: s.djRoleId ? `<@&${s.djRoleId}>` : "None", inline: true },
@@ -2691,9 +3614,73 @@ export class CadenceBot {
           ? "Max play history per user set to **Unlimited**."
           : `Max play history per user set to **${updated.maxHistory}** tracks.`
       );
+    } else if (sub === "lyrics") {
+      const enabled = interaction.options.getBoolean("enabled", true);
+      const updated = this.db.updateGuildSettings(guildId, { liveLyricsInChat: enabled });
+      this.onLiveLyricsSettingChanged(guildId, updated.liveLyricsInChat);
+      await this.editAndTrackReply(
+        guildId,
+        interaction,
+        `Live synced lyrics in Discord chat are now **${updated.liveLyricsInChat ? "enabled" : "disabled"}**.`
+      );
+    } else if (sub === "voteskip") {
+      const enabled = interaction.options.getBoolean("enabled", true);
+      const percent = interaction.options.getInteger("percent");
+      const updated = this.db.updateGuildSettings(guildId, {
+        voteSkipEnabled: enabled,
+        ...(percent !== null ? { voteSkipPercent: percent } : {}),
+      });
+      await this.editAndTrackReply(
+        guildId,
+        interaction,
+        updated.voteSkipEnabled
+          ? `Vote-Skip is now **enabled** (**${updated.voteSkipPercent}%** of active VC listeners required).`
+          : "Vote-Skip is now **disabled**."
+      );
+    } else if (sub === "queue") {
+      const fairQueue = interaction.options.getBoolean("fair_queue");
+      const maxTracks = interaction.options.getInteger("max_tracks_per_user");
+      const updated = this.db.updateGuildSettings(guildId, {
+        ...(fairQueue !== null ? { fairQueue } : {}),
+        ...(maxTracks !== null ? { maxTracksPerUser: maxTracks } : {}),
+      });
+      await this.editAndTrackReply(
+        guildId,
+        interaction,
+        `Queue settings updated: Fair Queue is **${updated.fairQueue ? "Round-Robin" : "Standard FIFO"}**, Max Tracks/User is **${updated.maxTracksPerUser === 0 ? "Unlimited" : updated.maxTracksPerUser}**.`
+      );
+    } else if (sub === "timezone") {
+      const zone = interaction.options.getString("zone", true).trim();
+      if (!isValidTimeZone(zone)) {
+        throw new Error(
+          `Invalid IANA timezone "${zone}". Examples: \`UTC\`, \`America/New_York\`, \`Europe/London\`, \`Asia/Jakarta\`, \`Asia/Tokyo\`.`
+        );
+      }
+      const updated = this.db.updateGuildSettings(guildId, { timezone: zone });
+      const zonedNow = getZonedDateTime(new Date(), updated.timezone);
+      await this.editAndTrackReply(
+        guildId,
+        interaction,
+        `Server timezone set to **${updated.timezone}** (Current server time: **${zonedNow.shortDateTime}**).`
+      );
+    } else if (sub === "wrapped") {
+      const enabled = interaction.options.getBoolean("enabled", true);
+      const channel = interaction.options.getChannel("channel");
+      const updated = this.db.updateGuildSettings(guildId, {
+        monthlyWrappedEnabled: enabled,
+        ...(channel ? { monthlyWrappedChannelId: channel.id } : {}),
+      });
+      await this.editAndTrackReply(
+        guildId,
+        interaction,
+        updated.monthlyWrappedEnabled
+          ? `Monthly Server Wrapped is now **enabled**${updated.monthlyWrappedChannelId ? ` in <#${updated.monthlyWrappedChannelId}>` : " (set a channel to post server cards)"}.`
+          : "Monthly Server Wrapped is now **disabled**."
+      );
     } else if (sub === "reset") {
       this.db.resetGuildSettings(guildId);
       this.music.onGuildSettingsUpdated(guildId);
+      this.onLiveLyricsSettingChanged(guildId, false);
       await this.editAndTrackReply(
         guildId,
         interaction,
@@ -2790,7 +3777,13 @@ export class CadenceBot {
       );
       this.pendingSearchCache.delete(cacheKey);
       await interaction.update({
-        content: `Queued **${picked.title}** by *${picked.author}*.`,
+        content: "",
+        embeds: [
+          this.buildBotEmbed(`Queued **${picked.title}** by *${picked.author}*.`, {
+            guildId: interaction.guild.id,
+            tone: "success",
+          }),
+        ],
         components: [],
       });
       void this.invokeController(interaction.guild.id, {
@@ -2799,7 +3792,12 @@ export class CadenceBot {
       });
     } catch (error) {
       await interaction.reply({
-        content: error instanceof Error ? error.message : "Failed to queue track.",
+        embeds: [
+          this.buildBotEmbed(error instanceof Error ? error.message : "Failed to queue track.", {
+            guildId: interaction.guild.id,
+            tone: "error",
+          }),
+        ],
         flags: MessageFlags.Ephemeral,
       });
     }
@@ -2929,20 +3927,32 @@ export class CadenceBot {
       );
       this.pendingRelatedCache.delete(cacheKey);
       await interaction.update({
-        content:
-          mode === "next"
-            ? `Queued **${picked.title}** by *${picked.author}* to play next.`
-            : `Added **${picked.title}** by *${picked.author}* to the queue.`,
-        embeds: [],
+        content: "",
+        embeds: [
+          this.buildBotEmbed(
+            mode === "next"
+              ? `Queued **${picked.title}** by *${picked.author}* to play next.`
+              : `Added **${picked.title}** by *${picked.author}* to the queue.`,
+            { guildId, tone: "success" }
+          ),
+        ],
         components: [],
       });
+      if (interaction.message?.id) {
+        this.trackBotReply(guildId, interaction.channelId, interaction.message.id, 15_000);
+      }
       void this.invokeController(guildId, {
         repostIfStale: true,
         forceChannelId: interaction.channelId,
       });
     } catch (error) {
       await interaction.reply({
-        content: error instanceof Error ? error.message : "Failed to queue related track.",
+        embeds: [
+          this.buildBotEmbed(
+            error instanceof Error ? error.message : "Failed to queue related track.",
+            { guildId, tone: "error" }
+          ),
+        ],
         flags: MessageFlags.Ephemeral,
       });
     }
@@ -3017,9 +4027,14 @@ export class CadenceBot {
         const res = this.db.toggleLikedTrack(member.id, state.current);
         this.onUserPlaylistsChange(member.id);
         await interaction.reply({
-          content: res.liked
-            ? `❤️ Added **${state.current.title}** to your **Liked Music** playlist.`
-            : `💔 Removed **${state.current.title}** from your **Liked Music** playlist.`,
+          embeds: [
+            this.buildBotEmbed(
+              res.liked
+                ? `❤️ Added **${state.current.title}** to your **Liked Music** playlist.`
+                : `💔 Removed **${state.current.title}** from your **Liked Music** playlist.`,
+              { guildId, tone: res.liked ? "success" : "muted" }
+            ),
+          ],
           flags: MessageFlags.Ephemeral,
         });
         return;
@@ -3028,7 +4043,10 @@ export class CadenceBot {
       if (interaction.customId === "cadence:queue") {
         const state = this.music.serializePlayer(guildId);
         if (!state.current && state.queue.length === 0) {
-          await interaction.reply({ content: "The queue is empty.", flags: MessageFlags.Ephemeral });
+          await interaction.reply({
+            embeds: [this.buildBotEmbed("The queue is empty.", { guildId, tone: "muted" })],
+            flags: MessageFlags.Ephemeral,
+          });
           return;
         }
         const lines = state.queue
@@ -3065,7 +4083,14 @@ export class CadenceBot {
         );
         const cleanPlain = stripEnhancedLrcTags(lyrics?.plainLyrics);
         if (!lyrics || !cleanPlain) {
-          await interaction.editReply(`No lyrics found for **${state.current.title}**.`);
+          await interaction.editReply({
+            embeds: [
+              this.buildBotEmbed(`No lyrics found for **${state.current.title}**.`, {
+                guildId,
+                tone: "muted",
+              }),
+            ],
+          });
           return;
         }
         const embed = new EmbedBuilder()
@@ -3087,9 +4112,32 @@ export class CadenceBot {
         case "cadence:pause":
           await this.music.togglePause(guildId);
           break;
-        case "cadence:skip":
+        case "cadence:skip": {
+          const settings = this.db.getGuildSettings(guildId);
+          if (settings.voteSkipEnabled && !this.music.isPrivileged(guildId, member.id)) {
+            const vote = await this.music.castVoteSkip(guildId, member.id);
+            await interaction.update(this.buildNowPlayingPayload(guildId)).catch(() => {});
+            await interaction
+              .followUp({
+                embeds: [
+                  this.buildBotEmbed(
+                    vote.skipped
+                      ? `Vote-skip passed (**${vote.voters}/${vote.required}**) - skipped track.`
+                      : `You voted to skip (**${vote.voters}/${vote.required}** needed).`,
+                    { guildId, tone: vote.skipped ? "success" : "brand" }
+                  ),
+                ],
+                flags: MessageFlags.Ephemeral,
+              })
+              .catch(() => {});
+            return;
+          }
+          if (!this.music.isPrivileged(guildId, member.id)) {
+            this.requirePrivileged(guildId, member.id);
+          }
           await this.music.skip(guildId, 1);
           break;
+        }
         case "cadence:loop": {
           this.requirePrivileged(guildId, member.id);
           const current = this.music.getPlayer(guildId)?.repeatMode ?? "off";
@@ -3154,26 +4202,36 @@ export class CadenceBot {
           this.requirePrivileged(guildId, member.id);
           await interaction
             .update({
-              content: "Stopped playback and disconnected.",
-              embeds: [],
+              content: "",
+              embeds: [
+                this.buildBotEmbed("Stopped playback and disconnected.", {
+                  guildId,
+                  tone: "muted",
+                }),
+              ],
               components: [],
             })
             .catch(() => {});
           this.controllerMessages.delete(guildId);
+          if (interaction.message?.id) {
+            this.trackBotReply(guildId, interaction.channelId, interaction.message.id, 15_000);
+          }
           await this.music.stop(guildId);
           return;
       }
 
       await interaction.update(this.buildNowPlayingPayload(guildId)).catch(() => {});
     } catch (error) {
+      const errEmbed = this.buildBotEmbed(
+        error instanceof Error ? error.message : "Action failed.",
+        { guildId, tone: "error" }
+      );
       if (interaction.deferred) {
-        await interaction
-          .editReply({ content: error instanceof Error ? error.message : "Action failed." })
-          .catch(() => {});
+        await interaction.editReply({ content: "", embeds: [errEmbed] }).catch(() => {});
       } else if (!interaction.replied) {
         await interaction
           .reply({
-            content: error instanceof Error ? error.message : "Action failed.",
+            embeds: [errEmbed],
             flags: MessageFlags.Ephemeral,
           })
           .catch(() => {});
@@ -3197,8 +4255,10 @@ export class CadenceBot {
     const guildId = message.guild.id;
     const member = message.member;
 
-    const replyTracked = async (content: string) => {
-      const sent = await message.reply(content).catch(() => null);
+    const replyTracked = async (content: string, tone: "brand" | "error" = "brand") => {
+      const sent = await message
+        .reply({ embeds: [this.buildBotEmbed(content, { guildId, tone })] })
+        .catch(() => null);
       if (sent) {
         this.trackBotReply(guildId, sent.channelId, sent.id);
       }
@@ -3252,8 +4312,20 @@ export class CadenceBot {
         await replyTracked("Connected to your voice channel.");
       } else if (cmd === "skip" || cmd === "s") {
         this.requireSameVoice(guildId, member);
-        await this.music.skip(guildId, 1);
-        await replyTracked("Skipped current track.");
+        if (settings.voteSkipEnabled && !this.music.isPrivileged(guildId, member.id)) {
+          const vote = await this.music.castVoteSkip(guildId, member.id);
+          await replyTracked(
+            vote.skipped
+              ? `Vote-skip passed (**${vote.voters}/${vote.required}**) - skipped current track.`
+              : `${member.displayName} voted to skip (**${vote.voters}/${vote.required}** needed).`
+          );
+        } else {
+          if (!this.music.isPrivileged(guildId, member.id)) {
+            this.requirePrivileged(guildId, member.id);
+          }
+          await this.music.skip(guildId, 1);
+          await replyTracked("Skipped current track.");
+        }
       } else if (cmd === "skipto") {
         const pos = Number.parseInt(rest[0] || "", 10);
         if (!Number.isFinite(pos) || pos < 1) {
@@ -3456,7 +4528,12 @@ export class CadenceBot {
         }
         const cacheKey = this.createRelatedSession(guildId, member.id, state.current, related);
         const session = this.pendingRelatedCache.get(cacheKey)!;
-        await message.reply(this.buildRelatedMenuPayload(cacheKey, session));
+        const sentRelated = await message
+          .reply(this.buildRelatedMenuPayload(cacheKey, session))
+          .catch(() => null);
+        if (sentRelated) {
+          this.trackBotReply(guildId, sentRelated.channelId, sentRelated.id, 120_000);
+        }
       } else if (cmd === "np" || cmd === "nowplaying") {
         await this.invokeController(guildId, {
           repostIfStale: true,
@@ -3465,7 +4542,7 @@ export class CadenceBot {
         });
       }
     } catch (error) {
-      await replyTracked(error instanceof Error ? error.message : "Command failed.");
+      await replyTracked(error instanceof Error ? error.message : "Command failed.", "error");
     }
   }
 }

@@ -63,6 +63,7 @@ export interface UserPreferencesDTO {
   longPressMs?: number;
   screenReaderAnnouncements?: boolean;
   locale?: SupportedLocale;
+  monthlyWrappedDm?: boolean;
 }
 
 export type FilterPreset =
@@ -114,6 +115,15 @@ export interface ListenerDTO {
   id: string;
   username: string;
   avatarUrl: string | null;
+  deafened?: boolean;
+}
+
+export interface VoteSkipStateDTO {
+  enabled: boolean;
+  active: boolean;
+  voters: string[];
+  required: number;
+  thresholdPercent: number;
 }
 
 export interface PlayerStateDTO {
@@ -134,6 +144,7 @@ export interface PlayerStateDTO {
   autoplayMood: AutoplayMood;
   activeFilter: FilterPreset;
   sleepTimer?: SleepTimerDTO | null;
+  voteSkip?: VoteSkipStateDTO | null;
   current: TrackDTO | null;
   queue: TrackDTO[];
   previous: TrackDTO[];
@@ -181,7 +192,61 @@ export interface GuildSettingsDTO {
   defaultPlayNext: boolean;
   relatedPlayNext: boolean;
   maxHistory: number;
+  liveLyricsInChat: boolean;
+  voteSkipEnabled: boolean;
+  voteSkipPercent: number;
+  maxTracksPerUser: number;
+  fairQueue: boolean;
+  timezone: string;
+  monthlyWrappedEnabled: boolean;
+  monthlyWrappedChannelId: string | null;
   roles?: { id: string; name: string }[];
+  textChannels?: { id: string; name: string }[];
+}
+
+export type WrappedPeriod = "month" | "year" | "all";
+export type WrappedScope = "user" | "guild";
+
+export interface ListeningStatsTrackDTO {
+  title: string;
+  author: string;
+  identifier: string;
+  artworkUrl: string | null;
+  sourceName: string;
+  plays: number;
+  durationMs: number;
+}
+
+export interface ListeningStatsArtistDTO {
+  name: string;
+  plays: number;
+  durationMs: number;
+}
+
+export interface ListeningStatsListenerDTO {
+  userId: string;
+  username: string;
+  avatarUrl: string | null;
+  plays: number;
+  durationMs: number;
+}
+
+export interface ListeningStatsDTO {
+  scope: WrappedScope;
+  period: WrappedPeriod;
+  periodLabel: string;
+  timezone: string;
+  title: string;
+  subtitle: string;
+  totalPlays: number;
+  totalDurationMs: number;
+  uniqueTracks: number;
+  uniqueArtists: number;
+  activeDays: number;
+  peakHour: number | null;
+  topTracks: ListeningStatsTrackDTO[];
+  topArtists: ListeningStatsArtistDTO[];
+  topListeners: ListeningStatsListenerDTO[];
 }
 
 export interface PlaylistDTO {

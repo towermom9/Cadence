@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, t
 import {
   ArrowLeft,
   ArrowRight,
+  BarChart3,
   Check,
   ChevronDown,
   ChevronRight,
@@ -31,17 +32,22 @@ import { ArtistLinks } from "./ArtistLinks";
 import type { TrackMenuContext } from "./ContextMenu";
 import { PlaylistArtwork } from "./PlaylistArtwork";
 import { TrackArtwork } from "./TrackArtwork";
+import { WrappedStatsPanel } from "./WrappedStatsPanel";
 
 interface Props {
   playlists: PlaylistDTO[];
   communityPlaylists?: PlaylistDTO[];
+  guildId?: string | null;
   guildName?: string;
+  monthlyWrappedDm?: boolean;
+  onToggleMonthlyWrappedDm?: (enabled: boolean) => void;
+  onToast?: (level: "info" | "success" | "error", message: string) => void;
   playlistSort: PlaylistSortMode;
   history: HistoryEntryDTO[];
   historyTotal?: number;
   historyHasMore?: boolean;
   loadingMoreHistory?: boolean;
-  initialTab?: "playlists" | "community" | "history";
+  initialTab?: "playlists" | "community" | "wrapped" | "history";
   onCreatePlaylist: (name: string) => void;
   onCreateCommunityPlaylist?: (name: string) => void;
   onImportPlaylist: (url: string, name?: string) => void;
@@ -66,7 +72,11 @@ type HistoryDisplayItem =
 export function LibraryView({
   playlists,
   communityPlaylists = [],
+  guildId = null,
   guildName,
+  monthlyWrappedDm = false,
+  onToggleMonthlyWrappedDm,
+  onToast,
   playlistSort,
   history,
   historyTotal,
@@ -90,7 +100,7 @@ export function LibraryView({
   onPlaylistContextMenu,
 }: Props) {
   const { t } = useI18n();
-  const [tab, setTab] = useState<"playlists" | "community" | "history">(initialTab);
+  const [tab, setTab] = useState<"playlists" | "community" | "wrapped" | "history">(initialTab);
   const [newName, setNewName] = useState("");
   const [newCommunityName, setNewCommunityName] = useState("");
   const [importOpen, setImportOpen] = useState(false);
@@ -249,6 +259,18 @@ export function LibraryView({
           >
             <Users className="h-3.5 w-3.5" />
             {t("library.community")} ({communityPlaylists.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("wrapped")}
+            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-medium transition ${
+              tab === "wrapped"
+                ? "bg-white text-black"
+                : "bg-white/[0.06] text-zinc-300 hover:bg-white/12"
+            }`}
+          >
+            <BarChart3 className="h-3.5 w-3.5" />
+            Wrapped
           </button>
           <button
             type="button"
@@ -627,6 +649,17 @@ export function LibraryView({
             </div>
           )}
         </>
+      )}
+
+      {tab === "wrapped" && (
+        <WrappedStatsPanel
+          guildId={guildId}
+          guildName={guildName}
+          monthlyWrappedDm={monthlyWrappedDm}
+          onToggleMonthlyWrappedDm={(enabled) => onToggleMonthlyWrappedDm?.(enabled)}
+          onOpenArtist={onOpenArtist}
+          onToast={onToast}
+        />
       )}
 
       {tab === "history" && (
