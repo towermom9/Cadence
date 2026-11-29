@@ -76,7 +76,7 @@ interface Props {
   onStop: () => void;
   onToggleLike: (track: TrackDTO) => void;
   onOpenSaveModal: (tracks: TrackDTO[]) => void;
-  onOpenArtist: (artistName: string) => void;
+  onOpenArtist: (artistName: string, seedTrack?: TrackDTO | null) => void;
   onTrackContextMenu: (e: MouseEvent, track: TrackDTO, ctx?: TrackMenuContext) => void;
 }
 
@@ -611,7 +611,7 @@ export const PlayerBar = memo(function PlayerBar({
               <p className="truncate text-xs text-zinc-400">
                 {track ? (
                   <>
-                    <ArtistLinks author={track.author} onOpenArtist={onOpenArtist} />
+                    <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
                     <span> • {sourceLabel(track.sourceName)}</span>
                     {playerState?.autoPausedEmptyVc && playerState?.paused ? (
                       <span className="text-amber-300">

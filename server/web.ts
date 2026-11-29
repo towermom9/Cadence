@@ -770,6 +770,10 @@ export function createWebApp(
       ? (rawSource as SearchSource)
       : "auto";
     const forceRefresh = c.req.query("refresh") === "1";
+    const trackId = (c.req.query("trackId") || "").trim().slice(0, 64) || undefined;
+    const trackUri = (c.req.query("trackUri") || "").trim().slice(0, 300) || undefined;
+    const trackAuthor = (c.req.query("trackAuthor") || "").trim().slice(0, 200) || undefined;
+    const channelUrl = (c.req.query("channelUrl") || "").trim().slice(0, 200) || undefined;
 
     const requester = {
       id: session.user.id,
@@ -777,12 +781,21 @@ export function createWebApp(
       avatarUrl: session.user.avatarUrl,
     };
 
-    const cacheKey = `${name.toLowerCase()}:${sort}:${source}`;
+    const seedKey = (channelUrl || trackId || trackUri || "").toLowerCase();
+    const cacheKey = `${name.toLowerCase()}:${seedKey}:${sort}:${source}`;
 
     try {
       const profile = await artistCache.getOrCompute(
         cacheKey,
-        () => bot.music.getArtistProfile(name, requester, { sort, source }),
+        () =>
+          bot.music.getArtistProfile(name, requester, {
+            sort,
+            source,
+            trackId,
+            trackUri,
+            trackAuthor,
+            channelUrl,
+          }),
         {
           forceRefresh,
           shouldCache: (p) => p.topSongs.length > 0,

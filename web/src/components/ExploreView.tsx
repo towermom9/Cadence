@@ -29,7 +29,7 @@ interface Props {
   onSearch: (query: string, source: SearchSource) => void;
   onEnqueue: (tracks: TrackDTO[], mode: EnqueueMode, queueName?: string) => void;
   onOpenSaveModal: (tracks: TrackDTO[]) => void;
-  onOpenArtist: (artistName: string) => void;
+  onOpenArtist: (artistName: string, seedTrack?: TrackDTO | null) => void;
   onTrackContextMenu: (e: MouseEvent, track: TrackDTO, ctx?: TrackMenuContext) => void;
 }
 
@@ -278,7 +278,7 @@ export function ExploreView({
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-white">{track.title}</p>
                   <p className="truncate text-xs text-zinc-400">
-                    <ArtistLinks author={track.author} onOpenArtist={onOpenArtist} />
+                    <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
                     <span>
                       {" "}• {sourceLabel(track.sourceName)} •{" "}
                       {track.isStream ? "LIVE" : formatMs(track.duration)}

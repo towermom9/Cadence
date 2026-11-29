@@ -35,7 +35,7 @@ interface Props {
   onDeletePlaylist: (playlistId: string) => void;
   onRemoveTrack: (playlistId: string, index: number) => void;
   onReorderTracks: (playlistId: string, fromIndex: number, toIndex: number) => void;
-  onOpenArtist: (artistName: string) => void;
+  onOpenArtist: (artistName: string, seedTrack?: TrackDTO | null) => void;
   onTrackContextMenu: (e: MouseEvent, track: TrackDTO, ctx?: TrackMenuContext) => void;
 }
 
@@ -434,7 +434,7 @@ export function PlaylistDetailView({
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium text-white">{track.title}</p>
                 <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 truncate text-xs text-zinc-400">
-                  <ArtistLinks author={track.author} onOpenArtist={onOpenArtist} />
+                  <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
                   <span>• {sourceLabel(track.sourceName)}</span>
                   {playlist.isCommunity && track.addedBy && (
                     <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.07] px-2 py-0.5 text-[10px] font-medium text-zinc-200">

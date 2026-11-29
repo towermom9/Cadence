@@ -378,6 +378,8 @@ export type ArtistSortMode = "popular" | "recent";
 export interface ArtistProfileDTO {
   name: string;
   artworkUrl: string | null;
+  channelUrl?: string | null;
+  channelHandle?: string | null;
   trackCount: number;
   topSongs: TrackDTO[];
   relatedTracks: TrackDTO[];

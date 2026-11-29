@@ -3,6 +3,12 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.2.20] - 2026-11-29
+
+- Fixed Artist pages opening the wrong creator when multiple artists or channels share a name by passing the clicked song's track context (`trackId`, `trackUri`, `trackAuthor`) from every view (`ArtistLinks`, `ContextMenu`, `NowPlayingView`, `PlayerBar`, `HomeView`, `LibraryView`, `ExploreView`, `PlaylistDetailView`, `SearchResultsView`, `TopBar`, `ArtistView`) to `/api/artist`.
+- Added exact YouTube channel resolution in `MusicService.getArtistProfile` (resolving the owning YouTube channel via video oEmbed / watch metadata, parsing both modern `lockupViewModel` and classic channel grids for **Recent** uploads and **Popular** chip continuations, and falling back cleanly on multi-artist collaborations or non-YouTube sources).
+- Updated `ArtistView` to display the resolved channel's real avatar (via `/api/artwork`) and clickable `@handle` / channel link badge in the artist header.
+
 ## [0.2.19] - 2026-11-29
 
 - Added an **Autoplay Refresh** button in the Now Playing Autoplay section (`refreshAutoplay` WebSocket action) to immediately generate a fresh batch of Autoplay suggestions for the current track and mood.

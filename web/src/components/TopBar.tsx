@@ -50,7 +50,7 @@ interface Props {
   onOpenMobileMenu: () => void;
   onSearch: (query: string, source: SearchSource) => void;
   onPlayTrack: (track: TrackDTO, sourceLabel?: string) => void;
-  onOpenArtist: (artistName: string) => void;
+  onOpenArtist: (artistName: string, seedTrack?: TrackDTO | null) => void;
   onTrackContextMenu: (e: ReactMouseEvent, track: TrackDTO) => void;
   onSelectGuild: (guildId: string) => void;
   onOpenSettings: () => void;
@@ -418,9 +418,10 @@ export function TopBar({
                             <span>Song • </span>
                             <ArtistLinks
                               author={track.author}
-                              onOpenArtist={(name) => {
+                              track={track}
+                              onOpenArtist={(name, seedTrack) => {
                                 setSuggestOpen(false);
-                                onOpenArtist(name);
+                                onOpenArtist(name, seedTrack ?? track);
                               }}
                             />
                             <span> • {track.isStream ? "LIVE" : formatMs(track.duration)}</span>

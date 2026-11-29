@@ -35,7 +35,7 @@ interface Props {
   onCreatePlaylistWithTracks: (name: string, tracks: TrackDTO[], pin?: boolean) => void;
   onViewHistory: () => void;
   onClearHistory: () => void;
-  onOpenArtist: (artistName: string) => void;
+  onOpenArtist: (artistName: string, seedTrack?: TrackDTO | null) => void;
   onTrackContextMenu: (e: MouseEvent, track: TrackDTO, ctx?: TrackMenuContext) => void;
   onPlaylistContextMenu: (e: MouseEvent, playlist: PlaylistDTO) => void;
 }
@@ -536,7 +536,7 @@ export function HomeView({
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium text-white">{track.title}</p>
                     <p className="truncate text-xs text-zinc-400">
-                      <ArtistLinks author={track.author} onOpenArtist={onOpenArtist} />
+                      <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
                       <span> • {sourceLabel(track.sourceName)} • {formatMs(track.duration)}</span>
                     </p>
                   </div>
@@ -643,7 +643,7 @@ export function HomeView({
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium text-white">{track.title}</p>
                     <p className="truncate text-xs text-zinc-400">
-                      <ArtistLinks author={track.author} onOpenArtist={onOpenArtist} />
+                      <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
                       <span> • {sourceLabel(track.sourceName)} • {formatMs(track.duration)}</span>
                     </p>
                   </div>

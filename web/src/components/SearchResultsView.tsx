@@ -17,7 +17,7 @@ interface Props {
   onEnqueue: (tracks: TrackDTO[], mode: EnqueueMode, sourceLabel?: string) => void;
   onImportPlaylist: (url: string, name?: string) => void;
   onOpenSaveModal: (tracks: TrackDTO[]) => void;
-  onOpenArtist: (artistName: string) => void;
+  onOpenArtist: (artistName: string, seedTrack?: TrackDTO | null) => void;
   onTrackContextMenu: (e: MouseEvent, track: TrackDTO, ctx?: TrackMenuContext) => void;
 }
 
@@ -121,7 +121,7 @@ export function SearchResultsView({
             <div className="min-w-0 flex-1 space-y-1.5">
               <h4 className="truncate text-xl font-bold text-white">{topResult.title}</h4>
               <p className="truncate text-sm text-zinc-300">
-                <ArtistLinks author={topResult.author} onOpenArtist={onOpenArtist} />
+                <ArtistLinks author={topResult.author} track={topResult} onOpenArtist={onOpenArtist} />
                 <span>
                   {" "}• {sourceLabel(topResult.sourceName)} •{" "}
                   {topResult.isStream ? "LIVE" : formatMs(topResult.duration)}
@@ -187,7 +187,7 @@ export function SearchResultsView({
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium text-white">{track.title}</p>
                 <p className="truncate text-xs text-zinc-400">
-                  <ArtistLinks author={track.author} onOpenArtist={onOpenArtist} />
+                  <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
                   <span>
                     {" "}• {sourceLabel(track.sourceName)} •{" "}
                     {track.isStream ? "LIVE" : formatMs(track.duration)}

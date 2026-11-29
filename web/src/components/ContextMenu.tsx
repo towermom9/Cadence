@@ -65,7 +65,7 @@ interface Props {
   onFindRelated: (track: TrackDTO) => void;
   onSkip: () => void;
   onOpenSaveModal: (tracks: TrackDTO[]) => void;
-  onOpenArtist: (artistName: string) => void;
+  onOpenArtist: (artistName: string, seedTrack?: TrackDTO | null) => void;
   onViewLyrics: (track: TrackDTO) => void;
   onMoveTrack: (from: number, to: number) => void;
   onRemoveTrack: (index: number) => void;
@@ -456,7 +456,7 @@ export function ContextMenu({
               key={`${artistName}-${idx}`}
               type="button"
               onClick={() => {
-                onOpenArtist(artistName);
+                onOpenArtist(artistName, menu.track);
                 onClose();
               }}
               className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 ${rowPad}`}

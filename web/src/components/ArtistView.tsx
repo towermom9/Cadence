@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  ExternalLink,
   Flame,
   ListPlus,
   Loader2,
@@ -44,16 +45,18 @@ function formatViewCount(views: number): string {
 
 interface Props {
   artistName: string;
+  seedTrack?: TrackDTO | null;
   onBack: () => void;
   onEnqueue: (tracks: TrackDTO[], mode: EnqueueMode, sourceLabel?: string) => void;
   onStartMix: (track: TrackDTO) => void;
-  onOpenArtist: (artistName: string) => void;
+  onOpenArtist: (artistName: string, seedTrack?: TrackDTO | null) => void;
   onOpenSaveModal: (tracks: TrackDTO[]) => void;
   onTrackContextMenu: (e: MouseEvent, track: TrackDTO, ctx?: TrackMenuContext) => void;
 }
 
 export function ArtistView({
   artistName,
+  seedTrack = null,
   onBack,
   onEnqueue,
   onStartMix,
@@ -70,23 +73,30 @@ export function ArtistView({
   const [filterQuery, setFilterQuery] = useState("");
   const [sortMode, setSortMode] = useState<ArtistSortMode>("popular");
   const [source, setSource] = useState<SearchSource>("auto");
-  const lastArtistRef = useRef<string>("");
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const lastArtistKeyRef = useRef<string>("");
+
+  const seedTrackId = seedTrack?.identifier || "";
+  const seedTrackUri = seedTrack?.uri || "";
+  const seedTrackAuthor = seedTrack?.author || "";
 
   useEffect(() => {
     const clean = artistName.trim();
     if (!clean) {
-      lastArtistRef.current = "";
+      lastArtistKeyRef.current = "";
       setProfile(null);
       setLoading(false);
       setRefreshing(false);
       return;
     }
 
-    const artistChanged = lastArtistRef.current !== clean;
+    const artistKey = `${clean.toLowerCase()}::${seedTrackId}`;
+    const artistChanged = lastArtistKeyRef.current !== artistKey;
     if (artistChanged) {
-      lastArtistRef.current = clean;
+      lastArtistKeyRef.current = artistKey;
       setShowAllSongs(false);
       setFilterQuery("");
+      setAvatarFailed(false);
       setLoading(true);
       setRefreshing(false);
       setProfile(null);
@@ -103,6 +113,9 @@ export function ArtistView({
       sort: sortMode,
       source,
     });
+    if (seedTrackId) params.set("trackId", seedTrackId);
+    if (seedTrackUri) params.set("trackUri", seedTrackUri);
+    if (seedTrackAuthor) params.set("trackAuthor", seedTrackAuthor);
 
     fetch(`/api/artist?${params.toString()}`, {
       signal: controller.signal,
@@ -116,6 +129,7 @@ export function ArtistView({
       })
       .then((data) => {
         setProfile(data);
+        setAvatarFailed(false);
         setLoading(false);
         setRefreshing(false);
       })
@@ -127,7 +141,7 @@ export function ArtistView({
       });
 
     return () => controller.abort();
-  }, [artistName, sortMode, source]);
+  }, [artistName, seedTrackAuthor, seedTrackId, seedTrackUri, sortMode, source]);
 
   const handleShuffle = () => {
     if (!profile || profile.topSongs.length === 0) return;
@@ -217,11 +231,20 @@ export function ArtistView({
           <div className="mt-10 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
             <div className="flex items-end gap-5">
               <div className="hidden h-24 w-24 shrink-0 overflow-hidden rounded-full bg-[#181818] shadow-2xl ring-2 ring-white/20 sm:block">
-                <TrackArtwork
-                  track={heroTrack}
-                  className="h-full w-full"
-                  iconClassName="h-10 w-10"
-                />
+                {profile.artworkUrl && !avatarFailed ? (
+                  <img
+                    src={`/api/artwork?url=${encodeURIComponent(profile.artworkUrl)}`}
+                    alt={profile.name}
+                    onError={() => setAvatarFailed(true)}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <TrackArtwork
+                    track={heroTrack}
+                    className="h-full w-full"
+                    iconClassName="h-10 w-10"
+                  />
+                )}
               </div>
               <div className="min-w-0">
                 <p className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
@@ -230,10 +253,23 @@ export function ArtistView({
                 <h1 className="mt-1 truncate text-3xl font-bold tracking-tight text-white sm:text-5xl">
                   {profile.name}
                 </h1>
-                <p className="mt-1.5 text-sm text-zinc-300">
-                  {profile.topSongs.length}{" "}
-                  {profile.topSongs.length === 1 ? "song" : "songs"} found
-                </p>
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-zinc-300">
+                  <span>
+                    {profile.topSongs.length}{" "}
+                    {profile.topSongs.length === 1 ? "song" : "songs"} found
+                  </span>
+                  {profile.channelUrl && (
+                    <a
+                      href={profile.channelUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-medium text-zinc-100 transition hover:bg-white/20"
+                    >
+                      <span>{profile.channelHandle || "YouTube Channel"}</span>
+                      <ExternalLink className="h-3 w-3 opacity-80" />
+                    </a>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -374,7 +410,7 @@ export function ArtistView({
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-white">{track.title}</p>
                   <p className="truncate text-xs text-zinc-400">
-                    <ArtistLinks author={track.author} onOpenArtist={onOpenArtist} />
+                    <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
                     <span> • {sourceLabel(track.sourceName)}</span>
                     {track.viewCount && track.viewCount > 0 ? (
                       <span> • {formatViewCount(track.viewCount)}</span>
@@ -476,7 +512,7 @@ export function ArtistView({
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium text-white">{track.title}</p>
                   <p className="truncate text-xs text-zinc-400">
-                    <ArtistLinks author={track.author} onOpenArtist={onOpenArtist} />
+                    <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
                   </p>
                 </div>
               </div>

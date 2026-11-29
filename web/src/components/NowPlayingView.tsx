@@ -550,7 +550,7 @@ interface Props {
   onUpdatePreferences: (patch: Partial<UserPreferencesDTO>) => void;
   onFetchLyrics: (title?: string, artist?: string, duration?: number) => void;
   onOpenSaveModal: (tracks: TrackDTO[]) => void;
-  onOpenArtist: (artistName: string) => void;
+  onOpenArtist: (artistName: string, seedTrack?: TrackDTO | null) => void;
   onTrackContextMenu: (e: MouseEvent, track: TrackDTO, ctx?: TrackMenuContext) => void;
   appVersion?: string;
 }
@@ -2035,7 +2035,7 @@ export function NowPlayingView({
                   <button
                     type="button"
                     data-inline-btn="true"
-                    onClick={() => primaryArtist && onOpenArtist(primaryArtist)}
+                    onClick={() => primaryArtist && onOpenArtist(primaryArtist, current)}
                     className="flex max-w-full items-center gap-1 text-left"
                   >
                     <h2 className="truncate text-[22px] font-bold leading-tight tracking-tight text-white">
@@ -2044,7 +2044,7 @@ export function NowPlayingView({
                     <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400" />
                   </button>
                   <p className="mt-0.5 truncate text-sm text-zinc-300">
-                    <ArtistLinks author={current.author} onOpenArtist={onOpenArtist} />
+                    <ArtistLinks author={current.author} track={current} onOpenArtist={onOpenArtist} />
                     <span className="text-zinc-400"> · {sourceLabel(current.sourceName)}</span>
                   </p>
                 </div>
@@ -2715,7 +2715,7 @@ export function NowPlayingView({
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-zinc-200">{track.title}</p>
                       <p className="truncate text-xs text-zinc-400">
-                        <ArtistLinks author={track.author} onOpenArtist={onOpenArtist} />
+                        <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
                         {track.sourceName && (
                           <span className="text-zinc-500"> · {sourceLabel(track.sourceName)}</span>
                         )}
@@ -2942,7 +2942,7 @@ export function NowPlayingView({
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-semibold text-white">{current.title}</p>
                       <p className="truncate text-xs text-zinc-300">
-                        <ArtistLinks author={current.author} onOpenArtist={onOpenArtist} />
+                        <ArtistLinks author={current.author} track={current} onOpenArtist={onOpenArtist} />
                         {current.sourceName && (
                           <span className="text-zinc-400"> · {sourceLabel(current.sourceName)}</span>
                         )}
@@ -3126,7 +3126,7 @@ export function NowPlayingView({
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-white">{track.title}</p>
                       <p className="truncate text-xs text-zinc-400">
-                        <ArtistLinks author={track.author} onOpenArtist={onOpenArtist} />
+                        <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
                         {track.sourceName && (
                           <span className="text-zinc-500"> · {sourceLabel(track.sourceName)}</span>
                         )}
@@ -3455,7 +3455,7 @@ export function NowPlayingView({
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-sm font-medium text-white">{track.title}</p>
                           <p className="truncate text-xs text-zinc-400">
-                            <ArtistLinks author={track.author} onOpenArtist={onOpenArtist} />
+                            <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
                             {track.sourceName && (
                               <span className="text-zinc-500"> · {sourceLabel(track.sourceName)}</span>
                             )}
@@ -3733,7 +3733,7 @@ export function NowPlayingView({
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-sm font-medium text-white">{track.title}</p>
                             <p className="truncate text-xs text-zinc-400">
-                              <ArtistLinks author={track.author} onOpenArtist={onOpenArtist} />
+                              <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
                             </p>
                           </div>
                           <span className="shrink-0 text-xs tabular-nums text-zinc-400 group-hover:hidden">

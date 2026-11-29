@@ -1,14 +1,17 @@
 import { Fragment, memo } from "react";
 import { splitArtists } from "@shared/artists";
+import type { TrackDTO } from "@shared/types";
 
 interface Props {
   author: string;
-  onOpenArtist: (artistName: string) => void;
+  track?: TrackDTO | null;
+  onOpenArtist: (artistName: string, seedTrack?: TrackDTO | null) => void;
   className?: string;
 }
 
 export const ArtistLinks = memo(function ArtistLinks({
   author,
+  track,
   onOpenArtist,
   className = "",
 }: Props) {
@@ -27,7 +30,7 @@ export const ArtistLinks = memo(function ArtistLinks({
             data-inline-btn="true"
             onClick={(e) => {
               e.stopPropagation();
-              onOpenArtist(name);
+              onOpenArtist(name, track ?? null);
             }}
             className={`hover:text-white hover:underline ${className}`}
           >

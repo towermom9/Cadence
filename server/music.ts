@@ -288,6 +288,537 @@ export function extractYouTubeVideoRenderers(root: unknown): ParsedYouTubeVideoI
   return results;
 }
 
+const YT_BROWSER_HEADERS = {
+  "User-Agent":
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  "Accept-Language": "en-US,en;q=0.9",
+  Cookie: "CONSENT=YES+cb.20210328-17-p0.en+FX+917; SOCS=CAI",
+};
+
+/**
+ * Extracts an 11-character YouTube video ID from a track identifier or URI.
+ */
+export function extractYouTubeVideoId(
+  trackId?: string | null,
+  trackUri?: string | null
+): string | null {
+  const id = (trackId || "").trim();
+  if (YOUTUBE_ID_REGEX.test(id)) return id;
+
+  const uri = (trackUri || "").trim();
+  if (!uri) return null;
+  const patterns = [
+    /[?&]v=([A-Za-z0-9_-]{11})(?:[&#]|$)/i,
+    /youtu\.be\/([A-Za-z0-9_-]{11})(?:[?&#/]|$)/i,
+    /youtube\.com\/(?:embed|shorts|live)\/([A-Za-z0-9_-]{11})(?:[?&#/]|$)/i,
+  ];
+  for (const re of patterns) {
+    const m = uri.match(re);
+    if (m?.[1]) return m[1];
+  }
+  return null;
+}
+
+/**
+ * Normalizes and validates a YouTube channel URL to prevent SSRF and strip sub-tab suffixes.
+ */
+export function normalizeYouTubeChannelUrl(rawUrl?: string | null): string | null {
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase();
+    if (host !== "www.youtube.com" && host !== "youtube.com" && host !== "m.youtube.com") {
+      return null;
+    }
+    const cleanPath = parsed.pathname.replace(/\/+$/, "");
+    const handleMatch = cleanPath.match(/^\/(@[^/]+)/);
+    if (handleMatch) return `https://www.youtube.com/${handleMatch[1]}`;
+    const channelMatch = cleanPath.match(/^\/(channel\/UC[A-Za-z0-9_-]+)/);
+    if (channelMatch) return `https://www.youtube.com/${channelMatch[1]}`;
+    const legacyMatch = cleanPath.match(/^\/((?:c|user)\/[^/]+)/);
+    if (legacyMatch) return `https://www.youtube.com/${legacyMatch[1]}`;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Checks whether a seed track's owning YouTube channel corresponds to the artist the user clicked,
+ * preventing false attribution on multi-artist collaborations while preserving single-author channels
+ * even when display names include symbols or suffixes.
+ */
+export function shouldUseTrackChannelForArtist(opts: {
+  requestedArtist: string;
+  trackAuthor?: string | null;
+  channelAuthorName?: string | null;
+  channelUrl?: string | null;
+}): boolean {
+  const cleanRequested = cleanArtistTag(opts.requestedArtist).toLowerCase().trim();
+  if (!cleanRequested) return false;
+
+  const cleanChannel = cleanArtistTag(opts.channelAuthorName || "").toLowerCase().trim();
+  if (cleanChannel) {
+    if (cleanChannel === cleanRequested) return true;
+    if (doesTrackMatchArtist({ author: opts.channelAuthorName || "", title: "" }, cleanRequested)) {
+      return true;
+    }
+  }
+
+  const normalizedUrl = normalizeYouTubeChannelUrl(opts.channelUrl);
+  const handleMatch = normalizedUrl?.match(/\/@([^/]+)$/);
+  if (handleMatch?.[1]) {
+    const compactHandle = handleMatch[1].toLowerCase().replace(/[^a-z0-9]/g, "");
+    const compactReq = cleanRequested.replace(/[^a-z0-9]/g, "");
+    if (compactReq && compactHandle === compactReq) return true;
+  }
+
+  // If the song has a single author credit and the user clicked that exact author,
+  // the owning YouTube channel IS the creator linked to the song.
+  if (opts.trackAuthor) {
+    const parts = splitArtists(opts.trackAuthor);
+    if (parts.length <= 1) {
+      const cleanTrackAuthor = cleanArtistTag(opts.trackAuthor).toLowerCase().trim();
+      if (cleanTrackAuthor === cleanRequested) return true;
+    }
+  }
+
+  return false;
+}
+
+function parseYtInitialData(html: string): unknown | null {
+  const match =
+    html.match(/var\s+ytInitialData\s*=\s*(\{[\s\S]*?\});\s*<\/script>/) ||
+    html.match(/window\["ytInitialData"\]\s*=\s*(\{[\s\S]*?\});/);
+  if (!match?.[1]) return null;
+  try {
+    return JSON.parse(match[1]) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Extracts video entries from YouTube channel pages & Innertube browse continuations,
+ * supporting both modern lockupViewModel grids and classic videoRenderer / gridVideoRenderer layouts.
+ */
+export function extractYouTubeChannelVideos(
+  root: unknown,
+  fallbackAuthor: string
+): ParsedYouTubeVideoItem[] {
+  const results: ParsedYouTubeVideoItem[] = [];
+  const seen = new Set<string>();
+  const stack: unknown[] = [root];
+
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node || typeof node !== "object") continue;
+    if (Array.isArray(node)) {
+      for (let i = node.length - 1; i >= 0; i--) {
+        stack.push(node[i]);
+      }
+      continue;
+    }
+
+    const record = node as Record<string, unknown>;
+
+    // Modern YouTube channel grid item (lockupViewModel)
+    if (record.lockupViewModel && typeof record.lockupViewModel === "object") {
+      const lvm = record.lockupViewModel as Record<string, unknown>;
+      const videoId = typeof lvm.contentId === "string" ? lvm.contentId : "";
+      if (YOUTUBE_ID_REGEX.test(videoId) && !seen.has(videoId)) {
+        const metaVm = (lvm.metadata as Record<string, unknown> | undefined)
+          ?.lockupMetadataViewModel as Record<string, unknown> | undefined;
+        const titleObj = metaVm?.title as { content?: unknown } | undefined;
+        const title = typeof titleObj?.content === "string" ? titleObj.content.trim() : "";
+
+        // Duration from thumbnail badge overlay
+        let durationMs = 0;
+        const thumbVm = (lvm.contentImage as Record<string, unknown> | undefined)
+          ?.thumbnailViewModel as { overlays?: unknown[] } | undefined;
+        if (Array.isArray(thumbVm?.overlays)) {
+          for (const ov of thumbVm.overlays) {
+            const badges = (ov as Record<string, unknown>)?.thumbnailBottomOverlayViewModel as
+              | { badges?: unknown[] }
+              | undefined;
+            if (!Array.isArray(badges?.badges)) continue;
+            for (const b of badges.badges) {
+              const badgeVm = (b as Record<string, unknown>)?.thumbnailBadgeViewModel as
+                | { text?: unknown }
+                | undefined;
+              if (typeof badgeVm?.text === "string") {
+                const parsed = parseYouTubeDurationMs(badgeVm.text);
+                if (parsed > 0) {
+                  durationMs = parsed;
+                  break;
+                }
+              }
+            }
+            if (durationMs > 0) break;
+          }
+        }
+
+        // Views & published date from contentMetadataViewModel rows
+        let viewCount = 0;
+        let publishedText: string | undefined;
+        const contentMeta = (metaVm?.metadata as Record<string, unknown> | undefined)
+          ?.contentMetadataViewModel as { metadataRows?: unknown[] } | undefined;
+        if (Array.isArray(contentMeta?.metadataRows)) {
+          for (const row of contentMeta.metadataRows) {
+            const parts = (row as { metadataParts?: unknown[] } | undefined)?.metadataParts;
+            if (!Array.isArray(parts)) continue;
+            for (const part of parts) {
+              const p = part as {
+                text?: { content?: unknown };
+                accessibilityLabel?: unknown;
+                leadingIcon?: { name?: unknown };
+              };
+              const text = typeof p.text?.content === "string" ? p.text.content.trim() : "";
+              const a11y = typeof p.accessibilityLabel === "string" ? p.accessibilityLabel.trim() : "";
+              if (!text && !a11y) continue;
+              if (
+                !viewCount &&
+                (/\bviews?\b/i.test(text) ||
+                  /\bviews?\b/i.test(a11y) ||
+                  p.leadingIcon?.name === "PLAY_ARROW_OUTLINED")
+              ) {
+                viewCount = parseYouTubeViewCount(text || a11y);
+              } else if (
+                !publishedText &&
+                (/\bago\b|streamed|premiered/i.test(text) || /\bago\b/i.test(a11y))
+              ) {
+                publishedText = text || a11y;
+              }
+            }
+          }
+        }
+
+        if (title && durationMs > 0) {
+          seen.add(videoId);
+          results.push({
+            videoId,
+            title,
+            author: fallbackAuthor,
+            viewCount,
+            publishedText,
+            durationMs,
+          });
+        }
+      }
+      continue;
+    }
+
+    // Classic videoRenderer / gridVideoRenderer / playlistVideoRenderer
+    const classic =
+      (record.videoRenderer as Record<string, unknown> | undefined) ??
+      (record.gridVideoRenderer as Record<string, unknown> | undefined) ??
+      (record.playlistVideoRenderer as Record<string, unknown> | undefined);
+    if (classic && typeof classic === "object") {
+      const videoId = typeof classic.videoId === "string" ? classic.videoId : "";
+      const durationMs = parseYouTubeDurationMs(readYtText(classic.lengthText));
+      if (YOUTUBE_ID_REGEX.test(videoId) && !seen.has(videoId) && durationMs > 0) {
+        const title = readYtText(classic.title).trim();
+        const author =
+          (
+            readYtText(classic.ownerText) ||
+            readYtText(classic.longBylineText) ||
+            readYtText(classic.shortBylineText)
+          ).trim() || fallbackAuthor;
+        const viewCount = parseYouTubeViewCount(
+          readYtText(classic.viewCountText) || readYtText(classic.shortViewCountText)
+        );
+        const publishedText = readYtText(classic.publishedTimeText).trim() || undefined;
+        if (title) {
+          seen.add(videoId);
+          results.push({
+            videoId,
+            title,
+            author,
+            viewCount,
+            publishedText,
+            durationMs,
+          });
+        }
+      }
+      continue;
+    }
+
+    for (const val of Object.values(record)) {
+      if (val && typeof val === "object") {
+        stack.push(val);
+      }
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Finds the "Popular" sort chip continuation token on a YouTube channel Videos tab.
+ */
+export function extractChannelPopularContinuationToken(ytInitialData: unknown): string | null {
+  if (!ytInitialData || typeof ytInitialData !== "object") return null;
+  const data = ytInitialData as {
+    contents?: {
+      twoColumnBrowseResultsRenderer?: {
+        tabs?: {
+          tabRenderer?: {
+            selected?: boolean;
+            content?: {
+              richGridRenderer?: {
+                header?: {
+                  chipBarViewModel?: {
+                    chips?: {
+                      chipViewModel?: {
+                        text?: string;
+                        tapCommand?: {
+                          innertubeCommand?: {
+                            continuationCommand?: { token?: string };
+                          };
+                        };
+                      };
+                    }[];
+                  };
+                  feedFilterChipBarRenderer?: {
+                    contents?: {
+                      chipCloudChipRenderer?: {
+                        text?: unknown;
+                        navigationEndpoint?: {
+                          continuationCommand?: { token?: string };
+                        };
+                      };
+                    }[];
+                  };
+                };
+              };
+            };
+          };
+        }[];
+      };
+    };
+  };
+
+  const tabs = data.contents?.twoColumnBrowseResultsRenderer?.tabs ?? [];
+  const selectedTab = tabs.find((t) => t.tabRenderer?.selected);
+  const header = selectedTab?.tabRenderer?.content?.richGridRenderer?.header;
+  if (!header) return null;
+
+  const modernChips = header.chipBarViewModel?.chips ?? [];
+  for (const chip of modernChips) {
+    const text = chip.chipViewModel?.text ?? "";
+    if (/^popular$/i.test(text.trim())) {
+      const token = chip.chipViewModel?.tapCommand?.innertubeCommand?.continuationCommand?.token;
+      if (typeof token === "string" && token.length > 0) return token;
+    }
+  }
+
+  const legacyChips = header.feedFilterChipBarRenderer?.contents ?? [];
+  for (const chip of legacyChips) {
+    const text = readYtText(chip.chipCloudChipRenderer?.text);
+    if (/^popular$/i.test(text.trim())) {
+      const token = chip.chipCloudChipRenderer?.navigationEndpoint?.continuationCommand?.token;
+      if (typeof token === "string" && token.length > 0) return token;
+    }
+  }
+
+  return null;
+}
+
+async function resolveYouTubeVideoChannel(
+  videoId: string
+): Promise<{ authorName: string; channelUrl: string } | null> {
+  try {
+    const oembedRes = await fetch(
+      `https://www.youtube.com/oembed?url=${encodeURIComponent(
+        `https://www.youtube.com/watch?v=${videoId}`
+      )}&format=json`,
+      {
+        signal: AbortSignal.timeout(4000),
+        headers: {
+          "User-Agent": YT_BROWSER_HEADERS["User-Agent"],
+          "Accept-Language": "en-US,en;q=0.9",
+        },
+      }
+    );
+    if (oembedRes.ok) {
+      const body = (await oembedRes.json()) as {
+        author_name?: string;
+        author_url?: string;
+      };
+      const normalized = normalizeYouTubeChannelUrl(body.author_url);
+      if (normalized) {
+        return {
+          authorName: (body.author_name || "").trim(),
+          channelUrl: normalized,
+        };
+      }
+    }
+  } catch {
+    // Fall through to watch-page lookup
+  }
+
+  try {
+    const watchRes = await fetch(`https://www.youtube.com/watch?v=${videoId}&hl=en&gl=US`, {
+      signal: AbortSignal.timeout(4500),
+      headers: YT_BROWSER_HEADERS,
+    });
+    if (!watchRes.ok) return null;
+    const html = await watchRes.text();
+    const channelIdMatch = html.match(/"channelId":"(UC[A-Za-z0-9_-]{20,})"/);
+    if (!channelIdMatch?.[1]) return null;
+    const ownerMatch = html.match(/"ownerChannelName":"([^"]+)"/);
+    return {
+      authorName: ownerMatch?.[1] ?? "",
+      channelUrl: `https://www.youtube.com/channel/${channelIdMatch[1]}`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchYouTubeChannelProfile(
+  rawChannelUrl: string,
+  fallbackName: string,
+  sort: ArtistSortMode,
+  source: SearchSource,
+  requester?: RequesterInfo
+): Promise<ArtistProfileDTO | null> {
+  const baseUrl = normalizeYouTubeChannelUrl(rawChannelUrl);
+  if (!baseUrl) return null;
+
+  try {
+    const videosRes = await fetch(`${baseUrl}/videos?hl=en&gl=US`, {
+      signal: AbortSignal.timeout(5000),
+      headers: YT_BROWSER_HEADERS,
+    });
+    if (!videosRes.ok) return null;
+    const videosHtml = await videosRes.text();
+    const initialData = parseYtInitialData(videosHtml) as {
+      metadata?: {
+        channelMetadataRenderer?: {
+          title?: string;
+          vanityChannelUrl?: string;
+          channelUrl?: string;
+          avatar?: { thumbnails?: { url?: string }[] };
+        };
+      };
+    } | null;
+    if (!initialData) return null;
+
+    const meta = initialData.metadata?.channelMetadataRenderer;
+    const channelName = (meta?.title || fallbackName).trim() || fallbackName;
+    const canonicalUrl =
+      normalizeYouTubeChannelUrl(meta?.vanityChannelUrl) ??
+      normalizeYouTubeChannelUrl(meta?.channelUrl) ??
+      baseUrl;
+    const handleMatch = canonicalUrl.match(/\/(@[^/]+)$/);
+    const channelHandle = handleMatch?.[1] ?? null;
+    const rawAvatar = meta?.avatar?.thumbnails?.slice(-1)?.[0]?.url ?? null;
+    const avatarUrl = rawAvatar
+      ? rawAvatar.startsWith("//")
+        ? `https:${rawAvatar}`
+        : rawAvatar.replace(/^http:\/\//i, "https://")
+      : null;
+
+    let items: ParsedYouTubeVideoItem[] = [];
+
+    if (sort === "popular") {
+      const popularToken = extractChannelPopularContinuationToken(initialData);
+      if (popularToken) {
+        try {
+          const browseRes = await fetch("https://www.youtube.com/youtubei/v1/browse?prettyPrint=false", {
+            method: "POST",
+            signal: AbortSignal.timeout(5000),
+            headers: {
+              ...YT_BROWSER_HEADERS,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              context: {
+                client: {
+                  clientName: "WEB",
+                  clientVersion: "2.20250101.00.00",
+                  hl: "en",
+                  gl: "US",
+                },
+              },
+              continuation: popularToken,
+            }),
+          });
+          if (browseRes.ok) {
+            const browseJson = (await browseRes.json()) as unknown;
+            items = extractYouTubeChannelVideos(browseJson, channelName);
+          }
+        } catch {
+          // Fall back to initial tab videos below
+        }
+      }
+    }
+
+    if (items.length === 0) {
+      items = extractYouTubeChannelVideos(initialData, channelName);
+    }
+
+    // Auto-generated "- Topic" channels often have tracks on /featured rather than /videos
+    if (items.length === 0) {
+      try {
+        const featuredRes = await fetch(`${baseUrl}/featured?hl=en&gl=US`, {
+          signal: AbortSignal.timeout(5000),
+          headers: YT_BROWSER_HEADERS,
+        });
+        if (featuredRes.ok) {
+          const featuredData = parseYtInitialData(await featuredRes.text());
+          if (featuredData) {
+            items = extractYouTubeChannelVideos(featuredData, channelName);
+          }
+        }
+      } catch {
+        // Ignore featured fallback error
+      }
+    }
+
+    if (items.length === 0) return null;
+
+    const musicLengthItems = items.filter(
+      (v) => v.durationMs >= 20_000 && v.durationMs <= 3 * 60 * 60_000
+    );
+    const chosen = musicLengthItems.length > 0 ? musicLengthItems : items;
+
+    const topSongs: TrackDTO[] = chosen.slice(0, 60).map((item) => ({
+      encoded: "",
+      identifier: item.videoId,
+      title: item.title,
+      author: item.author || channelName,
+      duration: item.durationMs,
+      uri: `https://www.youtube.com/watch?v=${item.videoId}`,
+      artworkUrl: `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg`,
+      sourceName: source === "ytmsearch" ? "youtubemusic" : "youtube",
+      isStream: false,
+      viewCount: item.viewCount > 0 ? item.viewCount : undefined,
+      publishedText: item.publishedText,
+      requester,
+    }));
+
+    if (sort === "popular" && topSongs.some((t) => (t.viewCount ?? 0) > 0)) {
+      topSongs.sort((a, b) => (b.viewCount ?? 0) - (a.viewCount ?? 0));
+    }
+
+    return {
+      name: cleanArtistTag(channelName) || channelName,
+      artworkUrl: avatarUrl || topSongs[0]?.artworkUrl || null,
+      channelUrl: canonicalUrl,
+      channelHandle,
+      trackCount: topSongs.length,
+      topSongs,
+      relatedTracks: [],
+      sort,
+      source,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function fetchSortedYouTubeSearch(
   query: string,
   sort: ArtistSortMode
@@ -298,19 +829,11 @@ async function fetchSortedYouTubeSearch(
   try {
     const res = await fetch(url, {
       signal: AbortSignal.timeout(4500),
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        "Accept-Language": "en-US,en;q=0.9",
-      },
+      headers: YT_BROWSER_HEADERS,
     });
     if (!res.ok) return [];
-    const html = await res.text();
-    const match =
-      html.match(/var\s+ytInitialData\s*=\s*(\{[\s\S]*?\});\s*<\/script>/) ||
-      html.match(/window\["ytInitialData"\]\s*=\s*(\{[\s\S]*?\});/);
-    if (!match?.[1]) return [];
-    const data = JSON.parse(match[1]) as unknown;
+    const data = parseYtInitialData(await res.text());
+    if (!data) return [];
     return extractYouTubeVideoRenderers(data);
   } catch {
     return [];
@@ -1230,6 +1753,10 @@ export class MusicService {
     options?: {
       sort?: ArtistSortMode;
       source?: SearchSource;
+      trackId?: string;
+      trackUri?: string;
+      trackAuthor?: string;
+      channelUrl?: string;
     }
   ): Promise<ArtistProfileDTO> {
     const cleanName = cleanArtistTag(artistName);
@@ -1241,6 +1768,42 @@ export class MusicService {
     const source: SearchSource = options?.source ?? "auto";
     const currentYear = new Date().getFullYear();
     const prevYear = currentYear - 1;
+
+    // 1. Exact YouTube channel resolution from the song the user clicked (no ambiguous text guessing)
+    if (source === "auto" || source === "ytsearch" || source === "ytmsearch") {
+      let targetChannelUrl = normalizeYouTubeChannelUrl(options?.channelUrl);
+
+      if (!targetChannelUrl) {
+        const videoId = extractYouTubeVideoId(options?.trackId, options?.trackUri);
+        if (videoId) {
+          const resolved = await resolveYouTubeVideoChannel(videoId);
+          if (
+            resolved &&
+            shouldUseTrackChannelForArtist({
+              requestedArtist: cleanName,
+              trackAuthor: options?.trackAuthor,
+              channelAuthorName: resolved.authorName,
+              channelUrl: resolved.channelUrl,
+            })
+          ) {
+            targetChannelUrl = resolved.channelUrl;
+          }
+        }
+      }
+
+      if (targetChannelUrl) {
+        const channelProfile = await fetchYouTubeChannelProfile(
+          targetChannelUrl,
+          cleanName,
+          sort,
+          source,
+          requester
+        );
+        if (channelProfile && channelProfile.topSongs.length > 0) {
+          return channelProfile;
+        }
+      }
+    }
 
     const normalizeTitleKey = (title: string, duration: number) => {
       const stripped = title

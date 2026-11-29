@@ -60,7 +60,7 @@ interface Props {
   onEnqueue: (tracks: TrackDTO[], mode: EnqueueMode, sourceLabel?: string) => void;
   onLoadMoreHistory?: () => void;
   onClearHistory: () => void;
-  onOpenArtist: (artistName: string) => void;
+  onOpenArtist: (artistName: string, seedTrack?: TrackDTO | null) => void;
   onTrackContextMenu: (e: MouseEvent, track: TrackDTO, ctx?: TrackMenuContext) => void;
   onPlaylistContextMenu: (e: MouseEvent, playlist: PlaylistDTO) => void;
 }
@@ -795,6 +795,7 @@ export function LibraryView({
                                   <p className="truncate text-[11px] text-zinc-400">
                                     <ArtistLinks
                                       author={entry.track.author}
+                                      track={entry.track}
                                       onOpenArtist={onOpenArtist}
                                     />
                                     <span>
@@ -851,7 +852,7 @@ export function LibraryView({
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium text-white">{entry.track.title}</p>
                         <p className="truncate text-xs text-zinc-400">
-                          <ArtistLinks author={entry.track.author} onOpenArtist={onOpenArtist} />
+                          <ArtistLinks author={entry.track.author} track={entry.track} onOpenArtist={onOpenArtist} />
                           <span> • {sourceLabel(entry.track.sourceName)} • {formatMs(entry.track.duration)}</span>
                         </p>
                       </div>
