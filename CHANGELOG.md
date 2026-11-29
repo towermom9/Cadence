@@ -1,0 +1,174 @@
+# Changelog
+
+All notable changes to **Cadence** are documented in this file.
+This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
+
+## [0.2.15] - 2026-11-29
+
+- Fixed the **Current song** jump button flickering and disappearing after scrolling stops by switching to `IntersectionObserver`, keeping the button mounted with CSS transitions, removing `content-visibility: auto` from queue rows, and preventing viewport height resizes from re-triggering auto-scroll.
+- Updated **Save** queue (both the web Now Playing view and Discord `/playlist savequeue`) to save the entire manual queue timeline in chronological order (previous tracks, current track, and upcoming manual tracks) while excluding Autoplay recommendations and live streams.
+- Hardened Discord slash command registration so `/related` and all other commands appear reliably in Discord's `/` command picker: explicitly set Guild contexts and GuildInstall integration types on all 38 commands, run command sync independently of Lavalink initialization with retries and response verification, and clear stale guild-scoped commands on startup.
+- Added automated regression tests covering Discord command API limits, definition/handler/`/help` parity, command sync retry & stale guild cleanup (`tests/bot.test.ts`), queue saving (`tests/queue.test.ts`), and changelog-to-docs sync (`tests/changelog.test.ts`).
+- Revamped `CONTRIBUTING.md`, added `CODE_OF_CONDUCT.md`, added `CHANGELOG.md` with automated docs synchronization (`bun run sync:changelog`), updated `AGENTS.md`, and added GitHub Issue and Pull Request templates.
+
+## [0.2.14] - 2026-11-29
+
+- Replaced full-queue 1.5s `playerUpdate` WebSocket broadcasts with lightweight 4s `positionSync` heartbeats that skip React re-renders when client interpolation is already within 1.2s, and switched `broadcastGuild`, `broadcastPosition`, `broadcastToast`, and `broadcastMeta` to single-pass JSON serialization.
+- Added bounded read-through in-memory caches for SQLite guild settings and user preferences alongside WAL tuning (`PRAGMA synchronous = NORMAL`, `PRAGMA busy_timeout = 5000`).
+- Added HTTP compression (`hono/compress`, bypassing `/ws` and binary `/api/artwork`), `Cache-Control: public, max-age=31536000, immutable` for hashed Vite `/assets/*`, RAM-cached `index.html` with `mtime` revalidation, and bounded LRU/TTL caches with in-flight deduplication (`server/cache.ts`) for `/api/search/suggest`, `/api/explore`, `/api/artist`, and `/api/related`.
+- Code-split secondary views and modals via `React.lazy()` (with idle prefetch for `NowPlayingView`) and configured Rolldown vendor chunking (`vendor-react`, `vendor-icons`), shrinking the main app chunk from 604.5 kB to 149.1 kB with zero chunk warnings.
+- Memoized `TrackArtwork`, `ArtistLinks`, `Sidebar`, and `PlayerBar`, and stabilized callback props in `App.tsx`.
+
+## [0.2.13] - 2026-11-29
+
+- Added automatic scrolling to the currently playing track in the **Now Playing / Up Next** queue timeline along with a floating **Current song** jump button when scrolled away.
+- Upgraded the **Artist** view and `/api/artist` endpoint with **Popular / Recent** sorting, an audio **Source** switcher (`Auto`, `YT Music`, `YouTube`, `Spotify`, `SoundCloud`, `Deezer`), inline refresh states, and moved **Show all / Show less** to the bottom of the songs catalog.
+- Removed the Autoplay button from the bottom player bar controls, keeping Autoplay and mood filters inside the **Now Playing / Up Next** queue panel.
+- Added the Discord `/related` slash command (and `?related` / `?rel` prefix command) displaying related tracks with interactive **Play Next** / **Add to Queue** toggle buttons and a dedicated server setting (`relatedPlayNext`) configurable under **Settings -> Server** and `/settings related`.
+
+## [0.2.12] - 2026-11-29
+
+- Extended the mobile **Now Playing** hero scrim across the full viewport to prevent hard edges behind the rounded sheet during vertical drag transitions.
+
+## [0.2.11] - 2026-11-29
+
+- Extended the mobile **Now Playing** hero scrim past rounded sheet corners for cleaner visual continuity.
+
+## [0.2.10] - 2026-11-29
+
+- Smoothed GPU-driven mobile animations, fixed mobile queue drag handling, and hid desktop hover row actions on touch mobile viewports.
+
+## [0.2.9] - 2026-11-29
+
+- Switched mobile **Now Playing** morph transitions to GPU-only transforms and refined predictable halfway vs fullscreen snapping thresholds.
+
+## [0.2.8] - 2026-11-29
+
+- Kept the bottom **Up Next / Lyrics / Related** tabs visible in the mobile **Now Playing** sheet and smoothed `requestAnimationFrame` artwork morphing.
+- Upgraded GitHub Pages workflow (`pages.yml`) to `upload-pages-artifact` v4 with split build and deploy jobs.
+
+## [0.2.7] - 2026-11-26
+
+- Redesigned mobile **Now Playing** 3-state drag transitions (`collapsed`, `half`, and `full`) into a continuous 60fps morph powered by pure geometry helpers (`mobileSheet.ts`) and CSS custom properties.
+- Anchored the title, seek bar, and transport buttons 4px above the rising sheet through halfway expansion while smoothly crossfading the artwork card into a full-bleed edge-to-edge top hero backdrop.
+- Added a 68px fullscreen compact top mini-player bar with track art, title, play/pause, skip, and pull-down gesture support while preserving the **Up Next | Lyrics | Related** tabs underneath.
+
+## [0.2.6] - 2026-11-26
+
+- Centered toast notifications horizontally with even left/right gutters on mobile viewports while preserving top-right placement on desktop.
+- Updated mobile **Now Playing** sheet dragging so the title, progress bar, and playback transport controls translate smoothly up and down with the sheet between collapsed and halfway states.
+- Filled the played portion of the mobile **Now Playing** progress bar and volume slider with the active accent color across mobile WebKit/Chromium browsers.
+- Disabled native HTML5 row hold-to-drag on coarse touch pointers so holding anywhere on a queue track only opens the long-press action menu, keeping the right-side two-bar handle dedicated to reordering.
+- Made mobile swipe-to-remove trigger immediately with velocity flick support and constrained the red delete backdrop strictly to the exposed gap behind the sliding row.
+
+## [0.2.5] - 2026-11-26
+
+- Measured mobile **Now Playing** compact hero height dynamically with `ResizeObserver` so the halfway Up Next / Lyrics / Related sheet never overlaps playback controls or text.
+- Rebuilt mobile sheet dragging around 60fps direct CSS-variable transforms with velocity flick thresholds, generous handle + tab bar touch zones, live cover art/hero drag follow, top-of-list pull-down handoff, and global `overscroll-behavior-y: none` to stop accidental pull-to-refresh.
+- Replaced the single-sentinel history listener with a depth-synchronized Back button stack so Android/browser Back cleanly steps down through context menus, modals, full/half sheet states, Now Playing, and subviews.
+- Fixed desktop TopBar search dropdowns overlapping Now Playing (header `z-30` vs desktop overlay `z-20`), prevented mobile virtual keyboard resize events from dismissing open bottom action sheets, and reduced Lavalink audio buffer & volume RPC latency.
+
+## [0.2.4] - 2026-11-26
+
+- Restored the v0.2.2 halfway-expanded mobile **Now Playing** queue, lyrics, and related sheet layout while adding 3-state vertical drag-to-full-screen (collapsed, halfway hero, and full-screen drawer) plus 3-step hardware Back button unwinding.
+- Removed mini-player and artwork horizontal swipe gestures and fixed desktop grid column width containment (`min-w-0` / `max-lg:` mobile sheet scoping) so long track titles and mobile AMOLED backdrops never clip or bleed into the desktop Now Playing view.
+
+## [0.2.3] - 2026-11-26
+
+- Stabilized web and mobile volume sliders via shared debounced drag handling, optimistic client state locks, and initialized Lavalink volume tracking to eliminate stuttering and slider snap-backs.
+- Added a typeable **Long-Press Detector Delay** slider (`200ms - 1200ms`) under **Settings -> Accessibility** controlling touch hold timing on queue tracks.
+- Refined mobile **Now Playing** ergonomics: removed the top lyric pill toggle, disabled tap-to-pause/darkening/seek overlay on mobile cover art, added horizontal swipe gestures on mini-player and cover art for track skipping, and enabled full-screen sliding expansion for the **Up next**, **Lyrics**, and **Related** drawer with a compact mini-player header.
+- Hid horizontal scrollbars beneath mobile mood and filter chips, enabled mobile virtual keyboard Search/Enter submission, and wired hardware Back button navigation across modals, sheets, Now Playing, and views.
+
+## [0.2.2] - 2026-11-26
+
+- Added horizontal swipe-left or swipe-right gestures to remove tracks from Previous, Manual, and Autoplay queues on touch devices (revealing a coral-red delete backdrop).
+- Added long-press (`450ms`) gesture support on queue tracks and upgraded the mobile context menu into a YouTube Music style bottom action sheet with quick-action tiles (**Play next**, **Save to playlist**, **Share**).
+- Upgraded the mobile **Now Playing** queue drawer to smoothly slide up and down interactively via touch drag or tap, with smooth slide-up and slide-down transitions when opening or closing Now Playing on both desktop web and mobile.
+
+## [0.2.1] - 2026-11-26
+
+- Fixed **Larger Interactive Touch Targets** layout stretching on inline artist links, circular footer/transport buttons, and toggle switches.
+- Added right-click context menu support for playlist groups in **Library -> History** and unsaved playlists in **Listen again** (Play, Shuffle play, Add to queue, Save to Library, and Pin to Listen again).
+- Redesigned the mobile (`< lg`) **Now Playing** deck into a full-bleed player with horizontal quick-action pills, inline collapsible volume bar, and a swipeable/tappable expandable bottom sheet for **Up next**, **Lyrics**, and **Related** with right-aligned touch drag handles.
+
+## [0.2.0] - 2026-11-26
+
+- Reordered **Settings -> Appearance** so **Ambience Mode** appears at the top and **Advanced · Custom Colors** sits directly beneath **Background Surface**.
+- Eliminated color-wheel lag in Custom Colors with live `requestAnimationFrame` CSS variable previews, debounced preference commits, and cached dynamic favicon masks.
+- Added pinning support to playlists in **Listen again** on Home (save & pin or toggle pins right from playlist cards).
+- Added touch Pointer Events drag-and-drop and inline mobile Move Up / Move Down buttons to the **Now Playing** queue timeline.
+- Automatically hid **Keyboard shortcuts** buttons on touch phones while keeping them visible on desktop computers and tablets.
+- Updated the Accessibility icon to the Universal Access circular symbol, removed technical language-standard labels from the dashboard Language card, split the **Accessibility** and **Internationalization & Localization** documentation guides without numeronyms, and added `LOCALIZATION.md`.
+
+## [0.1.9] - 2026-11-26
+
+- Grouped playlist playback in **Listen again** on the Home dashboard so played playlists render as single playlist cards instead of individual tracks.
+- Added **Max Play History** per-server auto-pruning slider under **Settings -> Server** and `/settings maxhistory` (0 = Unlimited, up to 10,000 tracks).
+- Added configurable **Stuck-Track Recovery Timeout** (`5s - 60s`, default `20s`) under **Settings -> System**, automatic stalled-track recovery in Lavalink, and raised Lavalink audio buffers.
+- Fixed audio stuttering while dragging volume sliders with a 150ms frontend throttle and >= 120ms coalesced Lavalink volume RPC loop, plus added inline typeable numeric inputs to all sliders via `<NumericSlider />`.
+- Removed the redundant Settings shortcut inside the TopBar **Play on Server** popover and consolidated **Pause When Voice Channel is Empty** strictly inside **Settings -> Server**.
+- Added collapsible **Advanced · Custom Colors** (Accent, Canvas, Surface hex pickers + WCAG contrast check) in Appearance, a new **Accessibility** settings tab (High Contrast, Reduce Motion, 90%-130% Text Scale, Enhanced Focus Rings, 44px Touch Targets, Screen Reader Announcements, Skip Link), and **BCP 47 Internationalization & Localization** across `en`, `es`, `ja`, `id`, `de`, and `fr`.
+- Expanded isolated `bun test` coverage with translation key parity tests, WCAG/theme math tests, and mocked Discord slash-command & 4-tier RBAC tests (`tests/bot.test.ts`).
+
+## [0.1.8] - 2026-11-26
+
+- Fixed web player bar and mobile Now Playing controls remaining greyed out briefly after a track starts before Lavalink's first heartbeat arrives.
+- Expanded Discord command parity to 35 global slash commands: added `/connect`, `/replay`, `/skipto`, `/forward`, `/rewind`, `/move`, `/swap`, `/history`, `/grab`, `/speed`, `/pitch`, `/cleareffect`, plus new subcommands for `/playlist` (`view`, `remove`, `rename`, `savequeue`) and `/settings` (`autoplay`, `reset`) with matching prefix aliases.
+- Updated scrollbars in both the web dashboard and docs site to adapt dynamically to the active dark/light/AMOLED theme.
+- Fixed Cadence logo rendering on nested documentation pages, added System/Dark/Light theme switcher, optimized docs mobile layout & drawer, upgraded search to full-content indexing with highlights, refreshed FAQ, and added this full Changelog.
+
+## [0.1.7] - 2026-11-26
+
+- Moved documentation from GitHub Wiki into a unified multi-page GitHub Pages site using Cadence's layered logo assets.
+- Added live **Public Domain & Dashboard URL** configuration under **Settings -> System** (`POST /api/system/domain`) with copyable Discord OAuth2 Redirect URI.
+- Added automatic **Play on Server** switching whenever a logged-in user joins or switches voice channels in Discord.
+
+## [0.1.6] - 2026-11-26
+
+- Styled Discord empty-VC pause, resume, and disconnect announcements as Music Controller embeds.
+- Converted Server Settings to instant/debounced auto-save and redesigned the Text Command Prefix input into a clean card row.
+- Added repository links in the dashboard footer, cleaned up `.gitignore`, and expanded `AGENTS.md` and `CONTRIBUTING.md`.
+
+## [0.1.5] - 2026-11-26
+
+- Added Empty Voice Channel Auto-Pause, Auto-Resume, configurable play-on-empty duration slider (`0s - 5m`), extended Auto-Disconnect slider (`Never`, `5m - 2h`), and **Ignore Deafened Listeners** toggle.
+- Added `/playnext` (`?playnext` / `?pn`) and a server-wide **Default to Play Next** toggle.
+- Added SQLite-paginated Library History with grouped playlist runs, Queue Loop history deduplication, automatic Discord reply cleanup, drag-and-drop boundary fixes, `bun test` suite, and `.githooks/pre-commit`.
+
+## [0.1.4] - 2026-11-23
+
+- Added repository contributor and agent guidelines (`AGENTS.md`, `CONTRIBUTING.md`) and documented Empty VC automation.
+
+## [0.1.2] - 2026-11-23
+
+- Expanded queue timeline history to unlimited played tracks with full queue management.
+- Rebuilt Explore with per-platform interactive search catalogs, fallback recommendations, "View more" pagination, and right-click history entry removal.
+
+## [0.1.1] - 2026-11-23
+
+- Fixed Queue Loop wrapping past manual tracks so Autoplay tracks are ignored, added bottom queue drop zone, source labels in queue rows, and resilient artwork auto-retries.
+
+## [0.0.18 - 0.0.19] - 2026-11-23
+
+- Switched to a self-contained `cadence-lavalink` Docker image that resolves and pre-bundles the latest `youtube-plugin`, `LavaSrc`, and `LavaLyrics` JARs at build time for fast cold starts and reliable bind mounts.
+- Updated `README.md` with copy-pasteable GHCR Docker Compose templates.
+
+## [0.0.16 - 0.0.17] - 2026-11-23
+
+- Replaced DM OTP verification with 4-tier cascading Discord Role-Based Access Control (User, DJ, Admin, Server/Bot Owner).
+- Added non-interrupting drag-and-drop for the currently playing track across past and upcoming timeline positions.
+- Added GitHub Actions workflow to build and publish multi-platform GHCR images for `cadence` and `cadence-lavalink`.
+
+## [0.0.15] - 2026-11-23
+
+- Introduced the interactive Discord VC Music Controller embed, perceptual `x^1.6` volume curve with instant throttling, `/help`, `/playnow`, autocomplete suggestions, and System Debug Logs with automatic PII/token redaction.
+
+## [0.0.1 - 0.0.14] - 2026-11-21 - 2026-11-22
+
+- Built the YouTube Music inspired React 19 + Tailwind CSS v4 dashboard with real-time 60fps progress interpolation, mobile PWA shell, Listen Again pins, Daily Recommendations, Artist pages, synced ELRC/LRC lyrics click-to-seek, 7 Autoplay moods, Liked Music, playlist import/sync/sorting, dynamic logo/favicon accent themes, and AMOLED surfaces.
+- Added the 4-step Web Onboarding Wizard with live Discord Bot Token & Intent verification, YouTube playback/artwork proxy fixes, and initial Lavalink v4 YouTube plugin integration.
+
+## [0.0.0] - 2026-11-21
+
+- Initial commit: unified TypeScript, Bun, Hono, `discord.js` v14, `lavalink-client`, and `bun:sqlite` architecture paired with Dockerized Lavalink v4.

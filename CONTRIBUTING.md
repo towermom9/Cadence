@@ -1,262 +1,263 @@
 # Contributing to Cadence
 
-Thank you for your interest in contributing to **Cadence**! This guide covers the repository structure, local development workflow, backend & frontend architecture, database schema, WebSocket/REST contracts, documentation workflows, and verification standards.
+Thank you for your interest in contributing to **Cadence**! Whether you are reporting a bug, proposing a feature, translating UI copy, or submitting code, this guide sets clear expectations for how we work together so your contribution can be reviewed and merged smoothly.
+
+All participants in this project are expected to read and follow our [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ---
 
 ## Table of Contents
 
-1. [Prerequisites](#prerequisites)
-2. [Project Structure](#project-structure)
+1. [Ground Rules & Expectations](#ground-rules--expectations)
+2. [Reporting Bugs & Proposing Features](#reporting-bugs--proposing-features)
 3. [Local Development Setup](#local-development-setup)
-4. [Architecture & Core Subsystems](#architecture--core-subsystems)
-5. [Database Schema & Migrations](#database-schema--migrations)
-6. [HTTP & WebSocket Contracts](#http--websocket-contracts)
-7. [Frontend Conventions](#frontend-conventions)
-8. [GitHub Pages & GitHub Wiki](#github-pages--github-wiki)
-9. [Versioning & Commit Convention](#versioning--commit-convention)
-10. [Testing & Verification](#testing--verification)
-11. [Submitting Changes](#submitting-changes)
+4. [Project Structure & Architecture](#project-structure--architecture)
+5. [Code, UI & Accessibility Style Guide](#code-ui--accessibility-style-guide)
+6. [Testing & Verification](#testing--verification)
+7. [Git Workflow, Versioning & Changelog](#git-workflow-versioning--changelog)
+8. [Pull Request & Code Review Expectations](#pull-request--code-review-expectations)
+9. [Helpful Resources](#helpful-resources)
 
 ---
 
-## Prerequisites
+## Ground Rules & Expectations
 
-- **[Bun](https://bun.sh/)** `v1.2+` (runtime, package manager, test runner, and built-in `bun:sqlite`)
-- **[Docker](https://docs.docker.com/get-docker/)** & **Docker Compose v2+** (for running `lavalink`, `yt-cipher`, and `spotify-tokener`)
-- A **Discord Application** with a Bot Token, OAuth2 Client ID & Secret, and **Server Members Intent** + **Message Content Intent** enabled in the [Discord Developer Portal](https://discord.com/developers/applications)
+- **Be respectful and constructive:** Follow [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) in all issues, pull requests, commit messages, and community spaces.
+- **Keep changes focused:** One logical bug fix or feature per pull request. Avoid mixing unrelated refactors, formatting sweeps, or dependency bumps into feature PRs.
+- **Protect user data:** Never commit or modify files under `data/` (`data/cadence.sqlite` holds live Discord credentials, OAuth2 sessions, playlists, and guild settings). Never issue destructive `DROP TABLE` SQLite migrations; add new columns idempotently via `PRAGMA table_info(...)` + `ALTER TABLE`.
+- **Keep docs and changelog in sync:** User-facing changes must update `CHANGELOG.md` and regenerate the docs changelog (`bun run sync:changelog`). Command, permission, or settings changes must also update `README.md` and `docs/`.
+- **Verify locally before opening a PR:** Every PR must pass `bun run verify` (`typecheck`, `bun test`, and `vite build`) with exit code `0`.
 
 ---
 
-## Project Structure
+## Reporting Bugs & Proposing Features
 
-```text
-Cadence/
-├── .githooks/
-│   └── pre-commit              # Enforces package.json version bump & runs typecheck
-├── .github/workflows/
-│   ├── docker-publish.yml      # Builds & publishes cadence and cadence-lavalink to GHCR
-│   └── pages.yml               # Deploys docs/ to GitHub Pages
-├── docs/
-│   ├── index.html              # GitHub Pages landing page
-│   ├── assets/                 # Documentation CSS/JS & Cadence brand assets
-│   └── docs/                   # Guides & reference pages (getting-started, playback, commands, FAQ)
-├── lavalink/
-│   ├── Dockerfile              # Self-contained Lavalink v4 image with pre-bundled plugins
-│   ├── application.yml         # Lavalink v4, youtube-plugin, LavaSrc, and LavaLyrics config
-│   └── entrypoint.sh           # Auto-resolves latest plugin versions from maven.lavalink.dev
-├── server/
-│   ├── index.ts                # Unified process entrypoint (HTTP, WS, Discord Bot, SQLite)
-│   ├── auth.ts                 # Discord OAuth2 session & guild cache helpers
-│   ├── bot.ts                  # Discord.js client, 37 slash commands, prefix commands, VC controller
-│   ├── config.ts               # Runtime environment & SQLite app_config overlay
-│   ├── db.ts                   # bun:sqlite schema, migrations, playlists, paginated history, settings
-│   ├── logger.ts               # Ring-buffer server logger with automatic secret/PII redaction
-│   ├── lyrics.ts               # LavaLyrics & LRCLIB synced/ELRC lyrics fetcher
-│   ├── music.ts                # LavalinkManager wrapper, timeline queue, autoplay moods, filters
-│   ├── setup.ts                # 4-step web onboarding wizard API routes (/api/setup/*)
-│   ├── web.ts                  # Hono REST endpoints & static asset / SPA fallback server
-│   └── ws.ts                   # Real-time WebSocket hub (/ws)
-├── shared/
-│   ├── artists.ts              # Multi-artist collaboration parser & "- Topic" cleaner
-│   ├── i18n/                   # Internationalization & Localization catalogs (en, es, ja, id, de, fr)
-│   ├── types.ts                # Shared DTOs and WebSocket client/server message contracts
-│   └── volume.ts               # Perceptual volume curve (x^1.6) conversion
-├── tests/
-│   ├── artists.test.ts         # Artist parser & cleaner unit tests
-│   ├── bot.test.ts             # Slash command builder & 4-tier RBAC mocked Discord tests
-│   ├── db.test.ts              # Isolated SQLite persistence tests (temp DATA_DIR)
-│   ├── device.test.ts          # Tablet/desktop/mobile keyboard shortcut detection tests
-│   ├── i18n.test.ts            # Locale resolution & full translation catalog key parity tests
-│   ├── lrc.test.ts             # Synced LRC / ELRC parser unit tests
-│   ├── theme.test.ts           # Hex normalization, WCAG contrast math & preference sanitization
-│   └── volume.test.ts          # Perceptual volume curve rounding & clamping tests
-└── web/
-    ├── index.html              # SPA shell & PWA manifest links
-    ├── vite.config.ts          # Vite bundler config (injects __CADENCE_VERSION__)
-    └── src/
-        ├── App.tsx             # Root layout, I18nProvider, skip link, aria-live & hotkeys
-        ├── i18n.tsx            # React localization context synced with document.documentElement.lang
-        ├── components/         # React 19 UI views, NumericSlider, PlayerBar, SettingsView
-        ├── hooks/              # useCadenceSocket real-time state & 60fps progress interpolation
-        └── utils/              # Theme accents, custom hex/WCAG math, device detection, LRC parser
-```
+Before opening a new issue, search existing open and closed issues as well as the [Troubleshooting & FAQ](https://towermom9.github.io/Cadence/docs/reference/troubleshooting/) and [Changelog](CHANGELOG.md) to confirm your topic is not already tracked or resolved.
+
+### Reporting a Bug
+
+Use the **Bug Report** issue form (`.github/ISSUE_TEMPLATE/bug_report.yml`) and include:
+
+1. **Affected area & Cadence version** (shown in the dashboard footer, `/help`, or `package.json`).
+2. **Exact steps to reproduce** from a clean state.
+3. **Expected vs actual behavior** (screenshots or short screen recordings are very helpful for desktop/mobile UI bugs).
+4. **Environment details** (Docker Compose vs local Bun, OS, browser/device).
+5. **Redacted logs** from **Settings -> System -> Debug Logs** (strip any bot tokens, client secrets, cookies, or personal details before posting).
+
+### Proposing a Feature
+
+Use the **Feature Request** issue form (`.github/ISSUE_TEMPLATE/feature_request.yml`) and clearly describe:
+
+- **The problem or friction** you are solving, not just a single implementation detail.
+- **Proposed UX / Discord command behavior** (including how it fits Cadence's 4-tier Discord RBAC and mobile/desktop layouts).
+- **Alternatives or edge cases** you considered.
+
+For large architectural changes or new subsystems, open a feature issue first to align on design before writing extensive code.
 
 ---
 
 ## Local Development Setup
 
-1. **Install dependencies:**
+### Prerequisites
+
+- **[Bun](https://bun.sh/)** `v1.2+` (runtime, package manager, test runner, and built-in `bun:sqlite`)
+- **[Docker](https://docs.docker.com/get-docker/)** & **Docker Compose v2+** (for running `lavalink`, `yt-cipher`, and `spotify-tokener`)
+- A **Discord Application** with a Bot Token, OAuth2 Client ID & Secret, and **Server Members Intent** + **Message Content Intent** enabled in the [Discord Developer Portal](https://discord.com/developers/applications)
+
+### Setup & Build Steps
+
+1. **Fork and clone the repository:**
    ```bash
-   bun install
+   git clone https://github.com/<your-username>/Cadence.git
+   cd Cadence
    ```
 
-2. **Start the Lavalink audio stack in Docker:**
+2. **Install dependencies and enable the pre-commit hook:**
+   ```bash
+   bun install
+   git config core.hooksPath .githooks
+   ```
+
+3. **Start the Lavalink audio stack in Docker:**
    ```bash
    docker compose up -d lavalink yt-cipher spotify-tokener
    ```
 
-3. **Run the backend + Discord bot and the Vite frontend dev server:**
+4. **Run the backend + Discord bot and the Vite frontend dev server:**
    ```bash
-   # Terminal 1 - Backend & Discord bot on http://localhost:8000
+   # Terminal 1 - Backend, WebSocket hub & Discord bot on http://localhost:8000
    bun run dev
 
    # Terminal 2 - Vite HMR frontend on http://localhost:5173 (proxies /api and /ws to :8000)
    bun run dev:web
    ```
 
-4. **First-time setup:**
-   Open `http://localhost:8000` (or `http://localhost:5173`) to complete the interactive **4-Step Web Onboarding Wizard**, or copy `.env.example` to `.env` and fill in your Discord credentials. Note that `.env` values are overlaid cleanly by `server/config.ts` and persisted config lives in `data/cadence.sqlite` (`app_config`).
+5. **Complete initial Discord setup:**
+   Open `http://localhost:8000` (or `http://localhost:5173`) to complete the 4-step **Web Onboarding Wizard**, or copy `.env.example` to `.env` and fill in your credentials.
 
----
-
-## Architecture & Core Subsystems
-
-### 1. Timeline Queue & Autoplay Engine (`server/music.ts`, `NowPlayingView.tsx`)
-- Cadence models the queue as a continuous timeline:
-  - **`previous`**: Unlimited played tracks above `current` (`maxPreviousTracks: Number.MAX_SAFE_INTEGER`).
-  - **`current`**: The active track (`player.queue.current`).
-  - **`manualQueue`**: User-queued tracks in `player.queue.tracks` (`!isAutoplayTrack(t)`).
-  - **`autoplayQueue`**: Auto-generated recommendations at the tail of `player.queue.tracks` (`t.userData.isAutoplay === 1`).
-- **Enqueue Modes:**
-  - `"end"` - Appends before Autoplay suggestions (default `/play`).
-  - `"next"` - Inserts directly at index `0` of `player.queue.tracks` (`/playnext`, or `/play` when `defaultPlayNext` is enabled).
-  - `"now"` - Inserts at the front and starts playing immediately (`/playnow`).
-  - `"replace"` - Replaces the active queue (used by playlist playback).
-- **Drag-and-Drop Rules:**
-  - Manual/past/current tracks and Autoplay tracks cannot be dragged across the Autoplay boundary.
-  - Dragging `current` (`moveCurrentToQueue` / `moveCurrentToPrevious`) shifts surrounding tracks between `tracks` and `previous` in chronological order **without stopping or restarting audio playback**.
-- **Queue Loop (`repeatMode === "queue"`):**
-  - Managed via `MusicService.repeatModes` while keeping `lavalink-client`'s internal repeat mode `"off"` so `lavalink-client` does not duplicate `current` at the tail of `player.queue.tracks`.
-  - Wrapping past the last manual track loops back to the oldest track in `previous`, ignores Autoplay tracks, and sets `queueLoopWrapped` so looped tracks do not flood `play_history`.
-- **Empty Voice Channel Auto-Pause, Auto-Resume & Auto-Disconnect:**
-  - When all active human listeners leave the voice channel (optionally excluding self/server-deafened members when `ignoreDeafenedListeners` is enabled) and `pauseOnEmpty` is enabled, playback continues for `pauseOnEmptySeconds` (`0s` immediate up to `300s` / `5m`) before pausing and posting a styled status embed in Discord.
-  - If `stay247` is disabled and `emptyVcDisconnectMinutes > 0` (`5m-120m`), `scheduleEmptyVcDisconnect` leaves the voice channel after extended auto-pause.
-  - When an active listener joins, any pending countdown/disconnect timers are cancelled and playback resumes automatically only if `autoPausedByEmptyVc` was set.
-
-### 2. 4-Tier Discord Role-Based Access (`server/bot.ts`, `server/ws.ts`, `SettingsView.tsx`)
-Permissions cascade upward automatically based on the user's Discord account and guild roles:
-- **Tier 1 · User** (`accessRoleIds`, or all members when empty): Search, `/play`, `/playnext`, `/playnow`, view queue/lyrics/related, manage personal playlists/likes/pins/history, remove own queued tracks.
-- **Tier 2 · DJ** (`djRoleId`, or alone in voice channel): Skip, previous, seek, volume, loop, shuffle, autoplay, DSP filters, queue reordering/clearing/dismissing, disconnect.
-- **Tier 3 · Admin** (`adminRoleIds`, or Discord `Manage Server` / `Administrator`): **Server Settings** tab and `/settings` command.
-- **Tier 4 · Server Owner & Bot Owner**: **System Settings** tab (`/api/system/info`, `/api/system/logs` with automatic redaction).
-
-### 3. Artwork Proxy & Auto-Retry (`TrackArtwork.tsx`, `server/web.ts`)
-- `TrackArtwork` builds a prioritized fallback chain from `track.artworkUrl`, `track.uri` (extracting YouTube video IDs from `watch?v=`, `youtu.be/`, `shorts/`, `embed/`), and `track.identifier`, including `maxresdefault`, `sddefault`, `hqdefault`, `mqdefault`, `0.jpg`, and `default.jpg` both directly and via `/api/artwork`.
-- `/api/artwork` enforces an HTTPS allowlist (`ytimg.com`, `googleusercontent.com`, `scdn.co`, `spotifycdn.com`, `sndcdn.com`, `discordapp.com`, `dzcdn.net`, `mzstatic.com`, `bcbits.com`), rejects YouTube's `1097`-byte placeholder image so the client falls back cleanly, and sets a 24-hour cache header.
-- If all candidates fail due to a transient error, `TrackArtwork` retries up to 4 rounds with backoff and a `?retry=N` query parameter.
-
-### 4. Self-Contained Lavalink Image (`lavalink/`)
-- `lavalink/Dockerfile` resolves the latest `youtube-plugin` (beta/snapshot), `lavasrc-plugin`, and `lavalyrics-plugin` from `https://maven.lavalink.dev` at build time and pre-bundles the `.jar` files into `/opt/Lavalink/bundled-plugins/` and `/opt/Lavalink/plugins/` for ~7-second cold starts.
-- Keep `WEB` and `ANDROID_VR` ahead of `IOS` in `lavalink/application.yml` so YouTube searches resolve reliably.
-
----
-
-## Database Schema & Migrations
-
-Cadence uses `bun:sqlite` in WAL mode (`server/db.ts`) stored at `$DATA_DIR/cadence.sqlite`:
-
-| Table | Purpose |
-|-------|---------|
-| `app_config` | Singleton row (`id = 1`) for onboarding credentials, `dashboard_url`, `bot_prefix`, `owner_user_id` |
-| `guild_settings` | Per-server prefix, default volume, RBAC role IDs, `stay_247`, `autoplay`, `allow_duplicates`, `default_play_next`, empty-VC timers & `ignore_deafened_listeners` |
-| `user_preferences` | Per-user JSON & sort preferences (`themeAccent`, `backgroundMode`, `ambienceMode`, `artworkSeekSeconds`, etc.) |
-| `playlists` | User-owned playlists (`tracks_json`, `is_liked`, `is_pinned`, `source_url`, `last_synced_at`, `last_played_at`, `sort_order`) |
-| `pinned_tracks` | Ordered "Listen again" home shelf pins (`(user_id, track_id)`) |
-| `play_history` | User playback log (`track_json`, `played_at`, `playlist_name`) queried with `LIMIT`/`OFFSET` pagination |
-| `sessions` | Discord OAuth2 web sessions (`expires_at`) |
-
-**Migration Rule:** Add new columns lazily inside `CadenceDatabase.initSchema()` using `PRAGMA table_info(<table>)` + `ALTER TABLE ... ADD COLUMN ...` with safe defaults.
-
----
-
-## HTTP & WebSocket Contracts
-
-### Key REST Endpoints (`server/web.ts`, `server/setup.ts`)
-- `GET /api/health` - Process health, version, setup status, and Lavalink readiness
-- `GET /api/meta` - Public `AppMetaDTO` (bot status, OAuth status, Lavalink version)
-- `GET /api/setup/status`, `POST /api/setup/test-token`, `POST /api/setup/complete` - Web onboarding wizard
-- `GET /api/auth/login`, `GET /api/auth/callback`, `POST /api/auth/logout`, `GET /api/me` - Discord OAuth2 & session bootstrap
-- `POST /api/preferences` - Persist user UI preferences in SQLite + `cadence_prefs` cookie
-- `GET /api/history?limit=&offset=` - Paginated play history
-- `GET /api/recommendations`, `GET /api/explore`, `GET /api/search/suggest`, `GET /api/artist`, `GET /api/related`, `GET /api/artwork`
-- `GET /api/system/info`, `POST /api/system/domain`, `POST /api/system/timeout`, `GET /api/system/logs` - Tier 4 Owner domain/timeout configuration, diagnostics & redacted log report
-
-### Real-Time WebSocket Hub (`server/ws.ts`, `shared/types.ts`)
-- Upgrade endpoint at `/ws` authenticates via session cookie and pushes `ready`, `meta`, `preferences`, `playerState`, `playlists`, `pinnedTracks`, `historyPage`, `settings`, `lyrics`, `searchResults`, and `toast`.
-- `updateSettings` accepts `{ type: "updateSettings", guildId, settings, silent?: boolean }`: Server Settings auto-save passes `silent: true` so changes persist immediately without toast spam.
-
----
-
-## Frontend Conventions
-
-- **Theme Accent Variables & Custom Swatches (`web/src/utils/theme.ts`)**: Interactive brand colors use `--cadence-accent` and `--cadence-accent-fg` alongside `backgroundMode` (`dark`, `amoled`, `elevated`) and optional custom hex swatches (`customAccentHex`, `customBgHex`, `customSurfaceHex`) with live WCAG contrast calculation (`getContrastRatio`).
-- **Accessibility Standards (Material 3 + W3C WAI / WCAG 2.2)**:
-  - All new UI controls must support keyboard focus indicators (`:focus-visible`), semantic landmarks (`.skip-link` to `#main-content`), ARIA live track announcements, `>= 44x44px` minimum touch targets when **Larger Touch Targets** (`data-touch="large"`) is active, **High Contrast** (`data-contrast="high"`), **Reduced Motion** (`data-motion="reduced"`), and **Text Scale** (`90% - 130%`).
-  - Use `<NumericSlider />` for configuration sliders so every range input pairs smoothly with direct keyboard numeric entry.
-- **Internationalization & Localization ([LOCALIZATION.md](LOCALIZATION.md))**:
-  - Cadence follows BCP 47 (`RFC 5646`) language tags (`en`, `es`, `ja`, `id`, `de`, `fr`, plus `"auto"` browser detection) with ICU-style `{placeholder}` message catalogs in `shared/i18n/locales/`.
-  - Keep numeronyms (`i18n`, `l10n`) out of user-facing strings and UI copy, and verify full catalog parity via `bun test tests/i18n.test.ts`.
-- **Auto-Saving Server Settings (`SettingsView.tsx`)**: Switches and role pills save immediately; `Text Command Prefix` and sliders (`defaultVolume`, `maxHistory`, `pauseOnEmptySeconds`, `emptyVcDisconnectMinutes`) debounce for `350ms` via `commitServerPatch(..., { debounce: true })` and display an inline auto-save status badge in the Server header.
-- **No Em-Dashes:** Keep all UI copy, Discord embeds, and documentation free of literal em-dashes (`\u2014`); use hyphens (`-`).
-
----
-
-## GitHub Pages Documentation
-
-- **Unified Documentation Site (`docs/`):** Static dark/light/system documentation site (landing page + Guides + Commands + Changelog + FAQ) deployed automatically by `.github/workflows/pages.yml` on pushes to `main` touching `docs/**`. To enable in a fork/repo, open **Settings -> Pages** and set **Source** to **GitHub Actions**.
-
----
-
-## Versioning & Commit Convention
-
-1. **Every commit must bump `"version"` in `package.json`**:
-   - Increment the patch version (e.g., `0.1.5` -> `0.1.6`) before committing.
-   - Pushing a changed `package.json` or `lavalink/**` to `main` automatically triggers `.github/workflows/docker-publish.yml` to build and push `ghcr.io/towermom9/cadence` and `ghcr.io/towermom9/cadence-lavalink`.
-2. **Commit message format**:
-   ```text
-   v0.1.6: short imperative summary of changes
+6. **Production frontend build:**
+   ```bash
+   bun run build:web
    ```
+
+*(Windows PowerShell note)*: If `bun` or `docker` are not on your default shell `PATH`, prepend them first:
+```powershell
+$env:PATH = "$env:USERPROFILE\.bun\bin;C:\Program Files\Docker\Docker\resources\bin;$env:PATH"
+```
+
+---
+
+## Project Structure & Architecture
+
+```text
+Cadence/
+├── .github/
+│   ├── ISSUE_TEMPLATE/         # Bug report & feature request forms
+│   ├── PULL_REQUEST_TEMPLATE.md
+│   └── workflows/              # GHCR Docker builds & GitHub Pages deployment
+├── .githooks/
+│   └── pre-commit              # Enforces package.json version bump & runs typecheck
+├── CHANGELOG.md                # Single source of truth for release history
+├── CODE_OF_CONDUCT.md          # Community standards and enforcement guidelines
+├── CONTRIBUTING.md             # Contributor guide (this document)
+├── AGENTS.md                   # Engineering guardrails and invariants
+├── LOCALIZATION.md             # Translation workflow & locale catalog guide
+├── docs/                       # Static GitHub Pages documentation site
+├── lavalink/                   # Self-contained Lavalink v4 Docker image & config
+├── scripts/
+│   └── sync-changelog-docs.ts  # Generates docs/docs/reference/changelog/index.html from CHANGELOG.md
+├── server/
+│   ├── index.ts                # Unified process entrypoint (HTTP, WS, Discord Bot, SQLite)
+│   ├── auth.ts                 # Discord OAuth2 session & guild cache helpers
+│   ├── bot.ts                  # Discord.js client, 38 global slash commands, prefix commands, VC controller
+│   ├── cache.ts                # Bounded LRU/TTL cache with in-flight promise deduplication
+│   ├── config.ts               # Environment & SQLite app_config overlay
+│   ├── db.ts                   # bun:sqlite schema, idempotent migrations, read-through settings cache
+│   ├── logger.ts               # Ring-buffer logger with automatic secret/PII redaction
+│   ├── lyrics.ts               # LavaLyrics & LRCLIB synced/ELRC lyrics fetcher
+│   ├── music.ts                # LavalinkManager wrapper, timeline queue, autoplay moods, filters
+│   ├── setup.ts                # 4-step web onboarding wizard API routes (/api/setup/*)
+│   ├── web.ts                  # Hono REST endpoints, compression, caching & SPA fallback
+│   └── ws.ts                   # Real-time WebSocket hub (/ws) & lightweight positionSync
+├── shared/
+│   ├── artists.ts              # Multi-artist collaboration parser & "- Topic" cleaner
+│   ├── i18n/                   # Localization catalogs (en, es, ja, id, de, fr)
+│   ├── queue.ts                # Shared manual queue timeline collection helpers
+│   ├── types.ts                # Shared DTOs & WebSocket contracts
+│   └── volume.ts               # Perceptual volume curve (x^1.6)
+├── tests/                      # Isolated bun test unit & mocked Discord suites
+└── web/                        # React 19 + Tailwind CSS v4 + Vite 8 frontend
+```
+
+### Core Architectural Guardrails
+
+- **Timeline Queue & Autoplay Separation:** Queue sections are strictly ordered as `previous` -> `current` -> `manualQueue` -> `autoplayQueue`. Never allow dragging tracks across the Autoplay boundary, keep Queue Loop ignoring Autoplay tracks, and use `collectSaveableQueueTracks()` (`shared/queue.ts`) when saving the queue so previous + current + upcoming manual tracks are saved without Autoplay or live streams.
+- **4-Tier Cascading Discord RBAC:** Tier 1 User (`accessRoleIds`), Tier 2 DJ (`djRoleId` or alone in VC), Tier 3 Admin (`adminRoleIds` / `ManageGuild` / `Administrator`), Tier 4 Server Owner & Bot Owner. Never reintroduce DM OTP flows.
+- **Global Slash Commands Only:** Keep all 38 commands synced globally via `CadenceBot.buildSlashCommandDefinitions()` with explicit Guild contexts/integration types, and never register duplicate guild-scoped copies.
+- **Perceptual Volume & Resilient Audio:** Always convert UI volume (`0-100%`) via `uiVolumeToLavalink()` (`shared/volume.ts`), keep `WEB` and `ANDROID_VR` ahead of `IOS` in `lavalink/application.yml`, and preserve lightweight `positionSync` WebSocket heartbeats.
+
+---
+
+## Code, UI & Accessibility Style Guide
+
+- **TypeScript Strictness:** Keep both `tsconfig.server.json` and `tsconfig.web.json` error-free (`bun run typecheck`). Reuse shared helpers in `shared/` and `web/src/utils/` before creating new utilities.
+- **No Literal Em-Dashes:** Do not use literal em-dashes (`\u2014`) in UI copy, Discord embeds, comments, or documentation; use standard hyphens (`-`).
+- **Theme Tokens & Surfaces:** Style interactive accents with CSS custom properties (`--cadence-accent`, `--cadence-accent-fg`) so all 9 presets, custom hex swatches, and `amoled` / `dark` / `elevated` surfaces stay WCAG contrast-checked.
+- **Accessibility (Material 3 + WCAG 2.2):** Preserve keyboard focus indicators (`:focus-visible`), semantic landmarks (`.skip-link` to `#main-content`), ARIA live announcements, `>= 44x44px` touch targets under `data-touch="large"`, High Contrast (`data-contrast="high"`), Reduced Motion (`data-motion="reduced"`), and `90%-130%` text scaling. Use `<NumericSlider />` for settings sliders.
+- **Localization ([LOCALIZATION.md](LOCALIZATION.md)):** Keep all locales in `shared/i18n/locales/` (`en`, `es`, `ja`, `id`, `de`, `fr`) synchronized with English keys (verified by `tests/i18n.test.ts`). Do not expose technical numeronyms (`i18n`, `l10n`) or `BCP 47` badges in user-facing copy.
+- **Code Splitting & Performance:** Lazy-load secondary screens/modals in `web/src/App.tsx` and keep hot list components memoized.
 
 ---
 
 ## Testing & Verification
 
-1. **Typecheck, Unit Tests & Production Build (Mandatory)**:
-   ```bash
-   bun run verify
-   ```
-   Or run each step individually:
-   ```bash
-   bun run typecheck
-   bun test
-   bun run build:web
-   ```
-2. **Pre-Commit Hook**:
-   Enable the repository hook once after cloning:
-   ```bash
-   git config core.hooksPath .githooks
-   ```
-3. **Database Isolation in Tests**:
-   - **Never** run tests against `data/cadence.sqlite`.
-   - Always create a temporary directory and set `process.env.DATA_DIR` before importing `server/db.ts`:
-     ```ts
-     import { mkdtempSync, rmSync } from "node:fs";
-     import { tmpdir } from "node:os";
-     import { join } from "node:path";
+Run the full verification pipeline before every commit or pull request:
 
-     const tempDir = mkdtempSync(join(tmpdir(), "cadence-test-"));
-     process.env.DATA_DIR = tempDir;
-     const { CadenceDatabase } = await import("./server/db");
-     ```
+```bash
+bun run verify
+```
+
+This runs all three mandatory checks and must exit with code `0`:
+
+| Command | What it verifies |
+|---------|------------------|
+| `bun run typecheck` | TypeScript strict checking for both `server/` (`tsconfig.server.json`) and `web/` (`tsconfig.web.json`) |
+| `bun test` | All unit, SQLite, Discord slash-command/RBAC, queue, cache, theme, localization, mobile-sheet, and changelog-sync tests |
+| `bun run build:web` | Production Vite 8 / Rolldown bundle build (zero chunk warnings or missing imports) |
+| `bun run sync:changelog` | Regenerates `docs/docs/reference/changelog/index.html` from `CHANGELOG.md` |
+
+### SQLite Test Isolation Rule
+
+**Never** run tests against `data/cadence.sqlite`. Any test that instantiates `CadenceDatabase` must point `process.env.DATA_DIR` to a temporary directory before importing `server/db.ts`, and delete that temp directory on exit:
+
+```ts
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const tempDir = mkdtempSync(join(tmpdir(), "cadence-test-"));
+process.env.DATA_DIR = tempDir;
+const { CadenceDatabase } = await import("../server/db");
+```
 
 ---
 
-## Submitting Changes
+## Git Workflow, Versioning & Changelog
 
-1. Fork the repository and create a feature branch from `main`.
-2. Implement your changes following the guardrails in [AGENTS.md](AGENTS.md).
-3. Update `README.md` and `docs/` if user-facing behavior or configuration changed.
-4. Bump `"version"` in `package.json`.
-5. Verify `bun run verify` passes cleanly with exit code `0`.
-6. Open a Pull Request with a clear summary and screenshots for any UI changes.
+### Branching Convention
+
+Create a descriptive branch from the latest `main` for every change:
+
+- `feat/<short-topic>` - New features or Discord commands (e.g. `feat/related-command`)
+- `fix/<short-topic>` - Bug fixes (e.g. `fix/queue-save-history`)
+- `perf/<short-topic>` - Performance improvements (e.g. `perf/ws-position-sync`)
+- `docs/<short-topic>` - Documentation or localization updates (e.g. `docs/contributing-guide`)
+
+### Versioning & Commit Formatting
+
+1. **Bump `"version"` in `package.json` on every commit/release** (enforced by `.githooks/pre-commit`).
+2. **Format commits clearly:**
+   ```text
+   v0.2.15: short imperative summary of changes
+   ```
+   Keep the subject line concise, imperative, and focused on *what* changed and *why*.
+
+### Changelog Single Source of Truth
+
+`CHANGELOG.md` is the **single source of truth** for Cadence's release history:
+
+1. Add a new `## [x.y.z] - YYYY-MM-DD` section at the top of `CHANGELOG.md` describing user-facing fixes, features, and improvements.
+2. Run:
+   ```bash
+   bun run sync:changelog
+   ```
+   This regenerates `docs/docs/reference/changelog/index.html` directly from `CHANGELOG.md`.
+3. Never hand-edit `docs/docs/reference/changelog/index.html` directly - `tests/changelog.test.ts` automatically verifies that `CHANGELOG.md` matches the current `package.json` version and that `docs/docs/reference/changelog/index.html` stays strictly in sync with `CHANGELOG.md`.
+
+---
+
+## Pull Request & Code Review Expectations
+
+### Opening a Well-Formed Pull Request
+
+1. Rebase or merge the latest `main` into your branch to avoid conflicts.
+2. Fill out the entire [Pull Request template](.github/PULL_REQUEST_TEMPLATE.md), including `Closes #<issue>` when applicable.
+3. Attach **before/after screenshots or short screen recordings** for any desktop or mobile UI change.
+4. Keep diffs clean and minimal - double-check `git status` and `git diff --stat` to ensure no `data/` files or stray edits are staged.
+5. Confirm `bun run verify` passes locally with exit code `0`.
+
+### What to Expect During Review
+
+- Maintainers review PRs for correctness, edge cases (especially mobile touch ergonomics, Lavalink async events, and 4-tier RBAC), test coverage, and adherence to [AGENTS.md](AGENTS.md).
+- Feedback is meant to be collaborative and direct - please respond to review comments, push follow-up commits cleanly, and re-run `bun run verify` after addressing feedback.
+- Small, well-tested PRs with clear descriptions and screenshots get reviewed and merged fastest.
+
+---
+
+## Helpful Resources
+
+- [Code of Conduct](CODE_OF_CONDUCT.md) - Community behavior standards and reporting process
+- [Changelog](CHANGELOG.md) - Full release history (`v0.0.0` through latest)
+- [Agent & Engineering Guardrails](AGENTS.md) - Technical invariants and regression checklist
+- [Localization Guide](LOCALIZATION.md) - Adding or updating dashboard translations
+- [Cadence Documentation Site](https://towermom9.github.io/Cadence/) - User guides, commands, and troubleshooting FAQ

@@ -1,0 +1,94 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in Cadence
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report an issue! Please check existing issues first and fill out the details below so we can reproduce and fix the bug quickly.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      description: Which part of Cadence does this bug affect?
+      options:
+        - Web Dashboard (Desktop)
+        - Web Dashboard (Mobile / PWA)
+        - Discord Bot / Slash Commands
+        - Audio Playback / Lavalink
+        - Authentication / Permissions (RBAC)
+        - Docker / Self-Hosting / Setup Wizard
+        - Documentation / Localization
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Cadence Version
+      description: Found in the web dashboard footer, `/help`, or `package.json` (e.g. `0.2.15`).
+      placeholder: "0.2.15"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the Bug
+      description: A clear and concise description of what happened.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Exact steps to trigger the issue.
+      placeholder: |
+        1. Join a voice channel and run `/play ...`
+        2. Open the Now Playing queue on mobile
+        3. Scroll down and tap ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs Actual Behavior
+      description: What did you expect to happen, and what happened instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, browser/device, and deployment method (Docker Compose vs local Bun).
+      placeholder: |
+        - Deployment: Docker Compose / Local Bun
+        - OS: Windows 11 / Ubuntu 24.04 / iOS 18 / Android 15
+        - Browser / Client: Chrome / Firefox / Safari / Discord Desktop
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or Screenshots
+      description: Paste redacted logs from Settings -> System -> Debug Logs or attach screenshots. Never paste bot tokens, client secrets, or session cookies.
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-submission Checklist
+      options:
+        - label: I searched existing open and closed issues to make sure this is not a duplicate.
+          required: true
+        - label: I removed any tokens, secrets, cookies, or personal data from logs/screenshots.
+          required: true

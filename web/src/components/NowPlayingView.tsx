@@ -41,6 +41,7 @@ import {
   X,
 } from "lucide-react";
 import { splitArtists } from "@shared/artists";
+import { collectSaveableQueueTracks } from "@shared/queue";
 import type {
   AutoplayMood,
   EnqueueMode,
@@ -725,24 +726,8 @@ export function NowPlayingView({
   );
 
   const currentTrackKey = current ? `${current.identifier}::${current.encoded}` : null;
-
-  const checkCurrentTrackVisibility = useCallback(() => {
-    const container = queueScrollRef.current;
-    const rowEl = currentTrackRowRef.current;
-    if (!container || !rowEl) {
-      setCurrentTrackOutOfView(false);
-      return;
-    }
-    const containerRect = container.getBoundingClientRect();
-    const rowRect = rowEl.getBoundingClientRect();
-    if (containerRect.height <= 0 || rowRect.height <= 0) {
-      setCurrentTrackOutOfView(false);
-      return;
-    }
-    const isVisible =
-      rowRect.bottom > containerRect.top + 8 && rowRect.top < containerRect.bottom - 8;
-    setCurrentTrackOutOfView((prev) => (prev === !isVisible ? prev : !isVisible));
-  }, []);
+  const isDesktopViewport = rootSize.width >= 1024;
+  const wasQueueVisibleRef = useRef(false);
 
   const scrollCurrentTrackIntoView = useCallback((behavior: ScrollBehavior = "smooth") => {
     const container = queueScrollRef.current;
@@ -762,17 +747,69 @@ export function NowPlayingView({
     setCurrentTrackOutOfView(false);
   }, []);
 
+  // Observe current track visibility via IntersectionObserver to avoid scroll-stop flicker
   useEffect(() => {
-    if (activeTab !== "upnext" || !mobileQueueReady || !currentTrackKey) {
+    const queueVisible =
+      activeTab === "upnext" &&
+      mobileQueueReady &&
+      Boolean(currentTrackKey) &&
+      (isDesktopViewport || isSheetOpen);
+
+    if (!queueVisible) {
       setCurrentTrackOutOfView(false);
       return;
     }
-    const isDesktop = rootSize.width >= 1024;
-    if (!isDesktop && !isSheetOpen) return;
+
+    const container = queueScrollRef.current;
+    const rowEl = currentTrackRowRef.current;
+    if (!container || !rowEl) {
+      setCurrentTrackOutOfView(false);
+      return;
+    }
+
+    if (typeof IntersectionObserver !== "function") {
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[entries.length - 1];
+        if (!entry) return;
+        const outOfView = !entry.isIntersecting;
+        setCurrentTrackOutOfView((prev) => (prev === outOfView ? prev : outOfView));
+      },
+      {
+        root: container,
+        threshold: 0.1,
+      }
+    );
+
+    observer.observe(rowEl);
+    return () => observer.disconnect();
+  }, [activeTab, currentTrackKey, isDesktopViewport, isSheetOpen, mobileQueueReady]);
+
+  useEffect(() => {
+    const queueVisible =
+      activeTab === "upnext" &&
+      mobileQueueReady &&
+      Boolean(currentTrackKey) &&
+      (isDesktopViewport || isSheetOpen);
+
+    if (!queueVisible) {
+      wasQueueVisibleRef.current = false;
+      return;
+    }
     if (touchDragSourceRef.current) return;
 
+    const justBecameVisible = !wasQueueVisibleRef.current;
     const prevKey = lastAutoScrolledTrackKeyRef.current;
-    const behavior: ScrollBehavior = prevKey !== null && prevKey !== currentTrackKey ? "smooth" : "auto";
+    const trackChanged = prevKey !== currentTrackKey;
+    wasQueueVisibleRef.current = true;
+
+    if (!justBecameVisible && !trackChanged) return;
+
+    const behavior: ScrollBehavior =
+      !justBecameVisible && prevKey !== null && trackChanged ? "smooth" : "auto";
     lastAutoScrolledTrackKeyRef.current = currentTrackKey;
 
     const rafId = window.requestAnimationFrame(() => {
@@ -782,9 +819,9 @@ export function NowPlayingView({
   }, [
     activeTab,
     currentTrackKey,
+    isDesktopViewport,
     isSheetOpen,
     mobileQueueReady,
-    rootSize.width,
     scrollCurrentTrackIntoView,
   ]);
 
@@ -1203,14 +1240,15 @@ export function NowPlayingView({
     }
   }, [activeTab, activeRelatedTrack, loadRelated, relatedCache]);
 
-  const tracksToSave: TrackDTO[] = useMemo(() => {
-    const items: TrackDTO[] = [];
-    if (current && !current.isStream) items.push(current);
-    for (const track of queue) {
-      if (!track.isStream) items.push(track);
-    }
-    return items;
-  }, [current, queue]);
+  const tracksToSave: TrackDTO[] = useMemo(
+    () =>
+      collectSaveableQueueTracks({
+        previous: playerState?.previous ?? [],
+        current,
+        queue,
+      }),
+    [playerState?.previous, current, queue]
+  );
 
   const relatedTracks = activeRelatedTrack ? relatedCache[activeRelatedTrack.identifier] ?? [] : [];
   const duration = current?.duration || 0;
@@ -2453,7 +2491,6 @@ export function NowPlayingView({
             <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
             <div
               ref={queueScrollRef}
-              onScroll={checkCurrentTrackVisibility}
               onTouchStart={handleListTouchStart}
               onTouchMove={handleListTouchMove}
               onTouchEnd={handleListTouchEnd}
@@ -2484,7 +2521,7 @@ export function NowPlayingView({
                     longPressMs={longPressMs}
                     onSwipeRemove={() => onRemovePreviousTrack(prevIndex)}
                     onLongPress={(x, y) => openTrackMenuAt(x, y, track, { previousIndex: prevIndex })}
-                    className="cv-row rounded-lg"
+                    className="rounded-lg"
                   >
                   <div
                     data-timeline-row="true"
@@ -2902,7 +2939,7 @@ export function NowPlayingView({
                     longPressMs={longPressMs}
                     onSwipeRemove={() => onRemoveTrack(queueIndex)}
                     onLongPress={(x, y) => openTrackMenuAt(x, y, track, { queueIndex })}
-                    className="cv-row rounded-lg"
+                    className="rounded-lg"
                   >
                   <div
                     data-timeline-row="true"
@@ -3217,7 +3254,7 @@ export function NowPlayingView({
                         longPressMs={longPressMs}
                         onSwipeRemove={() => onRemoveTrack(queueIndex)}
                         onLongPress={(x, y) => openTrackMenuAt(x, y, track, { queueIndex })}
-                        className="cv-row rounded-lg"
+                        className="rounded-lg"
                       >
                       <div
                         data-timeline-row="true"
@@ -3386,12 +3423,24 @@ export function NowPlayingView({
                 </>
               )}
             </div>
-            {current && currentTrackOutOfView && !dragSource && (
-              <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
+            {current && (
+              <div
+                aria-hidden={!currentTrackOutOfView || Boolean(dragSource)}
+                className={`pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center transition-all duration-150 ${
+                  currentTrackOutOfView && !dragSource
+                    ? "translate-y-0 opacity-100"
+                    : "translate-y-2 opacity-0"
+                }`}
+              >
                 <button
                   type="button"
+                  tabIndex={currentTrackOutOfView && !dragSource ? 0 : -1}
                   onClick={() => scrollCurrentTrackIntoView("smooth")}
-                  className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/80 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur-md transition hover:bg-black/95"
+                  className={`inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/85 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur-md transition hover:bg-black/95 ${
+                    currentTrackOutOfView && !dragSource
+                      ? "pointer-events-auto"
+                      : "pointer-events-none"
+                  }`}
                 >
                   <Volume2 className="h-3.5 w-3.5" style={{ color: "var(--cadence-accent)" }} />
                   <span>Current song</span>

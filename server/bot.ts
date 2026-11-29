@@ -2,6 +2,7 @@ import pkg from "../package.json";
 import {
   ActionRowBuilder,
   ActivityType,
+  ApplicationIntegrationType,
   type AutocompleteInteraction,
   ButtonBuilder,
   ButtonStyle,
@@ -10,6 +11,7 @@ import {
   EmbedBuilder,
   Events,
   GatewayIntentBits,
+  InteractionContextType,
   type MessageActionRowComponentBuilder,
   MessageFlags,
   PermissionsBitField,
@@ -22,6 +24,7 @@ import {
   type Message,
   type StringSelectMenuInteraction,
 } from "discord.js";
+import { collectSaveableQueueTracks } from "@shared/queue";
 import type {
   AppMetaDTO,
   FilterPreset,
@@ -562,17 +565,15 @@ export class CadenceBot {
         status: "online",
       });
 
-      try {
-        await this.music.init(readyClient.user.id, readyClient.user.username);
-      } catch (error) {
-        console.error("[Lavalink] Failed to initialize manager:", error);
-      }
-
-      try {
-        await this.registerSlashCommands();
-      } catch (error) {
-        console.error("[Bot] Failed to register slash commands:", error);
-      }
+      // Run slash command sync immediately and independently of Lavalink initialization
+      await Promise.all([
+        this.registerSlashCommands().catch((error) => {
+          console.error("[Bot] Failed to register slash commands:", error);
+        }),
+        this.music.init(readyClient.user.id, readyClient.user.username).catch((error) => {
+          console.error("[Lavalink] Failed to initialize manager:", error);
+        }),
+      ]);
     });
 
     this.client.on(Events.VoiceStateUpdate, (oldState, newState) => {
@@ -641,7 +642,7 @@ export class CadenceBot {
   }
 
   static buildSlashCommandDefinitions() {
-    return [
+    const builders = [
       new SlashCommandBuilder()
         .setName("play")
         .setDescription("Play a song or playlist from YouTube, Spotify, Deezer, SoundCloud, or URL")
@@ -1020,22 +1021,74 @@ export class CadenceBot {
       new SlashCommandBuilder().setName("help").setDescription("Show all Cadence music commands and controls"),
       new SlashCommandBuilder().setName("ping").setDescription("Check bot and Lavalink latency"),
     ];
+
+    return builders.map((builder) =>
+      builder
+        .setContexts(InteractionContextType.Guild)
+        .setIntegrationTypes(ApplicationIntegrationType.GuildInstall)
+    );
   }
 
-  private async registerSlashCommands(): Promise<void> {
-    if (!this.client.application) return;
+  async registerSlashCommands(maxAttempts = 3, retryDelayMs = 1500): Promise<string[]> {
+    if (!this.client.application) {
+      return [];
+    }
 
     const builders = CadenceBot.buildSlashCommandDefinitions();
+    const payload = builders.map((b) => b.toJSON());
+    const expectedNames = payload.map((cmd) => cmd.name);
 
-    try {
-      const payload = builders.map((b) => b.toJSON());
-      await this.client.application.commands.set(payload);
-      console.log(
-        `[Bot] Synced ${builders.length} global slash commands: ${builders.map((b) => `/${b.name}`).join(", ")}`
-      );
-    } catch (error) {
-      console.error("[Bot] Failed to sync global slash commands:", error);
-      throw error;
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= Math.max(1, maxAttempts); attempt++) {
+      try {
+        const registered = await this.client.application.commands.set(payload);
+        const registeredNames = registered
+          ? [...registered.values()].map((cmd) => cmd.name)
+          : expectedNames;
+        const missing = expectedNames.filter((name) => !registeredNames.includes(name));
+        if (missing.length > 0) {
+          throw new Error(
+            `Discord command sync response missing commands: ${missing.map((n) => `/${n}`).join(", ")}`
+          );
+        }
+
+        console.log(
+          `[Bot] Synced ${payload.length} global slash commands: ${expectedNames.map((n) => `/${n}`).join(", ")}`
+        );
+
+        // Clear any legacy guild-scoped commands so stale guild copies never shadow global commands
+        await this.clearStaleGuildSlashCommands();
+        return registeredNames;
+      } catch (error) {
+        lastError = error;
+        console.error(
+          `[Bot] Failed to sync global slash commands (attempt ${attempt}/${maxAttempts}):`,
+          error
+        );
+        if (attempt < maxAttempts && retryDelayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelayMs * attempt));
+        }
+      }
+    }
+
+    throw lastError instanceof Error
+      ? lastError
+      : new Error("Failed to sync global slash commands.");
+  }
+
+  private async clearStaleGuildSlashCommands(): Promise<void> {
+    for (const guild of this.client.guilds.cache.values()) {
+      try {
+        const existing = await guild.commands.fetch();
+        if (existing.size > 0) {
+          await guild.commands.set([]);
+          console.log(
+            `[Bot] Cleared ${existing.size} stale guild-scoped command(s) in ${guild.name} (${guild.id}).`
+          );
+        }
+      } catch {
+        // Non-fatal: ignore guilds where command fetch/clear is unavailable
+      }
     }
   }
 
@@ -2237,11 +2290,11 @@ export class CadenceBot {
 
     if (sub === "savequeue") {
       const state = this.music.serializePlayer(interaction.guildId!);
-      const toSave: TrackDTO[] = [];
-      if (state.current) toSave.push(state.current);
-      for (const qTrack of state.queue) {
-        if (!qTrack.isAutoplay) toSave.push(qTrack);
-      }
+      const toSave = collectSaveableQueueTracks({
+        previous: state.previous,
+        current: state.current,
+        queue: state.queue,
+      });
       if (toSave.length === 0) {
         throw new Error("There are no tracks playing or queued to save.");
       }

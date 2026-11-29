@@ -1,0 +1,68 @@
+name: Feature Request
+description: Propose a new feature, command, or improvement for Cadence
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea that would make Cadence better? Share the problem you are trying to solve and how you envision it working.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of Cadence would this feature improve?
+      options:
+        - Web Dashboard / UI
+        - Mobile / PWA Experience
+        - Discord Bot / Slash Commands
+        - Audio Playback / Queue / Autoplay
+        - Server Settings / RBAC
+        - Accessibility / Localization
+        - Performance / Infrastructure
+        - Documentation
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: What problem, friction, or missing workflow does this solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe the behavior, UI controls, or Discord command syntax you would like to see.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Have you considered any workarounds or alternative designs?
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context or Mockups
+      description: Add any screenshots, sketches, or links that help illustrate the request.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-submission Checklist
+      options:
+        - label: I searched existing issues to make sure this has not already been requested.
+          required: true
+        - label: I agree to follow the project's Code of Conduct.
+          required: true

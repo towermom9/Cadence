@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="../../../assets/site.css" />
   </head>
   <body data-root="../../..">
+    <!-- Auto-generated from CHANGELOG.md via `bun run sync:changelog` -->
     <header class="site-nav">
       <div class="nav-inner">
         <div class="nav-left">
@@ -65,9 +66,61 @@
 
       <main class="docs-content">
         <h1>Changelog</h1>
-        <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release.</p>
+        <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-2-7">v0.2.7 <span class="release-badge">Latest</span> <span class="release-date">2026-11-26</span></h2>
+        <h2 id="v0-2-15">v0.2.15 <span class="release-badge">Latest</span> <span class="release-date">2026-11-29</span></h2>
+        <ul>
+          <li>Fixed the <strong>Current song</strong> jump button flickering and disappearing after scrolling stops by switching to <code>IntersectionObserver</code>, keeping the button mounted with CSS transitions, removing <code>content-visibility: auto</code> from queue rows, and preventing viewport height resizes from re-triggering auto-scroll.</li>
+          <li>Updated <strong>Save</strong> queue (both the web Now Playing view and Discord <code>/playlist savequeue</code>) to save the entire manual queue timeline in chronological order (previous tracks, current track, and upcoming manual tracks) while excluding Autoplay recommendations and live streams.</li>
+          <li>Hardened Discord slash command registration so <code>/related</code> and all other commands appear reliably in Discord's <code>/</code> command picker: explicitly set Guild contexts and GuildInstall integration types on all 38 commands, run command sync independently of Lavalink initialization with retries and response verification, and clear stale guild-scoped commands on startup.</li>
+          <li>Added automated regression tests covering Discord command API limits, definition/handler/<code>/help</code> parity, command sync retry &amp; stale guild cleanup (<code>tests/bot.test.ts</code>), queue saving (<code>tests/queue.test.ts</code>), and changelog-to-docs sync (<code>tests/changelog.test.ts</code>).</li>
+          <li>Revamped <code>CONTRIBUTING.md</code>, added <code>CODE_OF_CONDUCT.md</code>, added <code>CHANGELOG.md</code> with automated docs synchronization (<code>bun run sync:changelog</code>), updated <code>AGENTS.md</code>, and added GitHub Issue and Pull Request templates.</li>
+        </ul>
+
+        <h2 id="v0-2-14">v0.2.14 <span class="release-date">2026-11-29</span></h2>
+        <ul>
+          <li>Replaced full-queue 1.5s <code>playerUpdate</code> WebSocket broadcasts with lightweight 4s <code>positionSync</code> heartbeats that skip React re-renders when client interpolation is already within 1.2s, and switched <code>broadcastGuild</code>, <code>broadcastPosition</code>, <code>broadcastToast</code>, and <code>broadcastMeta</code> to single-pass JSON serialization.</li>
+          <li>Added bounded read-through in-memory caches for SQLite guild settings and user preferences alongside WAL tuning (<code>PRAGMA synchronous = NORMAL</code>, <code>PRAGMA busy_timeout = 5000</code>).</li>
+          <li>Added HTTP compression (<code>hono/compress</code>, bypassing <code>/ws</code> and binary <code>/api/artwork</code>), <code>Cache-Control: public, max-age=31536000, immutable</code> for hashed Vite <code>/assets/*</code>, RAM-cached <code>index.html</code> with <code>mtime</code> revalidation, and bounded LRU/TTL caches with in-flight deduplication (<code>server/cache.ts</code>) for <code>/api/search/suggest</code>, <code>/api/explore</code>, <code>/api/artist</code>, and <code>/api/related</code>.</li>
+          <li>Code-split secondary views and modals via <code>React.lazy()</code> (with idle prefetch for <code>NowPlayingView</code>) and configured Rolldown vendor chunking (<code>vendor-react</code>, <code>vendor-icons</code>), shrinking the main app chunk from 604.5 kB to 149.1 kB with zero chunk warnings.</li>
+          <li>Memoized <code>TrackArtwork</code>, <code>ArtistLinks</code>, <code>Sidebar</code>, and <code>PlayerBar</code>, and stabilized callback props in <code>App.tsx</code>.</li>
+        </ul>
+
+        <h2 id="v0-2-13">v0.2.13 <span class="release-date">2026-11-29</span></h2>
+        <ul>
+          <li>Added automatic scrolling to the currently playing track in the <strong>Now Playing / Up Next</strong> queue timeline along with a floating <strong>Current song</strong> jump button when scrolled away.</li>
+          <li>Upgraded the <strong>Artist</strong> view and <code>/api/artist</code> endpoint with <strong>Popular / Recent</strong> sorting, an audio <strong>Source</strong> switcher (<code>Auto</code>, <code>YT Music</code>, <code>YouTube</code>, <code>Spotify</code>, <code>SoundCloud</code>, <code>Deezer</code>), inline refresh states, and moved <strong>Show all / Show less</strong> to the bottom of the songs catalog.</li>
+          <li>Removed the Autoplay button from the bottom player bar controls, keeping Autoplay and mood filters inside the <strong>Now Playing / Up Next</strong> queue panel.</li>
+          <li>Added the Discord <code>/related</code> slash command (and <code>?related</code> / <code>?rel</code> prefix command) displaying related tracks with interactive <strong>Play Next</strong> / <strong>Add to Queue</strong> toggle buttons and a dedicated server setting (<code>relatedPlayNext</code>) configurable under <strong>Settings -&gt; Server</strong> and <code>/settings related</code>.</li>
+        </ul>
+
+        <h2 id="v0-2-12">v0.2.12 <span class="release-date">2026-11-29</span></h2>
+        <ul>
+          <li>Extended the mobile <strong>Now Playing</strong> hero scrim across the full viewport to prevent hard edges behind the rounded sheet during vertical drag transitions.</li>
+        </ul>
+
+        <h2 id="v0-2-11">v0.2.11 <span class="release-date">2026-11-29</span></h2>
+        <ul>
+          <li>Extended the mobile <strong>Now Playing</strong> hero scrim past rounded sheet corners for cleaner visual continuity.</li>
+        </ul>
+
+        <h2 id="v0-2-10">v0.2.10 <span class="release-date">2026-11-29</span></h2>
+        <ul>
+          <li>Smoothed GPU-driven mobile animations, fixed mobile queue drag handling, and hid desktop hover row actions on touch mobile viewports.</li>
+        </ul>
+
+        <h2 id="v0-2-9">v0.2.9 <span class="release-date">2026-11-29</span></h2>
+        <ul>
+          <li>Switched mobile <strong>Now Playing</strong> morph transitions to GPU-only transforms and refined predictable halfway vs fullscreen snapping thresholds.</li>
+        </ul>
+
+        <h2 id="v0-2-8">v0.2.8 <span class="release-date">2026-11-29</span></h2>
+        <ul>
+          <li>Kept the bottom <strong>Up Next / Lyrics / Related</strong> tabs visible in the mobile <strong>Now Playing</strong> sheet and smoothed <code>requestAnimationFrame</code> artwork morphing.</li>
+          <li>Upgraded GitHub Pages workflow (<code>pages.yml</code>) to <code>upload-pages-artifact</code> v4 with split build and deploy jobs.</li>
+        </ul>
+
+        <h2 id="v0-2-7">v0.2.7 <span class="release-date">2026-11-26</span></h2>
         <ul>
           <li>Redesigned mobile <strong>Now Playing</strong> 3-state drag transitions (<code>collapsed</code>, <code>half</code>, and <code>full</code>) into a continuous 60fps morph powered by pure geometry helpers (<code>mobileSheet.ts</code>) and CSS custom properties.</li>
           <li>Anchored the title, seek bar, and transport buttons 4px above the rising sheet through halfway expansion while smoothly crossfading the artwork card into a full-bleed edge-to-edge top hero backdrop.</li>
@@ -177,7 +230,7 @@
         <h2 id="v0-1-2">v0.1.2 <span class="release-date">2026-11-23</span></h2>
         <ul>
           <li>Expanded queue timeline history to unlimited played tracks with full queue management.</li>
-          <li>Rebuilt Explore with per-platform interactive search catalogs, fallback recommendations, "View more" pagination, and right-click history entry removal.</li>
+          <li>Rebuilt Explore with per-platform interactive search catalogs, fallback recommendations, &quot;View more&quot; pagination, and right-click history entry removal.</li>
         </ul>
 
         <h2 id="v0-1-1">v0.1.1 <span class="release-date">2026-11-23</span></h2>

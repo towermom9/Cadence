@@ -9,18 +9,20 @@ Before writing or modifying any backend, Discord bot, frontend, or Lavalink conf
     - `server/index.ts` - Single-process entrypoint wiring `CadenceDatabase`, `CadenceBot`, `CadenceWsHub`, and `createWebApp`.
     - `server/config.ts` - Environment variables + SQLite `app_config` overlay (`config.needsSetup`, `config.dataDir`, `config.dashboardUrl`).
     - `server/db.ts` - `CadenceDatabase` schema, idempotent column migrations, sessions, playlists, pins, paginated history, preferences, and guild settings.
-    - `server/bot.ts` - Discord gateway client, 37 global slash commands, prefix commands, autocomplete, Music Controller embeds, voice status embeds, and cleanup timers.
+    - `server/bot.ts` - Discord gateway client, 38 global slash commands, prefix commands, autocomplete, Music Controller embeds, voice status embeds, and cleanup timers.
+    - `server/cache.ts` - Bounded LRU/TTL cache with in-flight promise deduplication for API endpoints.
     - `server/music.ts` - `MusicService` (`LavalinkManager`), timeline queue operations, Queue Loop wrapping, 7-mood Autoplay, DSP presets, perceptual volume loop, and empty-VC state machine.
-    - `server/ws.ts` - `CadenceWsHub` real-time `/ws` router, RBAC enforcement, toast/playerState broadcasts, and playlist/history/settings handlers.
-    - `server/web.ts` - Hono REST endpoints (`/api/*`), Discord OAuth2 flow, `/api/artwork` proxy, `/api/recommendations`, `/api/system/*`, and static SPA serving.
+    - `server/ws.ts` - `CadenceWsHub` real-time `/ws` router, RBAC enforcement, lightweight `positionSync` & single-pass `playerState` broadcasts, and playlist/history/settings handlers.
+    - `server/web.ts` - Hono REST endpoints (`/api/*`), compression, immutable asset caching, Discord OAuth2 flow, `/api/artwork` proxy, `/api/recommendations`, `/api/system/*`, and static SPA serving.
     - `server/setup.ts` - 4-step web onboarding wizard routes (`/api/setup/*`).
     - `server/lyrics.ts` - LavaLyrics + LRCLIB synced/ELRC lyrics fetcher.
     - `server/logger.ts` - In-memory ring buffer logger with secret/token/webhook/email/IP redaction.
     - `server/auth.ts` - Discord OAuth2 user/guild fetchers and signed cookie session helpers.
-  - `shared/` - Shared TypeScript DTOs & WebSocket message contracts (`types.ts`), artist parser (`artists.ts`), perceptual volume curve (`volume.ts`), and Internationalization / Localization catalogs (`shared/i18n/`).
+  - `shared/` - Shared TypeScript DTOs & WebSocket message contracts (`types.ts`), artist parser (`artists.ts`), queue timeline helpers (`queue.ts`), perceptual volume curve (`volume.ts`), and Internationalization / Localization catalogs (`shared/i18n/`).
   - `web/` - React 19 + Tailwind CSS v4 frontend (`App.tsx`, `i18n.tsx`, `components/`, `hooks/useCadenceSocket.ts`, `utils/`).
+  - `scripts/` - Maintenance scripts (`sync-changelog-docs.ts` generates `docs/docs/reference/changelog/index.html` from `CHANGELOG.md`).
   - `lavalink/` - Self-contained Lavalink v4 Docker image (`Dockerfile`), `entrypoint.sh` plugin version resolver, and `application.yml`.
-  - `tests/` - Isolated `bun test` unit & mocked Discord tests (`artists.test.ts`, `volume.test.ts`, `lrc.test.ts`, `db.test.ts`, `i18n.test.ts`, `theme.test.ts`, `device.test.ts`, `bot.test.ts`).
+  - `tests/` - Isolated `bun test` unit & mocked Discord tests (`artists.test.ts`, `volume.test.ts`, `lrc.test.ts`, `db.test.ts`, `i18n.test.ts`, `theme.test.ts`, `device.test.ts`, `bot.test.ts`, `queue.test.ts`, `cache.test.ts`, `changelog.test.ts`).
   - `docs/` - GitHub Pages documentation site (`docs/index.html`, `docs/assets/`, `docs/docs/guides/*`, `docs/docs/reference/*`), deployed by `.github/workflows/pages.yml`.
 - **What NEVER to touch:**
   - **NEVER** delete, overwrite, or modify `data/` (`data/cadence.sqlite` stores live Discord credentials, OAuth2 sessions, user playlists, and guild settings).
@@ -28,9 +30,10 @@ Before writing or modifying any backend, Discord bot, frontend, or Lavalink conf
 
 ## Mandatory Versioning, Build & Git Rules
 
-1. **Bump `package.json` version on EVERY commit:**
-   - Every committed change **must** increment the semantic `"version"` field in `package.json` (e.g., `0.1.5` -> `0.1.6`).
+1. **Bump `package.json` version & sync `CHANGELOG.md` on EVERY commit/release:**
+   - Every committed change **must** increment the semantic `"version"` field in `package.json` (e.g., `0.2.14` -> `0.2.15`).
    - `/api/health`, `/api/system/info`, `/help`, the web footer (`__CADENCE_VERSION__`), and `.github/workflows/docker-publish.yml` all read `"version"` directly from `package.json`.
+   - `CHANGELOG.md` is the **single source of truth** for the changelog docs page: always add a `## [<version>] - YYYY-MM-DD` release entry at the top of `CHANGELOG.md` and run `bun run sync:changelog` so `docs/docs/reference/changelog/index.html` follows `CHANGELOG.md` automatically (enforced by `tests/changelog.test.ts`). Never hand-edit `docs/docs/reference/changelog/index.html`.
    - Enable the pre-commit verification hook locally with `git config core.hooksPath .githooks`.
 2. **Verify before committing:**
    - Always run typechecking, unit tests, and a production frontend build before creating a commit:
@@ -77,7 +80,7 @@ Before writing or modifying any backend, Discord bot, frontend, or Lavalink conf
   - Do not trigger full-app React state updates on every slider pixel drag in `useCadenceSocket.setVolume`; rely on the 150ms frontend drag throttle (`PlayerBar.tsx`, `NowPlayingView.tsx`) paired with the >= 120ms coalesced RPC loop and duplicate-Lavalink-volume guard in `MusicService.setVolume`.
   - Keep Lavalink buffers resilient (`bufferDurationMs: 400`, `frameBufferDurationMs: 1000`, `trackStuckThresholdMs: 20000`) and preserve the one-shot seek/replay stall recovery in `MusicService.manager.on("trackStuck")` plus configurable `POST /api/system/timeout`.
 - **Discord Slash Commands, Controller & Status Embed Hygiene (`server/bot.ts`):**
-  - Keep `CadenceBot.buildSlashCommandDefinitions()` synced globally (`37` commands including `/play`, `/playnext`, `/playnow`, `/connect`, `/skipto`, `/replay`, `/move`, `/swap`, `/grab`, `/history`, `/speed`, `/pitch`, `/cleareffect`) and never register duplicate guild-scoped copies alongside global commands. Respect Discord's 100-char limit on command/option descriptions and choice names/values.
+  - Keep `CadenceBot.buildSlashCommandDefinitions()` synced globally (`38` commands including `/play`, `/playnext`, `/playnow`, `/related`, `/connect`, `/skipto`, `/replay`, `/move`, `/swap`, `/grab`, `/history`, `/speed`, `/pitch`, `/cleareffect`) with explicit `InteractionContextType.Guild` and `ApplicationIntegrationType.GuildInstall`, and never register duplicate guild-scoped copies alongside global commands (clear stale guild-scoped copies on startup). Respect Discord's 100-char limit on command/option descriptions and choice names/values and keep 100% parity with `handleSlashCommand` and `/help` (verified by `tests/bot.test.ts`).
   - In `MusicService.serializePlayer()`, derive `connected` from `Boolean(player.connected || player.voiceChannelId || player.playing || player.queue.current)` because `lavalink-client` leaves `player.connected` `undefined` until the first `playerUpdate` heartbeat arrives (similarly, `PlayerBar.tsx` checks `playerState?.connected || playerState?.voiceChannelId || track`).
   - `MusicService.ensurePlayer` must default `textChannelId` to `voiceChannelId` (and `CadenceBot.invokeController` must fall back to `player.voiceChannelId`) so starting playback from the web dashboard posts the Now Playing controller into the voice channel's text chat.
   - Keep the Discord Now Playing controller buttons clean: Row 1 = `Back`, `Pause`/`Resume`, `Skip`; Row 2 = `Leave`, `❤️`, `Queue`, `Web` (no Loop or Shuffle buttons on the embed, and no phone emoji in the author header).

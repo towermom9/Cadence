@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Cadence Documentation & FAQ
+    url: https://towermom9.github.io/Cadence/docs/reference/troubleshooting/
+    about: Check setup guides, Discord bot configuration, and common troubleshooting answers first.
+  - name: Release Changelog
+    url: https://towermom9.github.io/Cadence/docs/reference/changelog/
+    about: See if your issue was already fixed in a recent release.

@@ -1,14 +1,41 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PermissionsBitField } from "discord.js";
+import {
+  ApplicationIntegrationType,
+  InteractionContextType,
+  PermissionsBitField,
+  type RESTPostAPIChatInputApplicationCommandsJSONBody,
+} from "discord.js";
 
 const tempDir = mkdtempSync(join(tmpdir(), "cadence-bot-test-"));
 process.env.DATA_DIR = tempDir;
 
 const { CadenceDatabase } = await import("../server/db");
 const { CadenceBot, formatDuration } = await import("../server/bot");
+
+const DISCORD_NAME_RE = /^[-_\p{L}\p{N}\p{sc=Deva}\p{sc=Thai}]{1,32}$/u;
+
+function measureDiscordCommandChars(node: {
+  name?: string;
+  description?: string;
+  choices?: { name: string; value: string | number }[];
+  options?: unknown[];
+}): number {
+  let count = (node.name?.length ?? 0) + (node.description?.length ?? 0);
+  if (Array.isArray(node.choices)) {
+    for (const choice of node.choices) {
+      count += String(choice.name).length + String(choice.value).length;
+    }
+  }
+  if (Array.isArray(node.options)) {
+    for (const opt of node.options) {
+      count += measureDiscordCommandChars(opt as typeof node);
+    }
+  }
+  return count;
+}
 
 function makeMockMember(opts: {
   id: string;
@@ -42,8 +69,10 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  test("builds all expected slash commands with valid schemas", () => {
-    const definitions = CadenceBot.buildSlashCommandDefinitions().map((b) => b.toJSON());
+  test("builds all expected slash commands with valid Discord API schemas and contexts", () => {
+    const definitions = CadenceBot.buildSlashCommandDefinitions().map(
+      (b) => b.toJSON() as RESTPostAPIChatInputApplicationCommandsJSONBody
+    );
     const names = definitions.map((d) => d.name);
 
     expect(new Set(names).size).toBe(definitions.length);
@@ -55,6 +84,63 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
     expect(names).toContain("settings");
     expect(names).toContain("volume");
 
+    const validateOptions = (
+      opts:
+        | {
+            name: string;
+            description: string;
+            type: number;
+            required?: boolean;
+            choices?: { name: string; value: string | number }[];
+            options?: unknown[];
+          }[]
+        | undefined
+    ) => {
+      if (!opts) return;
+      expect(opts.length).toBeLessThanOrEqual(25);
+      const optNames = new Set<string>();
+      let seenOptional = false;
+
+      for (const opt of opts) {
+        expect(DISCORD_NAME_RE.test(opt.name)).toBe(true);
+        expect(optNames.has(opt.name)).toBe(false);
+        optNames.add(opt.name);
+        expect(opt.description.length).toBeGreaterThanOrEqual(1);
+        expect(opt.description.length).toBeLessThanOrEqual(100);
+
+        // Non-subcommand options must list required before optional
+        if (opt.type !== 1 && opt.type !== 2) {
+          if (opt.required) {
+            expect(seenOptional).toBe(false);
+          } else {
+            seenOptional = true;
+          }
+        }
+
+        if (Array.isArray(opt.choices)) {
+          expect(opt.choices.length).toBeLessThanOrEqual(25);
+          for (const choice of opt.choices) {
+            expect(String(choice.name).length).toBeGreaterThanOrEqual(1);
+            expect(String(choice.name).length).toBeLessThanOrEqual(100);
+            expect(String(choice.value).length).toBeGreaterThanOrEqual(1);
+            expect(String(choice.value).length).toBeLessThanOrEqual(100);
+          }
+        }
+
+        validateOptions(opt.options as typeof opts);
+      }
+    };
+
+    for (const def of definitions) {
+      expect(DISCORD_NAME_RE.test(def.name)).toBe(true);
+      expect(def.description.length).toBeGreaterThanOrEqual(1);
+      expect(def.description.length).toBeLessThanOrEqual(100);
+      expect(def.contexts).toContain(InteractionContextType.Guild);
+      expect(def.integration_types).toContain(ApplicationIntegrationType.GuildInstall);
+      expect(measureDiscordCommandChars(def)).toBeLessThanOrEqual(4000);
+      validateOptions(def.options as Parameters<typeof validateOptions>[0]);
+    }
+
     const settingsCmd = definitions.find((d) => d.name === "settings");
     const subNames = (settingsCmd?.options ?? []).map((o) => o.name);
     expect(subNames).toContain("view");
@@ -62,6 +148,126 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
     expect(subNames).toContain("playnext");
     expect(subNames).toContain("related");
     expect(subNames).toContain("maxhistory");
+  });
+
+  test("keeps 100% parity between slash definitions, interaction handlers, and /help", () => {
+    const definitions = CadenceBot.buildSlashCommandDefinitions().map((b) => b.toJSON());
+    const defNames = new Set(definitions.map((d) => d.name));
+    const src = readFileSync(join(import.meta.dir, "../server/bot.ts"), "utf8");
+
+    const slashSection = src.slice(
+      src.indexOf("switch (interaction.commandName)"),
+      src.indexOf("private async handlePlaylistCommand")
+    );
+    const handledNames = new Set(
+      [...slashSection.matchAll(/case\s+"([a-z0-9_-]+)":/g)].map((m) => m[1])
+    );
+
+    expect([...defNames].filter((n) => !handledNames.has(n))).toEqual([]);
+    expect([...handledNames].filter((n) => !defNames.has(n))).toEqual([]);
+
+    // Verify /help mentions every registered slash command
+    const helpStart = src.indexOf('case "help":');
+    const helpEnd = src.indexOf('case "ping":', helpStart);
+    const helpSection = src.slice(helpStart, helpEnd);
+    const helpCmds = new Set([...helpSection.matchAll(/`\/([a-z0-9_-]+)/g)].map((m) => m[1]));
+    expect([...defNames].filter((n) => !helpCmds.has(n))).toEqual([]);
+
+    // Verify /settings subcommands match handleSettingsCommand
+    const settingsDef = definitions.find((d) => d.name === "settings");
+    const settingsSubs = new Set((settingsDef?.options ?? []).map((o) => o.name));
+    const settingsSection = src.slice(
+      src.indexOf("private async handleSettingsCommand"),
+      src.indexOf("private async handleSelectMenu")
+    );
+    const handledSettingsSubs = new Set(
+      [...settingsSection.matchAll(/sub === "([a-z0-9_-]+)"/g)].map((m) => m[1])
+    );
+    expect([...settingsSubs].filter((s) => !handledSettingsSubs.has(s))).toEqual([]);
+
+    // Verify /playlist subcommands match handlePlaylistCommand
+    const playlistDef = definitions.find((d) => d.name === "playlist");
+    const playlistSubs = new Set((playlistDef?.options ?? []).map((o) => o.name));
+    const playlistSection = src.slice(
+      src.indexOf("private async handlePlaylistCommand"),
+      src.indexOf("private async handleSettingsCommand")
+    );
+    const handledPlaylistSubs = new Set(
+      [...playlistSection.matchAll(/sub === "([a-z0-9_-]+)"/g)].map((m) => m[1])
+    );
+    expect([...playlistSubs].filter((s) => !handledPlaylistSubs.has(s))).toEqual([]);
+  });
+
+  test("registerSlashCommands syncs all commands with retry and clears stale guild copies", async () => {
+    let attempts = 0;
+    let syncedPayload: { name: string }[] = [];
+    let staleGuildCleared = false;
+    let cleanGuildTouched = false;
+
+    const staleGuild = {
+      id: "guild-stale",
+      name: "Stale Guild",
+      commands: {
+        fetch: async () => new Map([["old-1", { name: "play" }]]),
+        set: async (cmds: unknown[]) => {
+          staleGuildCleared = Array.isArray(cmds) && cmds.length === 0;
+        },
+      },
+    };
+    const cleanGuild = {
+      id: "guild-clean",
+      name: "Clean Guild",
+      commands: {
+        fetch: async () => new Map(),
+        set: async () => {
+          cleanGuildTouched = true;
+        },
+      },
+    };
+
+    const internal = bot as unknown as {
+      client: {
+        application: {
+          commands: {
+            set: (payload: { name: string }[]) => Promise<Map<string, { name: string }>>;
+          };
+        };
+        guilds: {
+          cache: {
+            values: () => IterableIterator<typeof staleGuild>;
+          };
+        };
+      };
+    };
+
+    const originalApp = internal.client.application;
+    const originalValues = internal.client.guilds.cache.values;
+    try {
+      internal.client.application = {
+        commands: {
+          set: async (payload) => {
+            attempts += 1;
+            if (attempts === 1) {
+              throw new Error("Transient 502");
+            }
+            syncedPayload = payload;
+            return new Map(payload.map((cmd, idx) => [String(idx), { name: cmd.name }]));
+          },
+        },
+      };
+      internal.client.guilds.cache.values = () => [staleGuild, cleanGuild].values();
+
+      const synced = await bot.registerSlashCommands(3, 1);
+      expect(attempts).toBe(2);
+      expect(synced.length).toBe(38);
+      expect(synced).toContain("related");
+      expect(syncedPayload.map((c) => c.name)).toContain("related");
+      expect(staleGuildCleared).toBe(true);
+      expect(cleanGuildTouched).toBe(false);
+    } finally {
+      internal.client.application = originalApp;
+      internal.client.guilds.cache.values = originalValues;
+    }
   });
 
   test("formats durations cleanly for Discord embeds", () => {
@@ -100,7 +306,14 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
 
     const internal = bot as unknown as {
       botOwnerIds: Set<string>;
-      client: { guilds: { cache: { get: (id: string) => typeof mockGuild | undefined; values: () => IterableIterator<typeof mockGuild> } } };
+      client: {
+        guilds: {
+          cache: {
+            get: (id: string) => typeof mockGuild | undefined;
+            values: () => IterableIterator<typeof mockGuild>;
+          };
+        };
+      };
     };
     internal.botOwnerIds.add("user-bot-owner");
     internal.client.guilds.cache.get = (id: string) => (id === guildId ? mockGuild : undefined);
