@@ -212,14 +212,46 @@ interface SessionRow {
 
 export class CadenceDatabase {
   private db: Database;
+  private guildSettingsCache = new Map<string, GuildSettingsDTO>();
+  private userPreferencesCache = new Map<string, UserPreferencesDTO>();
 
   constructor(dataDir: string = config.dataDir) {
     mkdirSync(dataDir, { recursive: true });
     const dbPath = join(dataDir, "cadence.sqlite");
     this.db = new Database(dbPath, { create: true });
     this.db.exec("PRAGMA journal_mode = WAL;");
+    this.db.exec("PRAGMA synchronous = NORMAL;");
+    this.db.exec("PRAGMA busy_timeout = 5000;");
     this.db.exec("PRAGMA foreign_keys = ON;");
     this.initSchema();
+  }
+
+  private cloneGuildSettings(s: GuildSettingsDTO): GuildSettingsDTO {
+    return {
+      ...s,
+      accessRoleIds: [...(s.accessRoleIds ?? [])],
+      adminRoleIds: [...(s.adminRoleIds ?? [])],
+    };
+  }
+
+  private cacheGuildSettings(guildId: string, settings: GuildSettingsDTO): GuildSettingsDTO {
+    if (this.guildSettingsCache.size >= 500 && !this.guildSettingsCache.has(guildId)) {
+      const oldest = this.guildSettingsCache.keys().next().value;
+      if (oldest !== undefined) this.guildSettingsCache.delete(oldest);
+    }
+    const stored = this.cloneGuildSettings(settings);
+    this.guildSettingsCache.set(guildId, stored);
+    return this.cloneGuildSettings(stored);
+  }
+
+  private cacheUserPreferences(userId: string, prefs: UserPreferencesDTO): UserPreferencesDTO {
+    if (this.userPreferencesCache.size >= 1000 && !this.userPreferencesCache.has(userId)) {
+      const oldest = this.userPreferencesCache.keys().next().value;
+      if (oldest !== undefined) this.userPreferencesCache.delete(oldest);
+    }
+    const stored = { ...prefs };
+    this.userPreferencesCache.set(userId, stored);
+    return { ...stored };
   }
 
   private initSchema(): void {
@@ -424,6 +456,11 @@ export class CadenceDatabase {
   }
 
   getGuildSettings(guildId: string): GuildSettingsDTO {
+    const cached = this.guildSettingsCache.get(guildId);
+    if (cached) {
+      return this.cloneGuildSettings(cached);
+    }
+
     const row = this.db
       .query<GuildSettingsRow, [string]>(
         `SELECT guild_id, prefix, default_volume, dj_role_id, access_role_ids_json, admin_role_ids_json, stay_247, autoplay, allow_duplicates, pause_on_empty, pause_on_empty_seconds, empty_vc_disconnect_minutes, ignore_deafened_listeners, default_play_next, related_play_next, max_history
@@ -432,7 +469,7 @@ export class CadenceDatabase {
       .get(guildId);
 
     if (!row) {
-      return {
+      return this.cacheGuildSettings(guildId, {
         guildId,
         prefix: config.botPrefix,
         defaultVolume: 100,
@@ -449,10 +486,10 @@ export class CadenceDatabase {
         defaultPlayNext: false,
         relatedPlayNext: false,
         maxHistory: 500,
-      };
+      });
     }
 
-    return {
+    return this.cacheGuildSettings(guildId, {
       guildId: row.guild_id,
       prefix: row.prefix || config.botPrefix,
       defaultVolume: Math.max(0, Math.min(100, row.default_volume)),
@@ -472,7 +509,7 @@ export class CadenceDatabase {
       defaultPlayNext: row.default_play_next === 1,
       relatedPlayNext: row.related_play_next === 1,
       maxHistory: normalizeMaxHistory(row.max_history, 500),
-    };
+    });
   }
 
   updateGuildSettings(
@@ -576,11 +613,12 @@ export class CadenceDatabase {
         next.maxHistory
       );
 
-    return next;
+    return this.cacheGuildSettings(guildId, next);
   }
 
   resetGuildSettings(guildId: string): GuildSettingsDTO {
     this.db.query(`DELETE FROM guild_settings WHERE guild_id = ?`).run(guildId);
+    this.guildSettingsCache.delete(guildId);
     return this.getGuildSettings(guildId);
   }
 
@@ -1013,15 +1051,7 @@ export class CadenceDatabase {
   }
 
   getUserPlaylistSort(userId: string): PlaylistSortMode {
-    const row = this.db
-      .query<{ playlist_sort: string }, [string]>(
-        `SELECT playlist_sort FROM user_preferences WHERE user_id = ?`
-      )
-      .get(userId);
-    if (row && VALID_PLAYLIST_SORTS.has(row.playlist_sort as PlaylistSortMode)) {
-      return row.playlist_sort as PlaylistSortMode;
-    }
-    return "recent_activity";
+    return this.getUserPreferences(userId).playlistSort;
   }
 
   setUserPlaylistSort(userId: string, sort: PlaylistSortMode): PlaylistSortMode {
@@ -1039,6 +1069,7 @@ export class CadenceDatabase {
            updated_at = excluded.updated_at`
       )
       .run(userId, safeSort, JSON.stringify(updated), now);
+    this.cacheUserPreferences(userId, updated);
     return safeSort;
   }
 
@@ -1052,6 +1083,11 @@ export class CadenceDatabase {
   }
 
   getUserPreferences(userId: string): UserPreferencesDTO {
+    const cached = this.userPreferencesCache.get(userId);
+    if (cached) {
+      return { ...cached };
+    }
+
     const row = this.db
       .query<{ playlist_sort: string; preferences_json: string | null }, [string]>(
         `SELECT playlist_sort, preferences_json FROM user_preferences WHERE user_id = ?`
@@ -1059,7 +1095,7 @@ export class CadenceDatabase {
       .get(userId);
 
     if (!row) {
-      return { ...DEFAULT_USER_PREFERENCES };
+      return this.cacheUserPreferences(userId, { ...DEFAULT_USER_PREFERENCES });
     }
 
     let parsed: Partial<UserPreferencesDTO> = {};
@@ -1078,7 +1114,7 @@ export class CadenceDatabase {
       ? (row.playlist_sort as PlaylistSortMode)
       : DEFAULT_USER_PREFERENCES.playlistSort;
 
-    return {
+    const resolved: UserPreferencesDTO = {
       playlistSort:
         parsed.playlistSort && VALID_PLAYLIST_SORTS.has(parsed.playlistSort)
           ? parsed.playlistSort
@@ -1168,6 +1204,7 @@ export class CadenceDatabase {
           ? (parsed.locale as SupportedLocale)
           : DEFAULT_USER_PREFERENCES.locale,
     };
+    return this.cacheUserPreferences(userId, resolved);
   }
 
   updateUserPreferences(
@@ -1259,7 +1296,7 @@ export class CadenceDatabase {
       )
       .run(userId, next.playlistSort, JSON.stringify(next), now);
 
-    return next;
+    return this.cacheUserPreferences(userId, next);
   }
 
   reorderPlaylists(userId: string, orderedIds: string[]): PlaylistDTO[] {
@@ -1642,6 +1679,8 @@ export class CadenceDatabase {
   }
 
   close(): void {
+    this.guildSettingsCache.clear();
+    this.userPreferencesCache.clear();
     this.db.close();
   }
 

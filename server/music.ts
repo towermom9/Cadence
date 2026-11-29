@@ -175,6 +175,12 @@ export class MusicService {
   private autoPausedByEmptyVc = new Set<string>();
   private lastPositionBroadcast = new Map<string, number>();
   private onStateChange: (guildId: string) => void;
+  private onPositionSync: (
+    guildId: string,
+    position: number,
+    playing: boolean,
+    paused: boolean
+  ) => void = () => {};
   private onControllerEvent: (event: ControllerEventType, guildId: string) => void = () => {};
   private onGuildToast: (guildId: string, level: ToastLevel, message: string) => void;
   private onVoiceStatus: (guildId: string, message: string) => void = () => {};
@@ -233,6 +239,12 @@ export class MusicService {
 
   setStateChangeHandler(handler: (guildId: string) => void): void {
     this.onStateChange = handler;
+  }
+
+  setPositionSyncHandler(
+    handler: (guildId: string, position: number, playing: boolean, paused: boolean) => void
+  ): void {
+    this.onPositionSync = handler;
   }
 
   setControllerEventHandler(handler: (event: ControllerEventType, guildId: string) => void): void {
@@ -547,9 +559,15 @@ export class MusicService {
       }
 
       const last = this.lastPositionBroadcast.get(player.guildId);
-      if (last === undefined || now - last >= 1500) {
+      if (last === undefined || now - last >= 4000) {
         this.lastPositionBroadcast.set(player.guildId, now);
-        this.onStateChange(player.guildId);
+        const pos = this.getEffectivePosition(player.guildId, player);
+        this.onPositionSync(
+          player.guildId,
+          pos,
+          Boolean(player.playing),
+          Boolean(player.paused)
+        );
       }
     });
   }

@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { Fragment, memo } from "react";
 import { splitArtists } from "@shared/artists";
 
 interface Props {
@@ -7,7 +7,11 @@ interface Props {
   className?: string;
 }
 
-export function ArtistLinks({ author, onOpenArtist, className = "" }: Props) {
+export const ArtistLinks = memo(function ArtistLinks({
+  author,
+  onOpenArtist,
+  className = "",
+}: Props) {
   const artists = splitArtists(author);
   if (artists.length === 0) {
     return <span>{author || "Unknown Artist"}</span>;
@@ -33,4 +37,4 @@ export function ArtistLinks({ author, onOpenArtist, className = "" }: Props) {
       ))}
     </>
   );
-}
+});

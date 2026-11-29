@@ -132,8 +132,12 @@ export class CadenceWsHub {
   }
 
   private send(rawWs: RawSocket, payload: WsServerMessage): void {
+    this.sendRaw(rawWs, JSON.stringify(payload));
+  }
+
+  private sendRaw(rawWs: RawSocket, serialized: string): void {
     try {
-      rawWs.send(JSON.stringify(payload));
+      rawWs.send(serialized);
     } catch {
       this.clients.delete(rawWs);
     }
@@ -226,28 +230,89 @@ export class CadenceWsHub {
   }
 
   broadcastGuild(guildId: string): void {
+    const targets: [RawSocket, ClientMeta][] = [];
+    for (const entry of this.clients.entries()) {
+      if (entry[1].selectedGuildId === guildId) {
+        targets.push(entry);
+      }
+    }
+    if (targets.length === 0) return;
+
+    // Serialize shared player state once per guild broadcast; only isPrivileged varies per user
+    const baseState = this.bot.music.serializePlayer(guildId);
+    let privilegedJson: string | null = null;
+    let regularJson: string | null = null;
+
+    for (const [rawWs, meta] of targets) {
+      const privileged = this.bot.music.isPrivileged(guildId, meta.session.user.id);
+      if (privileged) {
+        if (!privilegedJson) {
+          privilegedJson = JSON.stringify({
+            type: "playerState",
+            state: { ...baseState, isPrivileged: true },
+          } satisfies WsServerMessage);
+        }
+        this.sendRaw(rawWs, privilegedJson);
+      } else {
+        if (!regularJson) {
+          regularJson = JSON.stringify({
+            type: "playerState",
+            state: { ...baseState, isPrivileged: false },
+          } satisfies WsServerMessage);
+        }
+        this.sendRaw(rawWs, regularJson);
+      }
+    }
+  }
+
+  broadcastPosition(
+    guildId: string,
+    position: number,
+    playing: boolean,
+    paused: boolean
+  ): void {
+    let serialized: string | null = null;
     for (const [rawWs, meta] of this.clients.entries()) {
       if (meta.selectedGuildId === guildId) {
-        this.send(rawWs, {
-          type: "playerState",
-          state: this.bot.music.serializePlayer(guildId, meta.session.user.id),
-        });
+        if (!serialized) {
+          serialized = JSON.stringify({
+            type: "positionSync",
+            guildId,
+            position,
+            playing,
+            paused,
+            updatedAt: Date.now(),
+          } satisfies WsServerMessage);
+        }
+        this.sendRaw(rawWs, serialized);
       }
     }
   }
 
   broadcastToast(guildId: string, level: ToastLevel, message: string): void {
+    let serialized: string | null = null;
     for (const [rawWs, meta] of this.clients.entries()) {
       if (meta.selectedGuildId === guildId) {
-        this.sendToast(rawWs, level, message);
+        if (!serialized) {
+          serialized = JSON.stringify({
+            type: "toast",
+            level,
+            message,
+          } satisfies WsServerMessage);
+        }
+        this.sendRaw(rawWs, serialized);
       }
     }
   }
 
   broadcastMeta(): void {
-    const meta = this.bot.getBotMeta();
+    if (this.clients.size === 0) return;
+    const serialized = JSON.stringify({
+      type: "meta",
+      meta: this.bot.getBotMeta(),
+    } satisfies WsServerMessage);
     for (const [rawWs] of this.clients.entries()) {
-      this.send(rawWs, { type: "meta", meta });
+      this.sendRaw(rawWs, serialized);
     }
   }
 

@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Hono } from "hono";
 import pkg from "../package.json";
 import { serveStatic } from "hono/bun";
+import { compress } from "hono/compress";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import {
   OAUTH_STATE_COOKIE_NAME,
@@ -16,6 +17,7 @@ import {
 } from "./auth";
 import type { CadenceBot } from "./bot";
 import type {
+  ArtistProfileDTO,
   DailyRecommendationsDTO,
   SearchSuggestResponseDTO,
   SearchSource,
@@ -24,6 +26,7 @@ import type {
   UserPreferencesDTO,
 } from "@shared/types";
 import { cleanArtistTag } from "@shared/artists";
+import { TtlCache } from "./cache";
 import { applyStoredConfig, config, VALID_SEARCH_SOURCES } from "./config";
 import type { CadenceDatabase } from "./db";
 import { formatLogsText, getLogCount, getRecentLogs } from "./logger";
@@ -138,6 +141,21 @@ export function createWebApp(
   const webDistDir = resolve(process.cwd(), "web/dist");
   const indexHtmlPath = join(webDistDir, "index.html");
   const dailyRecCache = new Map<string, { at: number; data: DailyRecommendationsDTO }>();
+  const suggestCache = new TtlCache<SearchSuggestResponseDTO>(2 * 60_000, 200);
+  const exploreCache = new TtlCache<TrackDTO[]>(10 * 60_000, 60);
+  const artistCache = new TtlCache<ArtistProfileDTO>(10 * 60_000, 120);
+  const relatedCache = new TtlCache<TrackDTO[]>(10 * 60_000, 150);
+  let cachedIndexHtml: { mtimeMs: number; html: string } | null = null;
+
+  // Compress JSON APIs and static JS/CSS/HTML while skipping WebSocket upgrades and binary images
+  const compressMiddleware = compress();
+  app.use("*", async (c, next) => {
+    const path = c.req.path;
+    if (path === "/ws" || path === "/api/artwork") {
+      return next();
+    }
+    return compressMiddleware(c, next);
+  });
 
   app.get("/api/health", (c) => {
     return c.json({
@@ -525,33 +543,43 @@ export function createWebApp(
       avatarUrl: session.user.avatarUrl,
     };
 
-    const [suggestRes, trackRes] = await Promise.allSettled([
-      (async () => {
-        const res = await fetch(
-          `https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=${encodeURIComponent(q)}`,
-          {
-            signal: AbortSignal.timeout(3000),
-            headers: { "User-Agent": "Mozilla/5.0" },
-          }
-        );
-        if (!res.ok) return [] as string[];
-        const data = (await res.json()) as unknown;
-        if (!Array.isArray(data) || !Array.isArray(data[1])) return [] as string[];
-        return data[1]
-          .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
-          .slice(0, 6);
-      })(),
-      bot.music.search(q, source, requester),
-    ]);
+    const cacheKey = `${source}:${q.toLowerCase()}`;
+    const payload = await suggestCache.getOrCompute(
+      cacheKey,
+      async () => {
+        const [suggestRes, trackRes] = await Promise.allSettled([
+          (async () => {
+            const res = await fetch(
+              `https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=${encodeURIComponent(q)}`,
+              {
+                signal: AbortSignal.timeout(3000),
+                headers: { "User-Agent": "Mozilla/5.0" },
+              }
+            );
+            if (!res.ok) return [] as string[];
+            const data = (await res.json()) as unknown;
+            if (!Array.isArray(data) || !Array.isArray(data[1])) return [] as string[];
+            return data[1]
+              .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+              .slice(0, 6);
+          })(),
+          bot.music.search(q, source, requester),
+        ]);
 
-    const suggestions = suggestRes.status === "fulfilled" ? suggestRes.value : [];
-    const tracks =
-      trackRes.status === "fulfilled" ? trackRes.value.tracks.slice(0, 4) : ([] as TrackDTO[]);
+        const suggestions = suggestRes.status === "fulfilled" ? suggestRes.value : [];
+        const tracks =
+          trackRes.status === "fulfilled" ? trackRes.value.tracks.slice(0, 4) : ([] as TrackDTO[]);
 
-    return c.json({ query: q, suggestions, tracks } satisfies SearchSuggestResponseDTO);
+        return { query: q, suggestions, tracks } satisfies SearchSuggestResponseDTO;
+      },
+      {
+        shouldCache: (res) => res.suggestions.length > 0 || res.tracks.length > 0,
+      }
+    );
+
+    return c.json(payload);
   });
 
-  const exploreCache = new Map<string, { at: number; tracks: TrackDTO[] }>();
   const EXPLORE_DEFAULT_QUERIES: Record<string, string> = {
     ytmsearch: "top global hits",
     ytsearch: "trending music video",
@@ -574,13 +602,6 @@ export function createWebApp(
     const cacheKey = `${source}:${query.toLowerCase()}`;
     const forceRefresh = c.req.query("refresh") === "1";
 
-    if (!forceRefresh) {
-      const cached = exploreCache.get(cacheKey);
-      if (cached && Date.now() - cached.at < 10 * 60 * 1000 && cached.tracks.length > 0) {
-        return c.json({ source, query, tracks: cached.tracks });
-      }
-    }
-
     const requester = {
       id: session.user.id,
       username: session.user.globalName || session.user.username,
@@ -588,11 +609,17 @@ export function createWebApp(
     };
 
     try {
-      const { tracks } = await bot.music.search(query, source, requester);
-      const sliced = tracks.slice(0, 12);
-      if (sliced.length > 0) {
-        exploreCache.set(cacheKey, { at: Date.now(), tracks: sliced });
-      }
+      const sliced = await exploreCache.getOrCompute(
+        cacheKey,
+        async () => {
+          const { tracks } = await bot.music.search(query, source, requester);
+          return tracks.slice(0, 12);
+        },
+        {
+          forceRefresh,
+          shouldCache: (tracks) => tracks.length > 0,
+        }
+      );
       return c.json({ source, query, tracks: sliced });
     } catch (error) {
       const msg = error instanceof Error ? error.message : "Failed to load explore tracks.";
@@ -625,6 +652,7 @@ export function createWebApp(
     const source: SearchSource = validSources.has(rawSource as SearchSource)
       ? (rawSource as SearchSource)
       : "auto";
+    const forceRefresh = c.req.query("refresh") === "1";
 
     const requester = {
       id: session.user.id,
@@ -632,8 +660,17 @@ export function createWebApp(
       avatarUrl: session.user.avatarUrl,
     };
 
+    const cacheKey = `${name.toLowerCase()}:${sort}:${source}`;
+
     try {
-      const profile = await bot.music.getArtistProfile(name, requester, { sort, source });
+      const profile = await artistCache.getOrCompute(
+        cacheKey,
+        () => bot.music.getArtistProfile(name, requester, { sort, source }),
+        {
+          forceRefresh,
+          shouldCache: (p) => p.topSongs.length > 0,
+        }
+      );
       return c.json(profile);
     } catch (error) {
       const msg = error instanceof Error ? error.message : "Failed to load artist profile.";
@@ -664,11 +701,20 @@ export function createWebApp(
       avatarUrl: session.user.avatarUrl,
     };
 
+    const cacheKey = `${sourceName.toLowerCase()}:${id || title.toLowerCase()}:${author.toLowerCase()}`;
+
     try {
-      const tracks = await bot.music.getRelatedTracks(
-        { identifier: id, title, author, sourceName, uri },
-        requester,
-        20
+      const tracks = await relatedCache.getOrCompute(
+        cacheKey,
+        () =>
+          bot.music.getRelatedTracks(
+            { identifier: id, title, author, sourceName, uri },
+            requester,
+            20
+          ),
+        {
+          shouldCache: (list) => list.length > 0,
+        }
       );
       return c.json({ tracks });
     } catch (error) {
@@ -855,19 +901,32 @@ export function createWebApp(
 
   app.get("/ws", wsHub.handleUpgrade());
 
-  // Serve built frontend static assets
+  // Serve built frontend static assets with long-lived immutable cache for hashed Vite bundles
   if (existsSync(webDistDir)) {
+    app.use("/assets/*", async (c, next) => {
+      await next();
+      if (c.res.status === 200) {
+        c.header("Cache-Control", "public, max-age=31536000, immutable");
+      }
+    });
     app.use("/*", serveStatic({ root: "./web/dist" }));
   }
 
-  // SPA fallback for client routes
+  // SPA fallback for client routes (RAM-cached with mtime revalidation)
   app.get("*", async (c) => {
     if (c.req.path.startsWith("/api/") || c.req.path === "/ws") {
       return c.json({ error: "Not found" }, 404);
     }
     if (existsSync(indexHtmlPath)) {
-      const html = await Bun.file(indexHtmlPath).text();
-      return c.html(html);
+      const mtimeMs = statSync(indexHtmlPath).mtimeMs;
+      if (!cachedIndexHtml || cachedIndexHtml.mtimeMs !== mtimeMs) {
+        cachedIndexHtml = {
+          mtimeMs,
+          html: await Bun.file(indexHtmlPath).text(),
+        };
+      }
+      c.header("Cache-Control", "no-cache");
+      return c.html(cachedIndexHtml.html);
     }
     return c.text(
       "Cadence frontend has not been built yet. Run `bun run build:web` or `bun run dev:web`.",

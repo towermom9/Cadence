@@ -393,6 +393,14 @@ export type WsServerMessage =
   | { type: "meta"; meta: AppMetaDTO }
   | { type: "playerState"; state: PlayerStateDTO }
   | {
+      type: "positionSync";
+      guildId: string;
+      position: number;
+      playing: boolean;
+      paused: boolean;
+      updatedAt: number;
+    }
+  | {
       type: "searchResults";
       query: string;
       source: SearchSource;

@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useRef,
@@ -141,7 +142,7 @@ function PlaybackTimestamp({
   );
 }
 
-export function PlayerBar({
+export const PlayerBar = memo(function PlayerBar({
   playerState,
   playbackAnchor,
   displayPosition,
@@ -783,4 +784,4 @@ export function PlayerBar({
       </div>
     </footer>
   );
-}
+});

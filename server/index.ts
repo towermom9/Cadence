@@ -20,6 +20,10 @@ async function main() {
     wsHub.broadcastGuild(guildId);
   });
 
+  bot.music.setPositionSyncHandler((guildId, position, playing, paused) => {
+    wsHub.broadcastPosition(guildId, position, playing, paused);
+  });
+
   bot.setToastHandler((guildId, level, message) => {
     wsHub.broadcastToast(guildId, level, message);
   });

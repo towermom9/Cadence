@@ -52,6 +52,7 @@ export function useCadenceSocket(
   const retryCountRef = useRef(0);
   const toastIdRef = useRef(1);
   const anchorRef = useRef<PlaybackAnchor | null>(null);
+  const selectedGuildIdRef = useRef<string | null>(null);
   const seekLockRef = useRef<{
     target: number;
     startedAt: number;
@@ -157,6 +158,7 @@ export function useCadenceSocket(
 
         switch (msg.type) {
           case "ready":
+            selectedGuildIdRef.current = msg.selectedGuildId;
             setSelectedGuildId(msg.selectedGuildId);
             if (msg.selectedGuildId) {
               saveUiPrefs({ selectedGuildId: msg.selectedGuildId });
@@ -237,11 +239,74 @@ export function useCadenceSocket(
                 ? msg.state
                 : { ...msg.state, volume: resolvedVolume }
             );
+            selectedGuildIdRef.current = msg.state.guildId;
             setSelectedGuildId(msg.state.guildId);
             if (msg.state.guildId) {
               saveUiPrefs({ selectedGuildId: msg.state.guildId });
             }
             setDisplayPosition(Math.round(resolvedPos));
+            break;
+          }
+          case "positionSync": {
+            if (selectedGuildIdRef.current && msg.guildId !== selectedGuildIdRef.current) {
+              break;
+            }
+            const prevAnchor = anchorRef.current;
+            if (!prevAnchor) break;
+            const now = performance.now();
+            const lock = seekLockRef.current;
+            const duration = prevAnchor.duration;
+            const statusChanged =
+              prevAnchor.playing !== msg.playing || prevAnchor.paused !== msg.paused;
+
+            let resolvedPos = msg.position;
+            if (lock) {
+              if (now < lock.until && prevAnchor.trackId === lock.trackId) {
+                const expected = msg.paused
+                  ? lock.target
+                  : lock.target + (now - lock.startedAt);
+                if (Math.abs(msg.position - expected) > 2000) {
+                  resolvedPos = Math.min(duration || expected, Math.max(0, expected));
+                } else {
+                  seekLockRef.current = null;
+                }
+              } else {
+                seekLockRef.current = null;
+              }
+            } else if (
+              !statusChanged &&
+              prevAnchor.playing &&
+              !prevAnchor.paused &&
+              !prevAnchor.isStream &&
+              duration > 0
+            ) {
+              const estimated = Math.min(
+                duration,
+                Math.max(0, prevAnchor.position + (now - prevAnchor.syncedAt))
+              );
+              // When client interpolation is already within 1.2s of Lavalink, skip React re-renders
+              if (Math.abs(msg.position - estimated) < 1200) {
+                break;
+              }
+            }
+
+            const nextAnchor: PlaybackAnchor = {
+              ...prevAnchor,
+              position: resolvedPos,
+              syncedAt: now,
+              playing: msg.playing,
+              paused: msg.paused,
+            };
+            anchorRef.current = nextAnchor;
+            setPlaybackAnchor(nextAnchor);
+            setDisplayPosition(Math.round(resolvedPos));
+            if (statusChanged) {
+              setPlayerState((prev) =>
+                prev && prev.guildId === msg.guildId
+                  ? { ...prev, playing: msg.playing, paused: msg.paused, position: resolvedPos }
+                  : prev
+              );
+            }
             break;
           }
           case "searchResults":
@@ -328,6 +393,7 @@ export function useCadenceSocket(
   const selectGuild = useCallback(
     (guildId: string) => {
       volumeLockRef.current = null;
+      selectedGuildIdRef.current = guildId;
       setSelectedGuildId(guildId);
       setSettings(null);
       setLyricsState({ guildId, lyrics: null, loading: false });

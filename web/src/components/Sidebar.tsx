@@ -1,4 +1,4 @@
-import { useState, type DragEvent, type FormEvent, type MouseEvent } from "react";
+import { memo, useState, type DragEvent, type FormEvent, type MouseEvent } from "react";
 import {
   Bookmark,
   Compass,
@@ -48,7 +48,7 @@ const NAV_ITEMS: { id: Extract<MainView, "home" | "explore" | "library">; labelK
   { id: "library", labelKey: "nav.library", icon: Bookmark },
 ];
 
-export function Sidebar({
+export const Sidebar = memo(function Sidebar({
   activeView,
   nowPlayingOpen = false,
   selectedPlaylistId,
@@ -354,7 +354,7 @@ export function Sidebar({
       )}
     </>
   );
-}
+});
 
 export function MobileMenuButton({ onClick }: { onClick: () => void }) {
   return (

@@ -2484,7 +2484,7 @@ export function NowPlayingView({
                     longPressMs={longPressMs}
                     onSwipeRemove={() => onRemovePreviousTrack(prevIndex)}
                     onLongPress={(x, y) => openTrackMenuAt(x, y, track, { previousIndex: prevIndex })}
-                    className="rounded-lg"
+                    className="cv-row rounded-lg"
                   >
                   <div
                     data-timeline-row="true"
@@ -2902,7 +2902,7 @@ export function NowPlayingView({
                     longPressMs={longPressMs}
                     onSwipeRemove={() => onRemoveTrack(queueIndex)}
                     onLongPress={(x, y) => openTrackMenuAt(x, y, track, { queueIndex })}
-                    className="rounded-lg"
+                    className="cv-row rounded-lg"
                   >
                   <div
                     data-timeline-row="true"
@@ -3217,7 +3217,7 @@ export function NowPlayingView({
                         longPressMs={longPressMs}
                         onSwipeRemove={() => onRemoveTrack(queueIndex)}
                         onLongPress={(x, y) => openTrackMenuAt(x, y, track, { queueIndex })}
-                        className="rounded-lg"
+                        className="cv-row rounded-lg"
                       >
                       <div
                         data-timeline-row="true"

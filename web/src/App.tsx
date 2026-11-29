@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react";
 import { Bookmark, Compass, Home, Loader2, Settings } from "lucide-react";
 import type {
   AppMetaDTO,
@@ -12,20 +21,11 @@ import type {
 } from "@shared/types";
 import { loadUiPrefs } from "./utils/theme";
 import { AppFooter } from "./components/AppFooter";
-import { ArtistView } from "./components/ArtistView";
 import { ContextMenu, type ContextMenuState, type TrackMenuContext } from "./components/ContextMenu";
-import { ExploreView } from "./components/ExploreView";
 import { HomeView } from "./components/HomeView";
-import { KeyboardShortcutsModal } from "./components/KeyboardShortcutsModal";
-import { LibraryView } from "./components/LibraryView";
 import { LoginView } from "./components/LoginView";
-import { NowPlayingView, type NowPlayingTab } from "./components/NowPlayingView";
-import { OnboardingWizard } from "./components/OnboardingWizard";
+import type { NowPlayingTab } from "./components/NowPlayingView";
 import { PlayerBar } from "./components/PlayerBar";
-import { PlaylistDetailView } from "./components/PlaylistDetailView";
-import { SaveToPlaylistModal } from "./components/SaveToPlaylistModal";
-import { SearchResultsView } from "./components/SearchResultsView";
-import { SettingsView } from "./components/SettingsView";
 import { Sidebar, type MainView } from "./components/Sidebar";
 import { ToastStack } from "./components/ToastStack";
 import { TopBar } from "./components/TopBar";
@@ -39,6 +39,47 @@ import {
   type MobileSheetState,
 } from "./utils/navigation";
 import { sortPlaylists } from "./utils/playlists";
+
+const loadNowPlayingView = () =>
+  import("./components/NowPlayingView").then((m) => ({ default: m.NowPlayingView }));
+const NowPlayingView = lazy(loadNowPlayingView);
+const ArtistView = lazy(() =>
+  import("./components/ArtistView").then((m) => ({ default: m.ArtistView }))
+);
+const ExploreView = lazy(() =>
+  import("./components/ExploreView").then((m) => ({ default: m.ExploreView }))
+);
+const LibraryView = lazy(() =>
+  import("./components/LibraryView").then((m) => ({ default: m.LibraryView }))
+);
+const PlaylistDetailView = lazy(() =>
+  import("./components/PlaylistDetailView").then((m) => ({ default: m.PlaylistDetailView }))
+);
+const SearchResultsView = lazy(() =>
+  import("./components/SearchResultsView").then((m) => ({ default: m.SearchResultsView }))
+);
+const SettingsView = lazy(() =>
+  import("./components/SettingsView").then((m) => ({ default: m.SettingsView }))
+);
+const OnboardingWizard = lazy(() =>
+  import("./components/OnboardingWizard").then((m) => ({ default: m.OnboardingWizard }))
+);
+const KeyboardShortcutsModal = lazy(() =>
+  import("./components/KeyboardShortcutsModal").then((m) => ({
+    default: m.KeyboardShortcutsModal,
+  }))
+);
+const SaveToPlaylistModal = lazy(() =>
+  import("./components/SaveToPlaylistModal").then((m) => ({ default: m.SaveToPlaylistModal }))
+);
+
+function ViewFallback() {
+  return (
+    <div className="flex min-h-64 items-center justify-center text-zinc-400">
+      <Loader2 className="h-5 w-5 animate-spin text-white" />
+    </div>
+  );
+}
 
 function SkipToContentLink() {
   const { t } = useI18n();
@@ -335,11 +376,57 @@ export function App() {
     });
   }, []);
 
-  const handleLogout = async () => {
+  const handleLogout = useCallback(async () => {
     await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
     setUser(null);
     window.location.href = "/";
-  };
+  }, []);
+
+  const handleToggleDrawer = useCallback(() => {
+    setNowPlayingOpen((v) => !v);
+  }, []);
+
+  const handleOpenMobileMenu = useCallback(() => {
+    setMobileMenuOpen(true);
+  }, []);
+
+  const handleCloseMobileMenu = useCallback(() => {
+    setMobileMenuOpen(false);
+  }, []);
+
+  const handleOpenSettings = useCallback(() => {
+    navigateTo("settings");
+  }, [navigateTo]);
+
+  const handleOpenShortcuts = useCallback(() => {
+    setShortcutsOpen(true);
+  }, []);
+
+  const handleSelectPlaylist = useCallback(
+    (id: string) => {
+      setSelectedPlaylistId(id);
+      navigateTo("playlist");
+    },
+    [navigateTo]
+  );
+
+  const handlePlayPlaylistDefault = useCallback(
+    (id: string) => {
+      handlePlayPlaylist(id, false);
+    },
+    [handlePlayPlaylist]
+  );
+
+  const handlePlayTrackNow = useCallback(
+    (track: TrackDTO) => {
+      handleEnqueue([track], "now");
+    },
+    [handleEnqueue]
+  );
+
+  const handleLogoutClick = useCallback(() => {
+    void handleLogout();
+  }, [handleLogout]);
 
   const sortedPlaylists = useMemo(
     () => sortPlaylists(socket.playlists, socket.playlistSort),
@@ -743,6 +830,21 @@ export function App() {
     user,
   ]);
 
+  // Warm the Now Playing chunk during browser idle time after sign-in so opening it feels instant
+  useEffect(() => {
+    if (!user) return;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === "function") {
+      const id = win.requestIdleCallback(() => void loadNowPlayingView(), { timeout: 2500 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = setTimeout(() => void loadNowPlayingView(), 1200);
+    return () => clearTimeout(timer);
+  }, [user]);
+
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#030303] text-zinc-400">
@@ -753,7 +855,17 @@ export function App() {
 
   if (!user) {
     if (meta?.needsSetup) {
-      return <OnboardingWizard onComplete={loadSession} />;
+      return (
+        <Suspense
+          fallback={
+            <div className="flex min-h-screen items-center justify-center bg-[#030303] text-zinc-400">
+              <Loader2 className="h-6 w-6 animate-spin text-white" />
+            </div>
+          }
+        >
+          <OnboardingWizard onComplete={loadSession} />
+        </Suspense>
+      );
     }
     return <LoginView meta={meta} errorCode={authError} />;
   }
@@ -776,19 +888,27 @@ export function App() {
       </div>
       <ToastStack toasts={socket.toasts} onDismiss={socket.dismissToast} />
 
-      <SaveToPlaylistModal
-        tracks={saveModalTracks}
-        playlists={sortedPlaylists}
-        onClose={() => setSaveModalTracks(null)}
-        onSaveToPlaylist={socket.addTracksToPlaylist}
-        onCreatePlaylistWithTracks={socket.createPlaylistWithTracks}
-      />
+      {saveModalTracks !== null && (
+        <Suspense fallback={null}>
+          <SaveToPlaylistModal
+            tracks={saveModalTracks}
+            playlists={sortedPlaylists}
+            onClose={() => setSaveModalTracks(null)}
+            onSaveToPlaylist={socket.addTracksToPlaylist}
+            onCreatePlaylistWithTracks={socket.createPlaylistWithTracks}
+          />
+        </Suspense>
+      )}
 
-      <KeyboardShortcutsModal
-        open={shortcutsOpen}
-        stepSeconds={stepSeconds}
-        onClose={() => setShortcutsOpen(false)}
-      />
+      {shortcutsOpen && (
+        <Suspense fallback={null}>
+          <KeyboardShortcutsModal
+            open={shortcutsOpen}
+            stepSeconds={stepSeconds}
+            onClose={() => setShortcutsOpen(false)}
+          />
+        </Suspense>
+      )}
 
       <ContextMenu
         menu={contextMenu}
@@ -833,17 +953,14 @@ export function App() {
           playlists={sortedPlaylists}
           playlistSort={socket.playlistSort}
           onSelectView={navigateTo}
-          onSelectPlaylist={(id) => {
-            setSelectedPlaylistId(id);
-            navigateTo("playlist");
-          }}
+          onSelectPlaylist={handleSelectPlaylist}
           onCreatePlaylist={socket.createPlaylist}
           onImportPlaylist={socket.importPlaylist}
           onReorderPlaylists={socket.reorderPlaylists}
-          onPlayPlaylist={(id) => handlePlayPlaylist(id, false)}
+          onPlayPlaylist={handlePlayPlaylistDefault}
           onPlaylistContextMenu={handlePlaylistContextMenu}
           mobileOpen={mobileMenuOpen}
-          onCloseMobile={() => setMobileMenuOpen(false)}
+          onCloseMobile={handleCloseMobileMenu}
         />
 
         <div className="ytm-ambient flex min-w-0 flex-1 flex-col">
@@ -854,15 +971,15 @@ export function App() {
             selectedGuildId={socket.selectedGuildId}
             defaultSearchSource={socket.preferences.defaultSearchSource}
             searching={socket.searching}
-            onOpenMobileMenu={() => setMobileMenuOpen(true)}
+            onOpenMobileMenu={handleOpenMobileMenu}
             onSearch={handleSearch}
-            onPlayTrack={(track) => handleEnqueue([track], "now")}
+            onPlayTrack={handlePlayTrackNow}
             onOpenArtist={handleOpenArtist}
             onTrackContextMenu={handleTrackContextMenu}
             onSelectGuild={socket.selectGuild}
-            onOpenSettings={() => navigateTo("settings")}
-            onOpenShortcuts={() => setShortcutsOpen(true)}
-            onLogout={() => void handleLogout()}
+            onOpenSettings={handleOpenSettings}
+            onOpenShortcuts={handleOpenShortcuts}
+            onLogout={handleLogoutClick}
           />
 
           <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -903,6 +1020,7 @@ export function App() {
                   />
                 )}
 
+                <Suspense fallback={<ViewFallback />}>
                 {activeView === "explore" && (
                   <ExploreView
                     defaultSearchSource={socket.preferences.defaultSearchSource}
@@ -999,6 +1117,7 @@ export function App() {
                     onSaveSettings={socket.updateSettings}
                   />
                 )}
+                </Suspense>
 
                 <AppFooter
                   meta={effectiveMeta}
@@ -1016,6 +1135,7 @@ export function App() {
                   nowPlayingVisible ? "translate-y-0" : "pointer-events-none translate-y-full"
                 }`}
               >
+                <Suspense fallback={<ViewFallback />}>
                 <NowPlayingView
                   playerState={socket.playerState}
                   playbackAnchor={socket.playbackAnchor}
@@ -1070,6 +1190,7 @@ export function App() {
                   onTrackContextMenu={handleTrackContextMenu}
                   appVersion={appVersion}
                 />
+                </Suspense>
               </div>
             )}
           </div>
@@ -1085,7 +1206,7 @@ export function App() {
           socket.playerState?.current && likedTrackIds.has(socket.playerState.current.identifier)
         )}
         artworkSeekSeconds={socket.preferences.artworkSeekSeconds}
-        onToggleDrawer={() => setNowPlayingOpen((v) => !v)}
+        onToggleDrawer={handleToggleDrawer}
         onTogglePause={socket.togglePause}
         onSkip={socket.skip}
         onPrevious={socket.previous}

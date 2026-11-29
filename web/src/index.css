@@ -369,3 +369,9 @@ body,
 .skip-link:focus {
   top: 16px;
 }
+
+/* Skip off-screen style/layout/paint work on long track lists while preserving scroll height */
+.cv-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
+}

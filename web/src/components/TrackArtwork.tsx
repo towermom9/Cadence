@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { Disc3 } from "lucide-react";
 import type { TrackDTO } from "@shared/types";
 
@@ -132,7 +132,7 @@ interface Props {
   iconClassName?: string;
 }
 
-export function TrackArtwork({
+function TrackArtworkInner({
   track,
   alt,
   className = "h-full w-full",
@@ -213,3 +213,15 @@ export function TrackArtwork({
     </div>
   );
 }
+
+export const TrackArtwork = memo(
+  TrackArtworkInner,
+  (prev, next) =>
+    prev.track?.identifier === next.track?.identifier &&
+    prev.track?.artworkUrl === next.track?.artworkUrl &&
+    prev.track?.uri === next.track?.uri &&
+    prev.track?.sourceName === next.track?.sourceName &&
+    prev.alt === next.alt &&
+    prev.className === next.className &&
+    prev.iconClassName === next.iconClassName
+);
