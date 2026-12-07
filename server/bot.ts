@@ -4,6 +4,7 @@ import {
   ActivityType,
   ApplicationIntegrationType,
   AttachmentBuilder,
+  AuditLogEvent,
   type AutocompleteInteraction,
   ButtonBuilder,
   ButtonStyle,
@@ -124,6 +125,29 @@ interface PendingRelatedSession {
   tracks: TrackDTO[];
   mode: "next" | "end";
   createdAt: number;
+}
+
+export interface InviteAuthCheckInput {
+  ownerOnlyInvites: boolean;
+  botOwnerIds: string[];
+  guildOwnerId: string;
+  auditLogAvailable: boolean;
+  auditLogExecutorId: string | null;
+  ownerCanManageInGuild: boolean;
+}
+
+/**
+ * Pure policy check for whether Cadence is allowed to remain in a newly joined Discord server
+ * when "Only Bot Owner can invite" mode is enabled.
+ */
+export function isGuildInviteAuthorized(input: InviteAuthCheckInput): boolean {
+  if (!input.ownerOnlyInvites) return true;
+  if (input.botOwnerIds.length === 0) return true;
+  if (input.botOwnerIds.includes(input.guildOwnerId)) return true;
+  if (input.auditLogAvailable && input.auditLogExecutorId) {
+    return input.botOwnerIds.includes(input.auditLogExecutorId);
+  }
+  return input.ownerCanManageInGuild;
 }
 
 export class CadenceBot {
@@ -291,6 +315,12 @@ export class CadenceBot {
     return this.ready && Boolean(this.client.user);
   }
 
+  getBotOwnerIds(): string[] {
+    const ids = new Set<string>(this.botOwnerIds);
+    if (config.ownerUserId) ids.add(config.ownerUserId);
+    return [...ids];
+  }
+
   isBotOwner(userId: string): boolean {
     if (!userId) return false;
     if (config.ownerUserId && config.ownerUserId === userId) return true;
@@ -390,12 +420,18 @@ export class CadenceBot {
     return { reachable: false, version: null };
   }
 
-  getBotMeta(lavalinkProbe?: { reachable: boolean; version: string | null }): AppMetaDTO {
+  getBotMeta(
+    lavalinkProbe?: { reachable: boolean; version: string | null },
+    options?: { isBotOwner?: boolean }
+  ): AppMetaDTO {
     const user = this.client.user;
     const clientId = user?.id || config.discordClientId || null;
-    const inviteUrl = clientId
-      ? `https://discord.com/oauth2/authorize?client_id=${clientId}&permissions=36700160&scope=bot%20applications.commands`
-      : null;
+    const ownerOnlyInvites = this.db.getOwnerOnlyInvites();
+    const canInvite = !ownerOnlyInvites || Boolean(options?.isBotOwner);
+    const inviteUrl =
+      clientId && canInvite
+        ? `https://discord.com/oauth2/authorize?client_id=${clientId}&permissions=36700160&scope=bot%20applications.commands`
+        : null;
 
     const managerConnected = this.music.isLavalinkConnected();
     let connectedVersion: string | null = null;
@@ -414,6 +450,7 @@ export class CadenceBot {
       botName: user?.username || "Cadence",
       botAvatarUrl: user ? user.displayAvatarURL({ size: 256 }) : null,
       inviteUrl,
+      ownerOnlyInvites,
       lavalinkConnected: managerConnected || Boolean(lavalinkProbe?.reachable),
       lavalinkVersion: connectedVersion ?? lavalinkProbe?.version ?? null,
       needsSetup: config.needsSetup,
@@ -795,10 +832,37 @@ export class CadenceBot {
     }
   }
 
+  async resolveUserGuildContext(
+    userId: string,
+    oauthGuilds: DiscordOAuthGuild[]
+  ): Promise<GuildSummaryDTO[]> {
+    // When OAuth /users/@me/guilds fails (e.g. expired access token after restart or Discord 429),
+    // verify membership directly against the bot's active guilds so mutual servers never disappear.
+    if (oauthGuilds.length === 0 && this.client.guilds.cache.size > 0) {
+      const lookups: Promise<unknown>[] = [];
+      for (const guild of this.client.guilds.cache.values()) {
+        if (guild.ownerId === userId || guild.members.cache.has(userId)) continue;
+        lookups.push(
+          Promise.race([
+            guild.members.fetch(userId).catch(() => null),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+          ])
+        );
+        if (lookups.length >= 25) break;
+      }
+      if (lookups.length > 0) {
+        await Promise.allSettled(lookups);
+      }
+    }
+    return this.getUserGuildContext(userId, oauthGuilds);
+  }
+
   getUserGuildContext(userId: string, oauthGuilds: DiscordOAuthGuild[]): GuildSummaryDTO[] {
     const summaries: GuildSummaryDTO[] = [];
+    const seenGuildIds = new Set<string>();
 
     for (const og of oauthGuilds) {
+      seenGuildIds.add(og.id);
       const botGuild = this.client.guilds.cache.get(og.id);
       const perms = BigInt(og.permissions || "0");
       const canManage =
@@ -839,6 +903,33 @@ export class CadenceBot {
         inVoice,
         hasActivePlayer,
         memberCount: botGuild?.memberCount,
+      });
+    }
+
+    // Fallback: include any mutual guild from the bot's live cache missing from OAuth results
+    for (const botGuild of this.client.guilds.cache.values()) {
+      if (seenGuildIds.has(botGuild.id)) continue;
+      const member = botGuild.members.cache.get(userId);
+      const isOwner = botGuild.ownerId === userId;
+      if (!member && !isOwner) continue;
+
+      const inVoice = Boolean(member?.voice.channelId);
+      const player = this.music.getPlayer(botGuild.id);
+      const hasActivePlayer = Boolean(
+        player && (player.playing || player.paused || player.queue.current)
+      );
+      summaries.push({
+        id: botGuild.id,
+        name: botGuild.name,
+        iconUrl: botGuild.iconURL({ size: 128 }) ?? null,
+        botPresent: true,
+        canManage: this.isGuildAdmin(botGuild.id, userId),
+        isOwner,
+        hasAccess: this.hasGuildAccess(botGuild.id, userId),
+        accessTier: this.getUserAccessTier(botGuild.id, userId),
+        inVoice,
+        hasActivePlayer,
+        memberCount: botGuild.memberCount,
       });
     }
 
@@ -987,6 +1078,73 @@ export class CadenceBot {
           void this.runMonthlyWrappedCheck().catch(() => {});
         }, 15 * 60_000);
         void this.runMonthlyWrappedCheck().catch(() => {});
+      }
+    });
+
+    this.client.on(Events.GuildCreate, async (guild) => {
+      if (!this.db.getOwnerOnlyInvites()) return;
+      const botOwnerIds = this.getBotOwnerIds();
+      if (botOwnerIds.length === 0) return;
+
+      let auditLogAvailable = false;
+      let auditLogExecutorId: string | null = null;
+      try {
+        const logs = await guild.fetchAuditLogs({ type: AuditLogEvent.BotAdd, limit: 5 });
+        auditLogAvailable = true;
+        const botUserId = this.client.user?.id;
+        const now = Date.now();
+        for (const entry of logs.entries.values()) {
+          if (botUserId && entry.targetId === botUserId && now - entry.createdTimestamp < 120_000) {
+            auditLogExecutorId = entry.executorId ?? null;
+            break;
+          }
+        }
+      } catch {
+        // Bot may not have ViewAuditLog permission in the new server
+      }
+
+      let ownerCanManageInGuild = false;
+      if (!auditLogAvailable || !auditLogExecutorId) {
+        for (const ownerId of botOwnerIds) {
+          const member = await guild.members.fetch(ownerId).catch(() => null);
+          if (
+            member &&
+            (member.permissions.has(PermissionsBitField.Flags.Administrator) ||
+              member.permissions.has(PermissionsBitField.Flags.ManageGuild))
+          ) {
+            ownerCanManageInGuild = true;
+            break;
+          }
+        }
+      }
+
+      const authorized = isGuildInviteAuthorized({
+        ownerOnlyInvites: true,
+        botOwnerIds,
+        guildOwnerId: guild.ownerId,
+        auditLogAvailable,
+        auditLogExecutorId,
+        ownerCanManageInGuild,
+      });
+
+      if (!authorized) {
+        console.warn(
+          `[Security] Leaving unauthorized server "${guild.name}" (${guild.id}) - Owner-Only Invites is enabled.`
+        );
+        await guild.leave().catch((err) => {
+          console.error(`[Security] Failed to leave unauthorized server ${guild.id}:`, err);
+        });
+        const primaryOwnerId = botOwnerIds[0];
+        if (primaryOwnerId) {
+          const ownerUser = await this.client.users.fetch(primaryOwnerId).catch(() => null);
+          if (ownerUser) {
+            const notice = this.buildBotEmbed(
+              `Declined an unauthorized server invite to **${guild.name}** (\`${guild.id}\`) because **Owner-Only Invites** is enabled in System Settings.`,
+              { title: "Unauthorized Server Invite Blocked", tone: "warn" }
+            );
+            await ownerUser.send({ embeds: [notice] }).catch(() => {});
+          }
+        }
       }
     });
 

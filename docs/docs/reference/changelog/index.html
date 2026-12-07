@@ -68,7 +68,18 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-2-24">v0.2.24 <span class="release-badge">Latest</span> <span class="release-date">2026-12-08</span></h2>
+        <h2 id="v0-2-25">v0.2.25 <span class="release-badge">Latest</span> <span class="release-date">2026-12-08</span></h2>
+        <ul>
+          <li>Fixed mutual Discord servers disappearing after a restart or once Discord's 7-day OAuth2 access token expires (forcing sign-out/sign-in while playback still worked):</li>
+          <li>Persisted OAuth2 <code>refresh_token</code> and <code>token_expires_at</code> on <code>sessions</code> (<code>server/db.ts</code>) and added automatic token refresh in <code>fetchDiscordUserGuilds</code> (<code>server/auth.ts</code>) before expiry or on <code>401</code>.</li>
+          <li>Added bot-side mutual guild fallback in <code>CadenceBot.getUserGuildContext</code> and <code>resolveUserGuildContext</code> (<code>server/bot.ts</code>) so active mutual servers from the bot's live guild cache are always returned even when OAuth <code>/users/@me/guilds</code> fails or for older sessions without a refresh token.</li>
+          <li>Auto-refreshed <code>/api/me</code> in <code>web/src/App.tsx</code> whenever the WebSocket reconnects after a restart or the bot finishes booting.</li>
+          <li>Added <strong>Bot Owner-Only Server Invites</strong> (<code>ownerOnlyInvites</code> under <strong>Settings -&gt; System</strong>, <code>app_config.owner_only_invites</code>, and <code>POST /api/system/invites</code> restricted to the Bot Owner):</li>
+          <li>Hides dashboard invite links and invitable servers in <code>TopBar</code> / <code>LoginView</code> for everyone except the Bot Owner (broadcast live over WebSocket via <code>wsHub.broadcastMeta</code>).</li>
+          <li>Enforces the restriction on Discord (<code>Events.GuildCreate</code> in <code>server/bot.ts</code>): automatically leaves any newly joined server not invited by a Bot Owner (verified via <code>AuditLogEvent.BotAdd</code> or guild ownership / ManageGuild fallback) and notifies the Bot Owner via DM embed.</li>
+        </ul>
+
+        <h2 id="v0-2-24">v0.2.24 <span class="release-date">2026-12-08</span></h2>
         <ul>
           <li>Added background <strong>next-track pre-resolution</strong> (<code>MusicService.preloadNextTracks</code> and <code>pickTracksToPreload</code> in <code>server/music.ts</code>): while a song is playing or whenever the queue updates, Cadence automatically pre-resolves up to the next 2 upcoming <code>UnresolvedTrack</code>s (from Artist pages, Playlists, History, Restored sessions, Recommendations, or Spotify/Deezer, including Queue Loop wrap-around tracks) in the background so their Lavalink <code>encoded</code> payloads are ready before the current track finishes, preserving <code>userData</code> (<code>isAutoplay</code>, <code>addedBy</code>) and <code>requester</code>.</li>
         </ul>

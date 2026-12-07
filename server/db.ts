@@ -171,6 +171,7 @@ export interface StoredAppConfig {
   defaultSearchSource: SearchSource;
   trackStuckTimeoutMs?: number;
   systemTimezone?: string;
+  ownerOnlyInvites?: boolean;
   ownerUserId: string | null;
   setupCompleted: boolean;
   updatedAt: number;
@@ -185,6 +186,7 @@ interface AppConfigRow {
   default_search_source: string;
   track_stuck_timeout_ms?: number;
   system_timezone?: string | null;
+  owner_only_invites?: number;
   owner_user_id: string | null;
   setup_completed: number;
   updated_at: number;
@@ -194,6 +196,8 @@ export interface SessionRecord {
   id: string;
   user: UserProfileDTO;
   accessToken: string;
+  refreshToken: string | null;
+  tokenExpiresAt: number | null;
   expiresAt: number;
 }
 
@@ -283,6 +287,8 @@ interface SessionRow {
   global_name: string | null;
   avatar_url: string | null;
   access_token: string;
+  refresh_token?: string | null;
+  token_expires_at?: number | null;
   expires_at: number;
 }
 
@@ -591,6 +597,22 @@ export class CadenceDatabase {
       this.db.exec(
         `ALTER TABLE app_config ADD COLUMN system_timezone TEXT NOT NULL DEFAULT 'UTC'`
       );
+    }
+    if (!appConfigCols.includes("owner_only_invites")) {
+      this.db.exec(
+        `ALTER TABLE app_config ADD COLUMN owner_only_invites INTEGER NOT NULL DEFAULT 0`
+      );
+    }
+
+    const sessionCols = this.db
+      .query<{ name: string }, []>(`PRAGMA table_info(sessions)`)
+      .all()
+      .map((col) => col.name);
+    if (!sessionCols.includes("refresh_token")) {
+      this.db.exec(`ALTER TABLE sessions ADD COLUMN refresh_token TEXT`);
+    }
+    if (!sessionCols.includes("token_expires_at")) {
+      this.db.exec(`ALTER TABLE sessions ADD COLUMN token_expires_at INTEGER`);
     }
 
     this.db.exec(`
@@ -1863,23 +1885,58 @@ export class CadenceDatabase {
     this.db.query(`DELETE FROM play_history WHERE user_id = ?`).run(userId);
   }
 
-  createSession(user: UserProfileDTO, accessToken: string, ttlMs = 30 * 24 * 60 * 60 * 1000): SessionRecord {
+  createSession(
+    user: UserProfileDTO,
+    accessToken: string,
+    ttlMs = 30 * 24 * 60 * 60 * 1000,
+    tokens?: { refreshToken?: string | null; tokenExpiresAt?: number | null }
+  ): SessionRecord {
     const id = randomUUID();
     const expiresAt = Date.now() + ttlMs;
+    const refreshToken = tokens?.refreshToken ?? null;
+    const tokenExpiresAt =
+      typeof tokens?.tokenExpiresAt === "number" && Number.isFinite(tokens.tokenExpiresAt)
+        ? Math.round(tokens.tokenExpiresAt)
+        : null;
     this.db
       .query(
-        `INSERT INTO sessions (id, user_id, username, global_name, avatar_url, access_token, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO sessions (id, user_id, username, global_name, avatar_url, access_token, refresh_token, token_expires_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(id, user.id, user.username, user.globalName, user.avatarUrl, accessToken, expiresAt);
+      .run(
+        id,
+        user.id,
+        user.username,
+        user.globalName,
+        user.avatarUrl,
+        accessToken,
+        refreshToken,
+        tokenExpiresAt,
+        expiresAt
+      );
 
-    return { id, user, accessToken, expiresAt };
+    return { id, user, accessToken, refreshToken, tokenExpiresAt, expiresAt };
+  }
+
+  updateSessionTokens(
+    sessionId: string,
+    accessToken: string,
+    refreshToken: string | null,
+    tokenExpiresAt: number | null
+  ): void {
+    this.db
+      .query(
+        `UPDATE sessions
+         SET access_token = ?, refresh_token = ?, token_expires_at = ?
+         WHERE id = ?`
+      )
+      .run(accessToken, refreshToken, tokenExpiresAt, sessionId);
   }
 
   getSession(sessionId: string): SessionRecord | null {
     const row = this.db
       .query<SessionRow, [string]>(
-        `SELECT id, user_id, username, global_name, avatar_url, access_token, expires_at
+        `SELECT id, user_id, username, global_name, avatar_url, access_token, refresh_token, token_expires_at, expires_at
          FROM sessions WHERE id = ?`
       )
       .get(sessionId);
@@ -1899,6 +1956,8 @@ export class CadenceDatabase {
         avatarUrl: row.avatar_url,
       },
       accessToken: row.access_token,
+      refreshToken: row.refresh_token ?? null,
+      tokenExpiresAt: typeof row.token_expires_at === "number" ? row.token_expires_at : null,
       expiresAt: row.expires_at,
     };
   }
@@ -1915,7 +1974,7 @@ export class CadenceDatabase {
     const row = this.db
       .query<AppConfigRow, []>(
         `SELECT discord_token, discord_client_id, discord_client_secret, dashboard_url,
-                bot_prefix, default_search_source, track_stuck_timeout_ms, system_timezone, owner_user_id, setup_completed, updated_at
+                bot_prefix, default_search_source, track_stuck_timeout_ms, system_timezone, owner_only_invites, owner_user_id, setup_completed, updated_at
          FROM app_config WHERE id = 1`
       )
       .get();
@@ -1931,6 +1990,7 @@ export class CadenceDatabase {
       defaultSearchSource: (row.default_search_source || "ytmsearch") as SearchSource,
       trackStuckTimeoutMs: normalizeTrackStuckTimeoutMs(row.track_stuck_timeout_ms, 20000),
       systemTimezone: normalizeTimeZone(row.system_timezone, "UTC"),
+      ownerOnlyInvites: row.owner_only_invites === 1,
       ownerUserId: row.owner_user_id,
       setupCompleted: row.setup_completed === 1,
       updatedAt: row.updated_at,
@@ -1946,6 +2006,15 @@ export class CadenceDatabase {
     return normalizeTimeZone(row?.system_timezone, "UTC");
   }
 
+  getOwnerOnlyInvites(): boolean {
+    const row = this.db
+      .query<{ owner_only_invites: number | null }, []>(
+        `SELECT owner_only_invites FROM app_config WHERE id = 1`
+      )
+      .get();
+    return row?.owner_only_invites === 1;
+  }
+
   saveAppConfig(cfg: Omit<StoredAppConfig, "updatedAt">): StoredAppConfig {
     const updatedAt = Date.now();
     const stuckTimeoutMs = normalizeTrackStuckTimeoutMs(
@@ -1953,13 +2022,14 @@ export class CadenceDatabase {
       config.trackStuckTimeoutMs
     );
     const systemTimezone = normalizeTimeZone(cfg.systemTimezone, "UTC");
+    const ownerOnlyInvites = Boolean(cfg.ownerOnlyInvites);
     this.db
       .query(
         `INSERT INTO app_config (
            id, discord_token, discord_client_id, discord_client_secret,
-           dashboard_url, bot_prefix, default_search_source, track_stuck_timeout_ms, system_timezone, owner_user_id,
+           dashboard_url, bot_prefix, default_search_source, track_stuck_timeout_ms, system_timezone, owner_only_invites, owner_user_id,
            setup_completed, updated_at
-         ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            discord_token = excluded.discord_token,
            discord_client_id = excluded.discord_client_id,
@@ -1969,6 +2039,7 @@ export class CadenceDatabase {
            default_search_source = excluded.default_search_source,
            track_stuck_timeout_ms = excluded.track_stuck_timeout_ms,
            system_timezone = excluded.system_timezone,
+           owner_only_invites = excluded.owner_only_invites,
            owner_user_id = excluded.owner_user_id,
            setup_completed = excluded.setup_completed,
            updated_at = excluded.updated_at`
@@ -1982,12 +2053,19 @@ export class CadenceDatabase {
         cfg.defaultSearchSource,
         stuckTimeoutMs,
         systemTimezone,
+        ownerOnlyInvites ? 1 : 0,
         cfg.ownerUserId,
         cfg.setupCompleted ? 1 : 0,
         updatedAt
       );
 
-    return { ...cfg, trackStuckTimeoutMs: stuckTimeoutMs, systemTimezone, updatedAt };
+    return {
+      ...cfg,
+      trackStuckTimeoutMs: stuckTimeoutMs,
+      systemTimezone,
+      ownerOnlyInvites,
+      updatedAt,
+    };
   }
 
   updateDashboardUrl(dashboardUrl: string): StoredAppConfig {
@@ -2002,6 +2080,7 @@ export class CadenceDatabase {
       defaultSearchSource: existing?.defaultSearchSource || config.defaultSearchSource,
       trackStuckTimeoutMs: existing?.trackStuckTimeoutMs ?? config.trackStuckTimeoutMs,
       systemTimezone: existing?.systemTimezone ?? "UTC",
+      ownerOnlyInvites: existing?.ownerOnlyInvites ?? false,
       ownerUserId: existing?.ownerUserId ?? config.ownerUserId ?? null,
       setupCompleted: existing?.setupCompleted ?? true,
     });
@@ -2019,6 +2098,7 @@ export class CadenceDatabase {
       defaultSearchSource: existing?.defaultSearchSource || config.defaultSearchSource,
       trackStuckTimeoutMs: clamped,
       systemTimezone: existing?.systemTimezone ?? "UTC",
+      ownerOnlyInvites: existing?.ownerOnlyInvites ?? false,
       ownerUserId: existing?.ownerUserId ?? config.ownerUserId ?? null,
       setupCompleted: existing?.setupCompleted ?? true,
     });
@@ -2037,6 +2117,24 @@ export class CadenceDatabase {
       defaultSearchSource: existing?.defaultSearchSource || config.defaultSearchSource,
       trackStuckTimeoutMs: existing?.trackStuckTimeoutMs ?? config.trackStuckTimeoutMs,
       systemTimezone: normalized,
+      ownerOnlyInvites: existing?.ownerOnlyInvites ?? false,
+      ownerUserId: existing?.ownerUserId ?? config.ownerUserId ?? null,
+      setupCompleted: existing?.setupCompleted ?? true,
+    });
+  }
+
+  updateOwnerOnlyInvites(enabled: boolean): StoredAppConfig {
+    const existing = this.getAppConfig();
+    return this.saveAppConfig({
+      discordToken: existing?.discordToken ?? config.discordToken,
+      discordClientId: existing?.discordClientId ?? config.discordClientId,
+      discordClientSecret: existing?.discordClientSecret ?? config.discordClientSecret,
+      dashboardUrl: existing?.dashboardUrl || config.dashboardUrl,
+      botPrefix: existing?.botPrefix || config.botPrefix,
+      defaultSearchSource: existing?.defaultSearchSource || config.defaultSearchSource,
+      trackStuckTimeoutMs: existing?.trackStuckTimeoutMs ?? config.trackStuckTimeoutMs,
+      systemTimezone: existing?.systemTimezone ?? "UTC",
+      ownerOnlyInvites: Boolean(enabled),
       ownerUserId: existing?.ownerUserId ?? config.ownerUserId ?? null,
       setupCompleted: existing?.setupCompleted ?? true,
     });

@@ -231,6 +231,25 @@ export function App() {
   const socket = useCadenceSocket(Boolean(user), initialPreferences);
   useGlobalLongPress(socket.preferences.longPressMs, Boolean(user));
 
+  // Refresh /api/me automatically after a server restart / WS reconnect or when the bot finishes booting
+  const prevSocketConnectedRef = useRef(false);
+  const lastGuildRefreshRef = useRef(0);
+  useEffect(() => {
+    const wasConnected = prevSocketConnectedRef.current;
+    prevSocketConnectedRef.current = socket.connected;
+    if (!user || !socket.connected) return;
+
+    const now = Date.now();
+    const reconnected = !wasConnected;
+    const missingMutual =
+      Boolean(socket.meta?.botReady) && !guilds.some((g) => g.botPresent);
+
+    if ((reconnected || missingMutual) && now - lastGuildRefreshRef.current > 4000) {
+      lastGuildRefreshRef.current = now;
+      void loadSession();
+    }
+  }, [guilds, loadSession, socket.connected, socket.meta?.botReady, user]);
+
   // Auto-select saved/mutual guild with the bot if server didn't preselect one
   useEffect(() => {
     if (!socket.connected || socket.selectedGuildId) return;
@@ -1034,6 +1053,7 @@ export function App() {
           <TopBar
             user={user}
             meta={effectiveMeta}
+            isBotOwner={isBotOwner}
             guilds={guilds}
             selectedGuildId={socket.selectedGuildId}
             listeners={socket.playerState?.listeners}

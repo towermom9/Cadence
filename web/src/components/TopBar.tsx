@@ -41,6 +41,7 @@ import { TrackArtwork } from "./TrackArtwork";
 interface Props {
   user: UserProfileDTO;
   meta: AppMetaDTO | null;
+  isBotOwner?: boolean;
   guilds: GuildSummaryDTO[];
   selectedGuildId: string | null;
   listeners?: ListenerDTO[];
@@ -70,6 +71,7 @@ const SEARCH_SOURCES: { id: SearchSource; label: string }[] = [
 export function TopBar({
   user,
   meta,
+  isBotOwner = false,
   guilds,
   selectedGuildId,
   listeners = [],
@@ -114,7 +116,10 @@ export function TopBar({
   }, [defaultSearchSource]);
 
   const botGuilds = guilds.filter((g) => g.botPresent);
-  const invitableGuilds = guilds.filter((g) => !g.botPresent && g.canManage);
+  const canInviteToServers = !meta?.ownerOnlyInvites || isBotOwner;
+  const invitableGuilds = canInviteToServers
+    ? guilds.filter((g) => !g.botPresent && g.canManage)
+    : [];
   const currentGuild = guilds.find((g) => g.id === selectedGuildId) ?? null;
 
   useEffect(() => {
@@ -596,7 +601,9 @@ export function TopBar({
             <div className="mt-1 max-h-64 space-y-0.5 overflow-y-auto">
               {botGuilds.length === 0 ? (
                 <p className="px-2.5 py-3 text-xs text-zinc-400">
-                  No mutual servers yet. Invite Cadence below.
+                  {canInviteToServers
+                    ? "No mutual servers yet. Invite Cadence below."
+                    : "No mutual servers yet. Ask the bot owner to invite Cadence."}
                 </p>
               ) : (
                 botGuilds.map((guild) => {

@@ -13,7 +13,7 @@ const tempDir = mkdtempSync(join(tmpdir(), "cadence-bot-test-"));
 process.env.DATA_DIR = tempDir;
 
 const { CadenceDatabase } = await import("../server/db");
-const { CadenceBot, formatDuration } = await import("../server/bot");
+const { CadenceBot, formatDuration, isGuildInviteAuthorized } = await import("../server/bot");
 
 const DISCORD_NAME_RE = /^[-_\p{L}\p{N}\p{sc=Deva}\p{sc=Thai}]{1,32}$/u;
 
@@ -387,5 +387,153 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
     expect(bot.hasGuildAccess(guildId, "user-dj")).toBe(true);
     expect(bot.isGuildAdmin(guildId, "user-dj")).toBe(false);
     expect(bot.isGuildAdmin(guildId, "user-admin")).toBe(true);
+  });
+
+  test("falls back to bot guild cache when OAuth guilds are empty and enforces owner-only invites", () => {
+    const guildId = "guild-fallback-1";
+    const memberMap = new Map([
+      [
+        "member-1",
+        {
+          ...makeMockMember({ id: "member-1" }),
+          voice: { channelId: "vc-1" },
+        },
+      ],
+    ]);
+
+    const mockGuild = {
+      id: guildId,
+      name: "Mutual Music Server",
+      ownerId: "owner-1",
+      memberCount: 12,
+      iconURL: () => "https://cdn.discordapp.com/icons/guild-fallback-1/icon.webp",
+      members: {
+        cache: {
+          get: (id: string) => memberMap.get(id),
+          has: (id: string) => memberMap.has(id),
+        },
+      },
+    };
+
+    const internal = bot as unknown as {
+      client: {
+        user: { id: string; username: string; displayAvatarURL: () => string } | null;
+        guilds: {
+          cache: {
+            get: (id: string) => typeof mockGuild | undefined;
+            values: () => IterableIterator<typeof mockGuild>;
+          };
+        };
+      };
+    };
+    const prevGet = internal.client.guilds.cache.get;
+    const prevValues = internal.client.guilds.cache.values;
+    const prevUser = internal.client.user;
+
+    try {
+      internal.client.guilds.cache.get = (id: string) => (id === guildId ? mockGuild : undefined);
+      internal.client.guilds.cache.values = () => [mockGuild].values();
+      internal.client.user = {
+        id: "bot-client-123",
+        username: "Cadence",
+        displayAvatarURL: () => "https://cdn.discordapp.com/avatars/bot.png",
+      };
+
+      // OAuth returned [] (e.g. expired access token after restart), but bot cache still finds the mutual server
+      const mutual = bot.getUserGuildContext("member-1", []);
+      expect(mutual.length).toBe(1);
+      expect(mutual[0].id).toBe(guildId);
+      expect(mutual[0].name).toBe("Mutual Music Server");
+      expect(mutual[0].botPresent).toBe(true);
+      expect(mutual[0].inVoice).toBe(true);
+
+      // Non-members are NOT leaked from bot cache
+      expect(bot.getUserGuildContext("stranger-999", [])).toEqual([]);
+
+      // Owner-Only Invites hides inviteUrl from non-owners while keeping it for Bot Owner
+      db.updateOwnerOnlyInvites(true);
+      const regularMeta = bot.getBotMeta(undefined, { isBotOwner: false });
+      const ownerMeta = bot.getBotMeta(undefined, { isBotOwner: true });
+      expect(regularMeta.ownerOnlyInvites).toBe(true);
+      expect(regularMeta.inviteUrl).toBeNull();
+      expect(ownerMeta.ownerOnlyInvites).toBe(true);
+      expect(ownerMeta.inviteUrl).toContain("bot-client-123");
+
+      db.updateOwnerOnlyInvites(false);
+      expect(bot.getBotMeta(undefined, { isBotOwner: false }).inviteUrl).toContain("bot-client-123");
+    } finally {
+      internal.client.guilds.cache.get = prevGet;
+      internal.client.guilds.cache.values = prevValues;
+      internal.client.user = prevUser;
+    }
+
+    // Pure invite authorization policy checks
+    expect(
+      isGuildInviteAuthorized({
+        ownerOnlyInvites: false,
+        botOwnerIds: ["owner-bot"],
+        guildOwnerId: "other-user",
+        auditLogAvailable: true,
+        auditLogExecutorId: "other-user",
+        ownerCanManageInGuild: false,
+      })
+    ).toBe(true);
+
+    expect(
+      isGuildInviteAuthorized({
+        ownerOnlyInvites: true,
+        botOwnerIds: ["owner-bot"],
+        guildOwnerId: "owner-bot",
+        auditLogAvailable: false,
+        auditLogExecutorId: null,
+        ownerCanManageInGuild: false,
+      })
+    ).toBe(true);
+
+    expect(
+      isGuildInviteAuthorized({
+        ownerOnlyInvites: true,
+        botOwnerIds: ["owner-bot"],
+        guildOwnerId: "other-owner",
+        auditLogAvailable: true,
+        auditLogExecutorId: "owner-bot",
+        ownerCanManageInGuild: false,
+      })
+    ).toBe(true);
+
+    // Reject if audit log proves someone else added the bot, even if owner has ManageGuild there
+    expect(
+      isGuildInviteAuthorized({
+        ownerOnlyInvites: true,
+        botOwnerIds: ["owner-bot"],
+        guildOwnerId: "other-owner",
+        auditLogAvailable: true,
+        auditLogExecutorId: "someone-else",
+        ownerCanManageInGuild: true,
+      })
+    ).toBe(false);
+
+    // Fallback without ViewAuditLog: allow if bot owner can manage the server, reject otherwise
+    expect(
+      isGuildInviteAuthorized({
+        ownerOnlyInvites: true,
+        botOwnerIds: ["owner-bot"],
+        guildOwnerId: "other-owner",
+        auditLogAvailable: false,
+        auditLogExecutorId: null,
+        ownerCanManageInGuild: true,
+      })
+    ).toBe(true);
+
+    expect(
+      isGuildInviteAuthorized({
+        ownerOnlyInvites: true,
+        botOwnerIds: ["owner-bot"],
+        guildOwnerId: "other-owner",
+        auditLogAvailable: false,
+        auditLogExecutorId: null,
+        ownerCanManageInGuild: false,
+      })
+    ).toBe(false);
   });
 });

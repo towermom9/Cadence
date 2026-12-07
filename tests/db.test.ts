@@ -412,4 +412,36 @@ describe("server/db (isolated SQLite)", () => {
     expect(localCopy!.lastSyncedAt).toBeNull();
     expect(localCopy!.tracks.map((t) => t.identifier)).toEqual(["snap-id-1", "snap-id-2"]);
   });
+
+  test("persists OAuth refresh tokens on sessions and ownerOnlyInvites across app_config updates", () => {
+    const futureExp = Date.now() + 3_600_000;
+    const session = db.createSession(
+      { id: "u-refresh", username: "refresher", globalName: "Refresher", avatarUrl: null },
+      "access-1",
+      60_000,
+      { refreshToken: "refresh-1", tokenExpiresAt: futureExp }
+    );
+    const loaded = db.getSession(session.id);
+    expect(loaded).not.toBeNull();
+    expect(loaded!.accessToken).toBe("access-1");
+    expect(loaded!.refreshToken).toBe("refresh-1");
+    expect(loaded!.tokenExpiresAt).toBe(futureExp);
+
+    const nextExp = Date.now() + 7_200_000;
+    db.updateSessionTokens(session.id, "access-2", "refresh-2", nextExp);
+    const refreshed = db.getSession(session.id);
+    expect(refreshed!.accessToken).toBe("access-2");
+    expect(refreshed!.refreshToken).toBe("refresh-2");
+    expect(refreshed!.tokenExpiresAt).toBe(nextExp);
+
+    expect(db.getOwnerOnlyInvites()).toBe(false);
+    db.updateOwnerOnlyInvites(true);
+    expect(db.getOwnerOnlyInvites()).toBe(true);
+
+    // Preserved across other system config updates
+    db.updateSystemTimezone("UTC");
+    expect(db.getOwnerOnlyInvites()).toBe(true);
+    db.updateOwnerOnlyInvites(false);
+    expect(db.getOwnerOnlyInvites()).toBe(false);
+  });
 });

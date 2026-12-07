@@ -326,6 +326,7 @@ export interface AppMetaDTO {
   botName: string;
   botAvatarUrl: string | null;
   inviteUrl: string | null;
+  ownerOnlyInvites?: boolean;
   lavalinkConnected: boolean;
   lavalinkVersion: string | null;
   needsSetup: boolean;
@@ -413,6 +414,7 @@ export interface SystemInfoDTO {
   appVersion: string;
   trackStuckTimeoutMs: number;
   timezone: string;
+  ownerOnlyInvites: boolean;
   domain: {
     dashboardUrl: string;
     redirectUri: string;

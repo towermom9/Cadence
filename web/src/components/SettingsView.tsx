@@ -353,6 +353,12 @@ export function SettingsView({
     type: "success" | "error";
     message: string;
   } | null>(null);
+  const [ownerOnlyInvites, setOwnerOnlyInvites] = useState(false);
+  const [invitesSaving, setInvitesSaving] = useState(false);
+  const [invitesStatus, setInvitesStatus] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
   const [monthlyWrappedEnabled, setMonthlyWrappedEnabled] = useState(false);
   const [monthlyWrappedChannelId, setMonthlyWrappedChannelId] = useState<string>("");
   const [clockTick, setClockTick] = useState(() => Date.now());
@@ -412,6 +418,9 @@ export function SettingsView({
         }
         if (data.info.timezone) {
           setSystemTimezone(normalizeTimeZone(data.info.timezone, "UTC"));
+        }
+        if (typeof data.info.ownerOnlyInvites === "boolean") {
+          setOwnerOnlyInvites(data.info.ownerOnlyInvites);
         }
       }
       setSysLogs(data.logs ?? []);
@@ -541,6 +550,44 @@ export function SettingsView({
       setTimezoneSaving(false);
     }
   }, [systemTimezone]);
+
+  const handleToggleOwnerOnlyInvites = useCallback(async (next: boolean) => {
+    setOwnerOnlyInvites(next);
+    setInvitesSaving(true);
+    setInvitesStatus(null);
+    try {
+      const res = await fetch("/api/system/invites", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ownerOnlyInvites: next }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        info?: SystemInfoDTO;
+      };
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      if (data.info) {
+        setSysInfo(data.info);
+        setOwnerOnlyInvites(Boolean(data.info.ownerOnlyInvites));
+      }
+      setInvitesStatus({
+        type: "success",
+        message: next
+          ? "Owner-Only Invites enabled. Invite links are hidden for non-owners and unauthorized server joins are automatically declined."
+          : "Owner-Only Invites disabled. Server admins can invite Cadence normally.",
+      });
+    } catch (error) {
+      setOwnerOnlyInvites(!next);
+      setInvitesStatus({
+        type: "error",
+        message: error instanceof Error ? error.message : "Failed to update invite restriction.",
+      });
+    } finally {
+      setInvitesSaving(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (guildId && canAccessServerSettings) {
@@ -2632,6 +2679,56 @@ export function SettingsView({
                     </section>
                   );
                 })()}
+
+                {/* Server Invite Restriction (Bot Owner Only) */}
+                <section className="space-y-3 rounded-2xl border border-white/10 bg-[#121212] p-5">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="flex items-start gap-2.5">
+                      <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-sm font-semibold text-white">
+                            Bot Owner-Only Server Invites
+                          </h3>
+                          {!isBotOwner && (
+                            <span className="rounded-full border border-white/15 bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium text-zinc-300">
+                              Bot Owner Only
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-xs text-zinc-400">
+                          Restrict inviting Cadence to other Discord servers so only the Bot Owner can add it. Hides dashboard invite links for everyone else and automatically leaves unauthorized servers on join.
+                        </p>
+                      </div>
+                    </div>
+                    <div className={invitesSaving || !isBotOwner ? "pointer-events-none opacity-50" : ""}>
+                      <ThemeSwitch
+                        checked={ownerOnlyInvites}
+                        onChange={(next) => {
+                          if (!isBotOwner || invitesSaving) return;
+                          void handleToggleOwnerOnlyInvites(next);
+                        }}
+                        label="Restrict inviting Cadence to other Discord servers to Bot Owner only"
+                      />
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] text-zinc-500">
+                    Tip: For an additional hard block on Discord&apos;s own authorization screen, you can also toggle off <strong>Public Bot</strong> in the Discord Developer Portal under <strong>Bot</strong>.
+                  </p>
+
+                  {invitesStatus && (
+                    <div
+                      className={`rounded-xl border px-3.5 py-2 text-xs ${
+                        invitesStatus.type === "success"
+                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+                          : "border-rose-500/30 bg-rose-500/10 text-rose-200"
+                      }`}
+                    >
+                      {invitesStatus.message}
+                    </div>
+                  )}
+                </section>
 
                 <div className="grid gap-4 sm:grid-cols-2">
                   <section className="space-y-3 rounded-2xl border border-white/10 bg-[#121212] p-5">

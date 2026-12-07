@@ -174,7 +174,9 @@ export function createWebApp(
 
   app.get("/api/meta", async (c) => {
     const probe = bot.music.isLavalinkConnected() ? undefined : await bot.probeLavalink();
-    return c.json(bot.getBotMeta(probe));
+    const session = getSessionFromContext(c, db);
+    const isBotOwner = session ? bot.isBotOwner(session.user.id) : false;
+    return c.json(bot.getBotMeta(probe, { isBotOwner }));
   });
 
   registerSetupRoutes(app, bot, db);
@@ -240,14 +242,25 @@ export function createWebApp(
         return c.redirect("/?error=oauth_token");
       }
 
-      const tokenJson = (await tokenRes.json()) as { access_token?: string };
+      const tokenJson = (await tokenRes.json()) as {
+        access_token?: string;
+        refresh_token?: string;
+        expires_in?: number;
+      };
       if (!tokenJson.access_token) {
         return c.redirect("/?error=oauth_token");
       }
 
       const user = await fetchDiscordUser(tokenJson.access_token);
       clearGuildCacheForUser(user.id);
-      const session = db.createSession(user, tokenJson.access_token);
+      const tokenExpiresAt =
+        typeof tokenJson.expires_in === "number" && Number.isFinite(tokenJson.expires_in)
+          ? Date.now() + Math.max(60, tokenJson.expires_in) * 1000
+          : Date.now() + 6 * 24 * 60 * 60 * 1000;
+      const session = db.createSession(user, tokenJson.access_token, undefined, {
+        refreshToken: tokenJson.refresh_token ?? null,
+        tokenExpiresAt,
+      });
       setSessionCookie(c, session.id);
 
       return c.redirect("/");
@@ -283,8 +296,8 @@ export function createWebApp(
     const preferences = db.getUserPreferences(session.user.id);
     writePrefsCookie(c, preferences);
 
-    const oauthGuilds = await fetchDiscordUserGuilds(session.user.id, session.accessToken);
-    const guilds = bot.getUserGuildContext(session.user.id, oauthGuilds);
+    const oauthGuilds = await fetchDiscordUserGuilds(session, db);
+    const guilds = await bot.resolveUserGuildContext(session.user.id, oauthGuilds);
     const isBotOwner = bot.isBotOwner(session.user.id);
     const canAccessSystem =
       isBotOwner || bot.isAnyGuildOwner(session.user.id) || guilds.some((g) => g.isOwner);
@@ -294,7 +307,7 @@ export function createWebApp(
       user: session.user,
       isBotOwner,
       canAccessSystem,
-      meta: bot.getBotMeta(probe),
+      meta: bot.getBotMeta(probe, { isBotOwner }),
       guilds,
       preferences,
     });
@@ -881,6 +894,7 @@ export function createWebApp(
       appVersion: pkg.version || "1.0.0",
       trackStuckTimeoutMs: config.trackStuckTimeoutMs,
       timezone: db.getSystemTimezone(),
+      ownerOnlyInvites: db.getOwnerOnlyInvites(),
       domain: {
         dashboardUrl: config.dashboardUrl,
         redirectUri: config.discordRedirectUri,
@@ -1021,6 +1035,39 @@ export function createWebApp(
     db.updateSystemTimezone(rawTz);
     return c.json({
       ok: true,
+      info: buildSystemInfo(),
+    });
+  });
+
+  app.post("/api/system/invites", async (c) => {
+    const session = getSessionFromContext(c, db);
+    if (!session) {
+      return c.json({ error: "Unauthorized" }, 401);
+    }
+    if (!bot.isBotOwner(session.user.id)) {
+      return c.json({ error: "Only the Bot Owner can change server invite restrictions." }, 403);
+    }
+
+    let enabled: boolean | null = null;
+    try {
+      const body = (await c.req.json()) as { ownerOnlyInvites?: unknown };
+      if (typeof body?.ownerOnlyInvites === "boolean") {
+        enabled = body.ownerOnlyInvites;
+      }
+    } catch {
+      return c.json({ error: "Invalid JSON payload." }, 400);
+    }
+
+    if (enabled === null) {
+      return c.json({ error: "Missing boolean field ownerOnlyInvites." }, 400);
+    }
+
+    db.updateOwnerOnlyInvites(enabled);
+    wsHub.broadcastMeta();
+
+    return c.json({
+      ok: true,
+      ownerOnlyInvites: enabled,
       info: buildSystemInfo(),
     });
   });

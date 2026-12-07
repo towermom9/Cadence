@@ -3,6 +3,16 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.2.25] - 2026-12-08
+
+- Fixed mutual Discord servers disappearing after a restart or once Discord's 7-day OAuth2 access token expires (forcing sign-out/sign-in while playback still worked):
+  - Persisted OAuth2 `refresh_token` and `token_expires_at` on `sessions` (`server/db.ts`) and added automatic token refresh in `fetchDiscordUserGuilds` (`server/auth.ts`) before expiry or on `401`.
+  - Added bot-side mutual guild fallback in `CadenceBot.getUserGuildContext` and `resolveUserGuildContext` (`server/bot.ts`) so active mutual servers from the bot's live guild cache are always returned even when OAuth `/users/@me/guilds` fails or for older sessions without a refresh token.
+  - Auto-refreshed `/api/me` in `web/src/App.tsx` whenever the WebSocket reconnects after a restart or the bot finishes booting.
+- Added **Bot Owner-Only Server Invites** (`ownerOnlyInvites` under **Settings -> System**, `app_config.owner_only_invites`, and `POST /api/system/invites` restricted to the Bot Owner):
+  - Hides dashboard invite links and invitable servers in `TopBar` / `LoginView` for everyone except the Bot Owner (broadcast live over WebSocket via `wsHub.broadcastMeta`).
+  - Enforces the restriction on Discord (`Events.GuildCreate` in `server/bot.ts`): automatically leaves any newly joined server not invited by a Bot Owner (verified via `AuditLogEvent.BotAdd` or guild ownership / ManageGuild fallback) and notifies the Bot Owner via DM embed.
+
 ## [0.2.24] - 2026-12-08
 
 - Added background **next-track pre-resolution** (`MusicService.preloadNextTracks` and `pickTracksToPreload` in `server/music.ts`): while a song is playing or whenever the queue updates, Cadence automatically pre-resolves up to the next 2 upcoming `UnresolvedTrack`s (from Artist pages, Playlists, History, Restored sessions, Recommendations, or Spotify/Deezer, including Queue Loop wrap-around tracks) in the background so their Lavalink `encoded` payloads are ready before the current track finishes, preserving `userData` (`isAutoplay`, `addedBy`) and `requester`.

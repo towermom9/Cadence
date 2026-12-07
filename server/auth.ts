@@ -87,18 +87,101 @@ export async function fetchDiscordUser(accessToken: string) {
   };
 }
 
+export async function refreshDiscordAccessToken(refreshToken: string): Promise<{
+  accessToken: string;
+  refreshToken: string | null;
+  tokenExpiresAt: number;
+} | null> {
+  if (!refreshToken || !config.hasOAuthConfig) return null;
+  try {
+    const body = new URLSearchParams({
+      client_id: config.discordClientId,
+      client_secret: config.discordClientSecret,
+      grant_type: "refresh_token",
+      refresh_token: refreshToken,
+    });
+    const res = await fetch(`${DISCORD_API_BASE}/oauth2/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+    };
+    if (!data.access_token) return null;
+    return {
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token ?? refreshToken,
+      tokenExpiresAt: Date.now() + Math.max(60, data.expires_in ?? 604800) * 1000,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchDiscordUserGuilds(
-  userId: string,
-  accessToken: string
+  session: SessionRecord,
+  db?: CadenceDatabase
 ): Promise<DiscordOAuthGuild[]> {
+  const userId = session.user.id;
   const cached = guildCache.get(userId);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.guilds;
   }
 
-  const res = await fetch(`${DISCORD_API_BASE}/users/@me/guilds`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
+  let activeToken = session.accessToken;
+  let refreshed = false;
+
+  // Proactively refresh the OAuth2 access token if it is near or past expiry (Discord access tokens expire after 7 days)
+  if (
+    session.refreshToken &&
+    typeof session.tokenExpiresAt === "number" &&
+    session.tokenExpiresAt <= Date.now() + 60_000
+  ) {
+    const next = await refreshDiscordAccessToken(session.refreshToken);
+    if (next) {
+      activeToken = next.accessToken;
+      session.accessToken = next.accessToken;
+      session.refreshToken = next.refreshToken;
+      session.tokenExpiresAt = next.tokenExpiresAt;
+      db?.updateSessionTokens(session.id, next.accessToken, next.refreshToken, next.tokenExpiresAt);
+      refreshed = true;
+    }
+  }
+
+  const doFetch = (token: string) =>
+    fetch(`${DISCORD_API_BASE}/users/@me/guilds`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(5000),
+    });
+
+  let res: Response;
+  try {
+    res = await doFetch(activeToken);
+  } catch {
+    return cached ? cached.guilds : [];
+  }
+
+  // Retry once with a refreshed token if Discord rejected an expired access token
+  if (res.status === 401 && !refreshed && session.refreshToken) {
+    const next = await refreshDiscordAccessToken(session.refreshToken);
+    if (next) {
+      activeToken = next.accessToken;
+      session.accessToken = next.accessToken;
+      session.refreshToken = next.refreshToken;
+      session.tokenExpiresAt = next.tokenExpiresAt;
+      db?.updateSessionTokens(session.id, next.accessToken, next.refreshToken, next.tokenExpiresAt);
+      try {
+        res = await doFetch(activeToken);
+      } catch {
+        return cached ? cached.guilds : [];
+      }
+    }
+  }
 
   if (!res.ok) {
     if (cached) return cached.guilds;

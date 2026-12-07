@@ -183,7 +183,12 @@ export class CadenceWsHub {
     selectedGuildId: string | null
   ): void {
     this.send(rawWs, { type: "ready", selectedGuildId });
-    this.send(rawWs, { type: "meta", meta: this.bot.getBotMeta() });
+    this.send(rawWs, {
+      type: "meta",
+      meta: this.bot.getBotMeta(undefined, {
+        isBotOwner: this.bot.isBotOwner(session.user.id),
+      }),
+    });
     this.send(rawWs, {
       type: "preferences",
       preferences: this.db.getUserPreferences(session.user.id),
@@ -328,12 +333,19 @@ export class CadenceWsHub {
 
   broadcastMeta(): void {
     if (this.clients.size === 0) return;
-    const serialized = JSON.stringify({
+    const ownerSerialized = JSON.stringify({
       type: "meta",
-      meta: this.bot.getBotMeta(),
+      meta: this.bot.getBotMeta(undefined, { isBotOwner: true }),
     } satisfies WsServerMessage);
-    for (const [rawWs] of this.clients.entries()) {
-      this.sendRaw(rawWs, serialized);
+    const regularSerialized = JSON.stringify({
+      type: "meta",
+      meta: this.bot.getBotMeta(undefined, { isBotOwner: false }),
+    } satisfies WsServerMessage);
+    for (const [rawWs, clientMeta] of this.clients.entries()) {
+      const payload = this.bot.isBotOwner(clientMeta.session.user.id)
+        ? ownerSerialized
+        : regularSerialized;
+      this.sendRaw(rawWs, payload);
     }
   }
 
