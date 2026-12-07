@@ -6,6 +6,8 @@ on:
     branches:
       - main
     paths:
+      - "CHANGELOG.md"
+      - "scripts/sync-changelog-docs.ts"
       - "docs/**"
       - ".github/workflows/pages.yml"
 
@@ -24,6 +26,12 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Sync Changelog docs from CHANGELOG.md
+        run: bun run sync:changelog
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

@@ -153,9 +153,9 @@
     },
     {
       section: "Reference / Changelog",
-      title: "Release Changelogs (v0.0.0 to v0.2.7)",
-      path: "docs/reference/changelog/#v0-2-7",
-      content: "v0.2.7 v0.2.6 v0.2.5 mobile Now Playing 3-state drag morph full bleed hero backdrop compact top mini player bar Up Next Lyrics Related tabs.",
+      title: "Release Changelogs",
+      path: "docs/reference/changelog/",
+      content: "CHANGELOG.md release history updates fixes features Discord slash commands web dashboard Lavalink.",
     },
   ];
 
@@ -213,12 +213,22 @@
   // Build "On this page" TOC & scrollspy
   const tocList = document.querySelector(".toc-list");
   if (tocList && content) {
+    const getCleanHeadingText = (heading) => {
+      const clone = heading.cloneNode(true);
+      for (const extra of clone.querySelectorAll(".release-badge, .release-date")) {
+        extra.remove();
+      }
+      return (clone.textContent || heading.textContent || "").replace(/\s+/g, " ").trim();
+    };
+
     const headings = [...content.querySelectorAll("h2[id], h3[id]")];
     const links = headings.map((h) => {
       const li = document.createElement("li");
       const a = document.createElement("a");
       a.href = `#${h.id}`;
-      a.textContent = h.textContent;
+      const label = getCleanHeadingText(h);
+      a.textContent = label;
+      a.title = label;
       if (h.tagName === "H3") {
         a.style.paddingLeft = "24px";
       }
@@ -228,39 +238,107 @@
     });
 
     if (links.length > 0) {
-      const updateActiveToc = () => {
+      const tocContainer = tocList.closest(".docs-toc");
+      let activeItem = null;
+      let lockedItem = null;
+      let lockExpiresAt = 0;
+      let rafId = null;
+
+      // Scroll ONLY the .docs-toc sidebar container (never scrollIntoView, which hijacks window scroll)
+      const keepTocLinkInView = (linkEl) => {
+        if (!tocContainer || !linkEl) return;
+        const cRect = tocContainer.getBoundingClientRect();
+        const lRect = linkEl.getBoundingClientRect();
+        const topPad = 48;
+        const bottomPad = 24;
+        if (lRect.top < cRect.top + topPad) {
+          tocContainer.scrollTop -= cRect.top + topPad - lRect.top;
+        } else if (lRect.bottom > cRect.bottom - bottomPad) {
+          tocContainer.scrollTop += lRect.bottom - (cRect.bottom - bottomPad);
+        }
+      };
+
+      const applyActive = (next) => {
+        if (!next || next === activeItem) return;
+        activeItem = next;
+        for (const item of links) {
+          item.link.classList.toggle("active", item === next);
+        }
+        keepTocLinkInView(next.link);
+      };
+
+      const computeActiveFromScroll = () => {
+        if (lockedItem && Date.now() < lockExpiresAt) {
+          applyActive(lockedItem);
+          return;
+        }
+        lockedItem = null;
+
         const doc = document.documentElement;
         const atBottom =
-          window.scrollY > 0 && window.innerHeight + window.scrollY >= doc.scrollHeight - 24;
+          window.scrollY > 0 && Math.ceil(window.scrollY + window.innerHeight) >= doc.scrollHeight - 4;
 
-        let active = links[0];
+        let next = links[0];
         if (atBottom) {
-          active = links[links.length - 1];
+          next = links[links.length - 1];
         } else {
+          const threshold = 116;
           for (const item of links) {
-            if (item.el.getBoundingClientRect().top <= 120) {
-              active = item;
+            if (item.el.getBoundingClientRect().top <= threshold) {
+              next = item;
+            } else {
+              break;
             }
           }
         }
+        applyActive(next);
+      };
 
-        for (const item of links) {
-          item.link.classList.toggle("active", item === active);
-        }
+      const scheduleTocUpdate = () => {
+        if (rafId !== null) return;
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          computeActiveFromScroll();
+        });
+      };
 
-        // Keep the active TOC entry visible inside the scrollable right sidebar
-        const tocContainer = tocList.closest(".docs-toc");
-        if (tocContainer && active?.link) {
-          const cRect = tocContainer.getBoundingClientRect();
-          const lRect = active.link.getBoundingClientRect();
-          if (lRect.top < cRect.top + 32 || lRect.bottom > cRect.bottom - 16) {
-            active.link.scrollIntoView({ block: "nearest" });
-          }
+      const activateByHash = (hash) => {
+        const id = decodeURIComponent((hash || "").replace(/^#/, ""));
+        if (!id) return;
+        const match = links.find((item) => item.id === id);
+        if (match) {
+          lockedItem = match;
+          lockExpiresAt = Date.now() + 900;
+          applyActive(match);
         }
       };
-      window.addEventListener("scroll", updateActiveToc, { passive: true });
-      window.addEventListener("resize", updateActiveToc, { passive: true });
-      updateActiveToc();
+
+      for (const item of links) {
+        item.link.addEventListener("click", () => {
+          lockedItem = item;
+          lockExpiresAt = Date.now() + 900;
+          applyActive(item);
+        });
+      }
+
+      // Release click lock immediately when the user manually scrolls with wheel/touch
+      const clearClickLock = () => {
+        if (lockedItem) {
+          lockedItem = null;
+          lockExpiresAt = 0;
+        }
+      };
+      window.addEventListener("wheel", clearClickLock, { passive: true });
+      window.addEventListener("touchmove", clearClickLock, { passive: true });
+      window.addEventListener("scroll", scheduleTocUpdate, { passive: true });
+      window.addEventListener("resize", scheduleTocUpdate, { passive: true });
+      window.addEventListener("hashchange", () => activateByHash(window.location.hash));
+
+      if (window.location.hash) {
+        activateByHash(window.location.hash);
+      } else {
+        computeActiveFromScroll();
+      }
     }
   }
 

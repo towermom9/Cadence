@@ -594,12 +594,14 @@ kbd {
   font-size: 1.35rem;
   font-weight: 700;
   letter-spacing: -0.015em;
+  scroll-margin-top: calc(var(--nav-h) + 20px);
 }
 
 .docs-content h3 {
   margin: 24px 0 10px;
   font-size: 1.08rem;
   font-weight: 600;
+  scroll-margin-top: calc(var(--nav-h) + 20px);
 }
 
 .docs-content p {
@@ -814,6 +816,8 @@ tr:last-child td {
   top: var(--nav-h);
   height: calc(100vh - var(--nav-h));
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   padding: 32px 0 32px 12px;
 }
 
@@ -837,10 +841,14 @@ tr:last-child td {
   display: block;
   padding: 4px 0 4px 14px;
   font-size: 0.82rem;
+  line-height: 1.45;
   color: var(--text-muted);
   transition: color 0.14s, border-color 0.14s;
   border-left: 2px solid transparent;
   margin-left: -1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .toc-list a:hover {
@@ -849,6 +857,7 @@ tr:last-child td {
 
 .toc-list a.active {
   color: var(--text);
+  font-weight: 600;
   border-left-color: var(--accent);
 }
 
