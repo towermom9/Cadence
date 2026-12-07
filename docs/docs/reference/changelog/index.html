@@ -68,7 +68,12 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-2-23">v0.2.23 <span class="release-badge">Latest</span> <span class="release-date">2026-12-08</span></h2>
+        <h2 id="v0-2-24">v0.2.24 <span class="release-badge">Latest</span> <span class="release-date">2026-12-08</span></h2>
+        <ul>
+          <li>Added background <strong>next-track pre-resolution</strong> (<code>MusicService.preloadNextTracks</code> and <code>pickTracksToPreload</code> in <code>server/music.ts</code>): while a song is playing or whenever the queue updates, Cadence automatically pre-resolves up to the next 2 upcoming <code>UnresolvedTrack</code>s (from Artist pages, Playlists, History, Restored sessions, Recommendations, or Spotify/Deezer, including Queue Loop wrap-around tracks) in the background so their Lavalink <code>encoded</code> payloads are ready before the current track finishes, preserving <code>userData</code> (<code>isAutoplay</code>, <code>addedBy</code>) and <code>requester</code>.</li>
+        </ul>
+
+        <h2 id="v0-2-23">v0.2.23 <span class="release-date">2026-12-08</span></h2>
         <ul>
           <li>Silenced Discord <strong>Live Synced Lyrics</strong> chat messages (<code>startLiveLyricsSession</code> in <code>server/bot.ts</code>) using <code>MessageFlags.SuppressNotifications</code> (<code>@silent</code>) and <code>allowedMentions: { parse: [] }</code> on both initial posts and <code>liveLyricsRepostNewest</code> reposts so updating lyrics never triggers notification sounds, popups, or mentions for listeners in VC or Discord while preserving newest-message reposting.</li>
         </ul>

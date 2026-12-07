@@ -11,6 +11,7 @@ import {
   matchesTrackBlacklist,
   normalizeYouTubeChannelUrl,
   parseYouTubeViewCount,
+  pickTracksToPreload,
   shouldUseTrackChannelForArtist,
 } from "../server/music";
 
@@ -520,5 +521,31 @@ describe("server/music artist page, YTM video filter & blacklist helpers", () =>
       },
     };
     expect(extractChannelPopularContinuationToken(initialData)).toBe("tok-popular");
+  });
+
+  test("pickTracksToPreload selects up to 2 upcoming unresolved tracks and handles Queue Loop wrap-around", () => {
+    const noopResolve = async () => {};
+    const resolved = { encoded: "QAAAjQIA...", resolve: noopResolve };
+    const u1 = { encoded: "", resolve: noopResolve };
+    const u2 = { encoded: undefined, resolve: noopResolve };
+    const u3 = { encoded: "", resolve: noopResolve };
+    const autoplay = { encoded: "", resolve: noopResolve, userData: { isAutoplay: 1 } };
+    const prevRecent = { encoded: "", resolve: noopResolve };
+    const prevOldest = { encoded: "", resolve: noopResolve };
+
+    // Normal mode: inspects first 2 upcoming tracks, skips already-encoded track
+    expect(pickTracksToPreload([resolved, u1, u2], [])).toEqual([u1]);
+    expect(pickTracksToPreload([u1, u2, u3], [])).toEqual([u1, u2]);
+
+    // Skips tracks already attempted
+    const attempted = new WeakSet<object>([u1]);
+    expect(pickTracksToPreload([u1, u2, u3], [], { alreadyAttempted: attempted })).toEqual([u2]);
+
+    // Queue Loop mode: ignores Autoplay and includes wrap-around oldest track in previous
+    const loopCandidates = pickTracksToPreload([autoplay, u1], [prevRecent, prevOldest], {
+      repeatMode: "queue",
+      isAutoplay: (t) => (t.userData as { isAutoplay?: number } | undefined)?.isAutoplay === 1,
+    });
+    expect(loopCandidates).toEqual([u1, prevOldest]);
   });
 });

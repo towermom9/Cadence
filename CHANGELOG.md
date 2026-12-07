@@ -3,6 +3,10 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.2.24] - 2026-12-08
+
+- Added background **next-track pre-resolution** (`MusicService.preloadNextTracks` and `pickTracksToPreload` in `server/music.ts`): while a song is playing or whenever the queue updates, Cadence automatically pre-resolves up to the next 2 upcoming `UnresolvedTrack`s (from Artist pages, Playlists, History, Restored sessions, Recommendations, or Spotify/Deezer, including Queue Loop wrap-around tracks) in the background so their Lavalink `encoded` payloads are ready before the current track finishes, preserving `userData` (`isAutoplay`, `addedBy`) and `requester`.
+
 ## [0.2.23] - 2026-12-08
 
 - Silenced Discord **Live Synced Lyrics** chat messages (`startLiveLyricsSession` in `server/bot.ts`) using `MessageFlags.SuppressNotifications` (`@silent`) and `allowedMentions: { parse: [] }` on both initial posts and `liveLyricsRepostNewest` reposts so updating lyrics never triggers notification sounds, popups, or mentions for listeners in VC or Discord while preserving newest-message reposting.

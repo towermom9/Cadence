@@ -39,6 +39,65 @@ export interface RequesterInfo {
 }
 
 const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000;
+const PRELOAD_AHEAD_COUNT = 2;
+
+export interface PreloadableTrackLike {
+  encoded?: string | null;
+  resolve?: unknown;
+  userData?: unknown;
+}
+
+/**
+ * Selects up to `limit` upcoming unresolved tracks in playback order so Lavalink
+ * can pre-resolve their `encoded` payload in the background before the current track ends.
+ * When Queue Loop is active and manual upcoming tracks are running out, also checks the
+ * wrap-around track at the tail of `previousTracks`.
+ */
+export function pickTracksToPreload<T extends PreloadableTrackLike>(
+  queueTracks: readonly T[],
+  previousTracks: readonly T[],
+  options?: {
+    repeatMode?: RepeatModeType;
+    limit?: number;
+    isAutoplay?: (track: T) => boolean;
+    alreadyAttempted?: WeakSet<object>;
+  }
+): T[] {
+  const limit = Math.max(1, options?.limit ?? PRELOAD_AHEAD_COUNT);
+  const repeatMode = options?.repeatMode ?? "off";
+  const isAutoplay = options?.isAutoplay ?? (() => false);
+  const attempted = options?.alreadyAttempted;
+
+  const isUnresolvedCandidate = (t: T | undefined | null): t is T => {
+    if (!t || typeof t !== "object") return false;
+    if (typeof t.encoded === "string" && t.encoded.length > 0) return false;
+    if (typeof t.resolve !== "function") return false;
+    if (attempted?.has(t as object)) return false;
+    return true;
+  };
+
+  // Look at the next `limit` tracks that are actually scheduled to play next
+  const orderedCandidates: T[] = [];
+  if (repeatMode === "queue") {
+    const manualQueue = queueTracks.filter((t) => !isAutoplay(t));
+    for (const t of manualQueue.slice(0, limit)) {
+      orderedCandidates.push(t);
+    }
+    if (orderedCandidates.length < limit && previousTracks.length > 0) {
+      // Queue Loop wraps to the oldest track in `previous` (last element)
+      const wrapTrack = previousTracks[previousTracks.length - 1];
+      if (wrapTrack && !orderedCandidates.includes(wrapTrack)) {
+        orderedCandidates.push(wrapTrack);
+      }
+    }
+  } else {
+    for (const t of queueTracks.slice(0, limit)) {
+      orderedCandidates.push(t);
+    }
+  }
+
+  return orderedCandidates.filter(isUnresolvedCandidate);
+}
 
 function formatEmptyDelayLabel(seconds: number): string {
   if (seconds <= 0) return "0s";
@@ -1667,6 +1726,10 @@ export class MusicService {
   private pendingSleepPause = new Set<string>();
   private voteSkips = new Map<string, Set<string>>();
   private snapshotTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private preloadTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private preloadInFlight = new Set<string>();
+  private preloadPending = new Set<string>();
+  private preloadAttempted = new WeakSet<object>();
   private onStateChange: (guildId: string) => void;
   private onPositionSync: (
     guildId: string,
@@ -1847,8 +1910,114 @@ export class MusicService {
     };
   }
 
+  private clearPreloadTimer(guildId: string): void {
+    const existing = this.preloadTimers.get(guildId);
+    if (existing) {
+      clearTimeout(existing);
+      this.preloadTimers.delete(guildId);
+    }
+  }
+
+  private schedulePreloadNext(guildId: string, delayMs = 250): void {
+    this.clearPreloadTimer(guildId);
+    const timer = setTimeout(() => {
+      this.preloadTimers.delete(guildId);
+      void this.preloadNextTracks(guildId);
+    }, delayMs);
+    this.preloadTimers.set(guildId, timer);
+  }
+
+  /**
+   * Resolves up to the next 2 upcoming UnresolvedTracks in the background so their
+   * Lavalink `encoded` payloads are ready before the current track finishes.
+   */
+  async preloadNextTracks(guildId: string): Promise<void> {
+    if (this.preloadInFlight.has(guildId)) {
+      this.preloadPending.add(guildId);
+      return;
+    }
+
+    const player = this.getPlayer(guildId);
+    if (!player || !player.node?.connected) return;
+
+    const candidates = pickTracksToPreload(player.queue.tracks, player.queue.previous, {
+      repeatMode: this.getRepeatMode(guildId),
+      limit: PRELOAD_AHEAD_COUNT,
+      isAutoplay: (t) => this.isAutoplayTrack(t),
+      alreadyAttempted: this.preloadAttempted,
+    });
+    if (candidates.length === 0) return;
+
+    this.preloadInFlight.add(guildId);
+    let resolvedAny = false;
+    let metadataUpdated = false;
+
+    try {
+      for (const candidate of candidates) {
+        if (this.getPlayer(guildId) !== player || !player.node?.connected) break;
+        if (this.preloadAttempted.has(candidate)) continue;
+        this.preloadAttempted.add(candidate);
+
+        const unresolved = candidate as UnresolvedTrack;
+        if (typeof unresolved.encoded === "string" && unresolved.encoded.length > 0) continue;
+        if (typeof unresolved.resolve !== "function") continue;
+
+        const prevUserData =
+          unresolved.userData && typeof unresolved.userData === "object"
+            ? { ...unresolved.userData }
+            : undefined;
+        const prevRequester =
+          unresolved.requester ??
+          (this.client.user ? userToRequester(this.client.user) : { id: "cadence", username: "Cadence", avatarUrl: null });
+        const prevDuration = unresolved.info?.duration ?? 0;
+
+        if (!unresolved.requester) {
+          unresolved.requester = prevRequester;
+        }
+
+        try {
+          await unresolved.resolve(player);
+          const resolvedTrack = candidate as Track;
+          if (prevUserData) {
+            resolvedTrack.userData = {
+              ...(resolvedTrack.userData && typeof resolvedTrack.userData === "object"
+                ? resolvedTrack.userData
+                : {}),
+              ...prevUserData,
+            };
+          }
+          if (!resolvedTrack.requester && prevRequester) {
+            resolvedTrack.requester = prevRequester;
+          }
+          if (typeof resolvedTrack.encoded === "string" && resolvedTrack.encoded.length > 0) {
+            resolvedAny = true;
+            if (prevDuration <= 0 && (resolvedTrack.info?.duration ?? 0) > 0) {
+              metadataUpdated = true;
+            }
+          }
+        } catch {
+          // Never interrupt active playback if an upcoming track fails background pre-resolution
+        }
+      }
+
+      if (resolvedAny && this.getPlayer(guildId) === player) {
+        void player.queue.utils.save().catch(() => {});
+        this.scheduleQueueSnapshotSave(guildId);
+        if (metadataUpdated) {
+          this.onStateChange(guildId);
+        }
+      }
+    } finally {
+      this.preloadInFlight.delete(guildId);
+      if (this.preloadPending.delete(guildId) && this.getPlayer(guildId) === player) {
+        this.schedulePreloadNext(guildId, 150);
+      }
+    }
+  }
+
   private emitStateChange(guildId: string, withController = true): void {
     this.scheduleQueueSnapshotSave(guildId);
+    this.schedulePreloadNext(guildId);
     this.onStateChange(guildId);
     if (withController) {
       this.onControllerEvent("stateChange", guildId);
@@ -1902,6 +2071,9 @@ export class MusicService {
       this.dismissedGuilds.delete(player.guildId);
       this.lastPositionBroadcast.delete(player.guildId);
       this.clearSleepTimer(player.guildId);
+      this.clearPreloadTimer(player.guildId);
+      this.preloadInFlight.delete(player.guildId);
+      this.preloadPending.delete(player.guildId);
       this.pendingSleepPause.delete(player.guildId);
       this.onStateChange(player.guildId);
       this.onControllerEvent("playerDestroy", player.guildId);
@@ -1973,6 +2145,7 @@ export class MusicService {
         }
       }
 
+      this.schedulePreloadNext(player.guildId, 200);
       this.onStateChange(player.guildId);
       this.onControllerEvent("trackStart", player.guildId);
     });
@@ -4748,6 +4921,12 @@ export class MusicService {
       clearTimeout(timer);
     }
     this.snapshotTimers.clear();
+    for (const timer of this.preloadTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.preloadTimers.clear();
+    this.preloadInFlight.clear();
+    this.preloadPending.clear();
     // Flush active queue snapshots to SQLite before shutdown so Session Restore works after restarts
     for (const player of this.manager.players.values()) {
       this.saveQueueSnapshotNow(player.guildId);
