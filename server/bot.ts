@@ -590,7 +590,13 @@ export class CadenceBot {
       lines,
       initialIdx
     );
-    let currentSent = await ch.send({ embeds: [initialEmbed] }).catch(() => null);
+    let currentSent = await ch
+      .send({
+        embeds: [initialEmbed],
+        flags: [MessageFlags.SuppressNotifications],
+        allowedMentions: { parse: [] },
+      })
+      .catch(() => null);
     if (!currentSent) return;
 
     const session = {
@@ -644,7 +650,13 @@ export class CadenceBot {
             if (oldId) {
               await this.deleteMessageRef({ channelId: session.channelId, messageId: oldId });
             }
-            const freshMsg = await ch.send({ embeds: [updatedEmbed] }).catch(() => null);
+            const freshMsg = await ch
+              .send({
+                embeds: [updatedEmbed],
+                flags: [MessageFlags.SuppressNotifications],
+                allowedMentions: { parse: [] },
+              })
+              .catch(() => null);
             if (!freshMsg || session.stopped) {
               if (freshMsg && session.stopped) {
                 await this.deleteMessageRef({ channelId: ch.id, messageId: freshMsg.id });

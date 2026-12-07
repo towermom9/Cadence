@@ -68,7 +68,12 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-2-22">v0.2.22 <span class="release-badge">Latest</span> <span class="release-date">2026-11-29</span></h2>
+        <h2 id="v0-2-23">v0.2.23 <span class="release-badge">Latest</span> <span class="release-date">2026-12-08</span></h2>
+        <ul>
+          <li>Silenced Discord <strong>Live Synced Lyrics</strong> chat messages (<code>startLiveLyricsSession</code> in <code>server/bot.ts</code>) using <code>MessageFlags.SuppressNotifications</code> (<code>@silent</code>) and <code>allowedMentions: { parse: [] }</code> on both initial posts and <code>liveLyricsRepostNewest</code> reposts so updating lyrics never triggers notification sounds, popups, or mentions for listeners in VC or Discord while preserving newest-message reposting.</li>
+        </ul>
+
+        <h2 id="v0-2-22">v0.2.22 <span class="release-date">2026-11-29</span></h2>
         <ul>
           <li>Fixed <strong>Popular</strong> and <strong>Recent</strong> sorting in the Artist view across <strong>Auto</strong>, <strong>YouTube Music</strong>, and <strong>YouTube</strong> sources:</li>
           <li><strong>Popular</strong> now strictly sorts YouTube Music artist catalogs and YouTube channel videos by highest plays / views first (<code>formatPlayOrViewCount</code> displays <code>plays</code> for YouTube Music tracks and <code>views</code> for YouTube videos in <code>ArtistView.tsx</code>).</li>

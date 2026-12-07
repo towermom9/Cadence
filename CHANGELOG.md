@@ -3,6 +3,10 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.2.23] - 2026-12-08
+
+- Silenced Discord **Live Synced Lyrics** chat messages (`startLiveLyricsSession` in `server/bot.ts`) using `MessageFlags.SuppressNotifications` (`@silent`) and `allowedMentions: { parse: [] }` on both initial posts and `liveLyricsRepostNewest` reposts so updating lyrics never triggers notification sounds, popups, or mentions for listeners in VC or Discord while preserving newest-message reposting.
+
 ## [0.2.22] - 2026-11-29
 
 - Fixed **Popular** and **Recent** sorting in the Artist view across **Auto**, **YouTube Music**, and **YouTube** sources:
