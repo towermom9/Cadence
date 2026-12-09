@@ -71,7 +71,15 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-3-5">v0.3.5 <span class="release-badge">Latest</span> <span class="release-date">2026-12-09</span></h2>
+        <h2 id="v0-3-6">v0.3.6 <span class="release-badge">Latest</span> <span class="release-date">2026-12-09</span></h2>
+        <ul>
+          <li>Fixed repeating visible Windows console (<code>cmd</code>) flashes in <strong>Cadence Manager</strong> (<code>windows/manager.ts</code>):</li>
+          <li>Added <code>buildHiddenSpawnOptions</code> (<code>windowsHide: true</code>, <code>stdin: &quot;ignore&quot;</code>) across every Windows child process spawn (<code>reg.exe</code>, <code>java.exe</code>, <code>powershell.exe</code>, <code>taskkill</code>, and <code>cadence-runtime.exe --server</code>), eliminating console windows when running under the GUI desktop app (<code>Cadence.exe</code>).</li>
+          <li>Replaced <code>cmd /c start</code> browser launches on Windows with <code>rundll32.exe url.dll,FileProtocolHandler</code> via <code>buildBrowserOpenCommand</code> so opening the Manager or Web App never flashes a shell window.</li>
+          <li>Added 30-second caching for <code>PortableManager.isAutostartEnabled()</code> (immediately updated on <code>setAutostart()</code>, with <code>GET /api/manager/autostart</code> still forcing a live check) so the 2-second Manager UI status poll no longer repeatedly spawns <code>reg.exe</code>.</li>
+        </ul>
+
+        <h2 id="v0-3-5">v0.3.5 <span class="release-date">2026-12-09</span></h2>
         <ul>
           <li>Added the native <strong>Tauri v2 Desktop App</strong> (<code>desktop/</code>) for <strong>Cadence Manager</strong> across Windows, macOS, and Linux Desktop:</li>
           <li>Launches <strong>Cadence Manager</strong> inside a standalone native OS WebView window (Edge WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux Desktop) with zero browser tabs/URL bar, single-instance focus handling (<code>tauri-plugin-single-instance</code>), native System Tray controls, and close-to-tray (<code>WindowEvent::CloseRequested</code>).</li>

@@ -3,6 +3,13 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.3.6] - 2026-12-09
+
+- Fixed repeating visible Windows console (`cmd`) flashes in **Cadence Manager** (`windows/manager.ts`):
+  - Added `buildHiddenSpawnOptions` (`windowsHide: true`, `stdin: "ignore"`) across every Windows child process spawn (`reg.exe`, `java.exe`, `powershell.exe`, `taskkill`, and `cadence-runtime.exe --server`), eliminating console windows when running under the GUI desktop app (`Cadence.exe`).
+  - Replaced `cmd /c start` browser launches on Windows with `rundll32.exe url.dll,FileProtocolHandler` via `buildBrowserOpenCommand` so opening the Manager or Web App never flashes a shell window.
+  - Added 30-second caching for `PortableManager.isAutostartEnabled()` (immediately updated on `setAutostart()`, with `GET /api/manager/autostart` still forcing a live check) so the 2-second Manager UI status poll no longer repeatedly spawns `reg.exe`.
+
 ## [0.3.5] - 2026-12-09
 
 - Added the native **Tauri v2 Desktop App** (`desktop/`) for **Cadence Manager** across Windows, macOS, and Linux Desktop:

@@ -154,6 +154,37 @@ export function normalizeManagerConfig(raw: unknown): ManagerConfig {
 }
 
 /**
+ * Build `Bun.spawn` options that always suppress Windows console windows (`windowsHide: true`).
+ */
+export function buildHiddenSpawnOptions<
+  const T extends Record<string, unknown> = Record<string, never>,
+>(
+  options?: T
+): { stdin: "ignore" } & Omit<T, "windowsHide"> & { windowsHide: true } {
+  return {
+    stdin: "ignore",
+    ...(options ?? ({} as T)),
+    windowsHide: true,
+  } as { stdin: "ignore" } & Omit<T, "windowsHide"> & { windowsHide: true };
+}
+
+/**
+ * Build the platform command to open a URL in the default browser without flashing a shell window on Windows.
+ */
+export function buildBrowserOpenCommand(
+  url: string,
+  platform: NodeJS.Platform = process.platform
+): string[] {
+  if (platform === "win32") {
+    return ["rundll32.exe", "url.dll,FileProtocolHandler", url];
+  }
+  if (platform === "darwin") {
+    return ["open", url];
+  }
+  return ["xdg-open", url];
+}
+
+/**
  * Format the Windows HKCU Run registry command string for Cadence portable.
  */
 export function buildAutostartCommand(exePath: string, minimized = true): string {
@@ -584,7 +615,10 @@ export class PortableManager {
   private trayProc: ReturnType<typeof Bun.spawn> | null = null;
   private quitting = false;
 
+  private static readonly AUTOSTART_CACHE_TTL_MS = 30_000;
+
   private javaCache: JavaDetection | null = null;
+  private autostartCache: { value: boolean; checkedAt: number } | null = null;
   private javaInstall: JavaInstallStatus = {
     active: false,
     status: "idle",
@@ -615,11 +649,11 @@ export class PortableManager {
       options.openFolder ??
       (async (dir: string) => {
         if (process.platform === "win32") {
-          Bun.spawn(["explorer.exe", dir], { stdout: "ignore", stderr: "ignore" });
+          Bun.spawn(["explorer.exe", dir], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
         } else if (process.platform === "darwin") {
-          Bun.spawn(["open", dir], { stdout: "ignore", stderr: "ignore" });
+          Bun.spawn(["open", dir], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
         } else {
-          Bun.spawn(["xdg-open", dir], { stdout: "ignore", stderr: "ignore" });
+          Bun.spawn(["xdg-open", dir], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
         }
       });
 
@@ -798,10 +832,13 @@ export class PortableManager {
 
     for (const candidate of candidates) {
       try {
-        const proc = Bun.spawn([candidate.exe, "-version"], {
-          stdout: "pipe",
-          stderr: "pipe",
-        });
+        const proc = Bun.spawn(
+          [candidate.exe, "-version"],
+          buildHiddenSpawnOptions({
+            stdout: "pipe",
+            stderr: "pipe",
+          })
+        );
         const [stdout, stderr, exitCode] = await Promise.all([
           new Response(proc.stdout).text(),
           new Response(proc.stderr).text(),
@@ -907,12 +944,14 @@ export class PortableManager {
           [
             "powershell.exe",
             "-NoProfile",
+            "-WindowStyle",
+            "Hidden",
             "-ExecutionPolicy",
             "Bypass",
             "-Command",
             `Expand-Archive -LiteralPath '${archivePath.replace(/'/g, "''")}' -DestinationPath '${extractDir.replace(/'/g, "''")}' -Force`,
           ],
-          { stdout: "pipe", stderr: "pipe" }
+          buildHiddenSpawnOptions({ stdout: "pipe", stderr: "pipe" })
         );
         const psExit = await ps.exited;
         if (psExit !== 0) {
@@ -920,10 +959,13 @@ export class PortableManager {
           throw new Error(`Expand-Archive failed (${psExit}): ${errText.trim()}`);
         }
       } else {
-        const tar = Bun.spawn(["tar", "-xzf", archivePath, "-C", extractDir], {
-          stdout: "pipe",
-          stderr: "pipe",
-        });
+        const tar = Bun.spawn(
+          ["tar", "-xzf", archivePath, "-C", extractDir],
+          buildHiddenSpawnOptions({
+            stdout: "pipe",
+            stderr: "pipe",
+          })
+        );
         const tarExit = await tar.exited;
         if (tarExit !== 0) {
           const errText = await new Response(tar.stderr).text();
@@ -998,22 +1040,37 @@ export class PortableManager {
     return join(homedir(), ".config", "autostart", LINUX_DESKTOP_FILENAME);
   }
 
-  async isAutostartEnabled(): Promise<boolean> {
+  async isAutostartEnabled(forceRefresh = false): Promise<boolean> {
+    if (
+      !forceRefresh &&
+      this.autostartCache &&
+      Date.now() - this.autostartCache.checkedAt < PortableManager.AUTOSTART_CACHE_TTL_MS
+    ) {
+      return this.autostartCache.value;
+    }
+
+    let enabled: boolean;
     if (process.platform === "win32") {
       try {
-        const proc = Bun.spawn(["reg.exe", "query", RUN_REG_KEY, "/v", RUN_REG_VALUE], {
-          stdout: "ignore",
-          stderr: "ignore",
-        });
-        return (await proc.exited) === 0;
+        const proc = Bun.spawn(
+          ["reg.exe", "query", RUN_REG_KEY, "/v", RUN_REG_VALUE],
+          buildHiddenSpawnOptions({
+            stdout: "ignore",
+            stderr: "ignore",
+          })
+        );
+        enabled = (await proc.exited) === 0;
       } catch {
-        return false;
+        enabled = false;
       }
+    } else if (process.platform === "darwin") {
+      enabled = existsSync(this.getMacPlistPath());
+    } else {
+      enabled = existsSync(this.getLinuxDesktopPath());
     }
-    if (process.platform === "darwin") {
-      return existsSync(this.getMacPlistPath());
-    }
-    return existsSync(this.getLinuxDesktopPath());
+
+    this.autostartCache = { value: enabled, checkedAt: Date.now() };
+    return enabled;
   }
 
   async setAutostart(enabled: boolean): Promise<boolean> {
@@ -1024,22 +1081,27 @@ export class PortableManager {
         const command = buildAutostartCommand(launchTarget, true);
         const proc = Bun.spawn(
           ["reg.exe", "add", RUN_REG_KEY, "/v", RUN_REG_VALUE, "/t", "REG_SZ", "/d", command, "/f"],
-          { stdout: "pipe", stderr: "pipe" }
+          buildHiddenSpawnOptions({ stdout: "pipe", stderr: "pipe" })
         );
         const code = await proc.exited;
         if (code !== 0) {
           const err = await new Response(proc.stderr).text();
           throw new Error(`Failed to enable autostart: ${err.trim()}`);
         }
+        this.autostartCache = { value: true, checkedAt: Date.now() };
         this.log("manager", "info", "Enabled Start at login (Windows HKCU Run).");
         return true;
       }
 
-      const proc = Bun.spawn(["reg.exe", "delete", RUN_REG_KEY, "/v", RUN_REG_VALUE, "/f"], {
-        stdout: "ignore",
-        stderr: "ignore",
-      });
+      const proc = Bun.spawn(
+        ["reg.exe", "delete", RUN_REG_KEY, "/v", RUN_REG_VALUE, "/f"],
+        buildHiddenSpawnOptions({
+          stdout: "ignore",
+          stderr: "ignore",
+        })
+      );
       await proc.exited;
+      this.autostartCache = { value: false, checkedAt: Date.now() };
       this.log("manager", "info", "Disabled Start at login (Windows HKCU Run).");
       return false;
     }
@@ -1049,10 +1111,12 @@ export class PortableManager {
       if (enabled) {
         mkdirSync(dirname(plistPath), { recursive: true });
         writeFileSync(plistPath, buildMacLaunchAgentPlist(launchTarget, true), "utf8");
+        this.autostartCache = { value: true, checkedAt: Date.now() };
         this.log("manager", "info", `Enabled Start at login (${plistPath}).`);
         return true;
       }
       rmSync(plistPath, { force: true });
+      this.autostartCache = { value: false, checkedAt: Date.now() };
       this.log("manager", "info", "Disabled Start at login (macOS LaunchAgent).");
       return false;
     }
@@ -1062,10 +1126,12 @@ export class PortableManager {
       mkdirSync(dirname(desktopPath), { recursive: true });
       writeFileSync(desktopPath, buildLinuxDesktopEntry(launchTarget, true), "utf8");
       chmodSync(desktopPath, 0o755);
+      this.autostartCache = { value: true, checkedAt: Date.now() };
       this.log("manager", "info", `Enabled Start at login (${desktopPath}).`);
       return true;
     }
     rmSync(desktopPath, { force: true });
+    this.autostartCache = { value: false, checkedAt: Date.now() };
     this.log("manager", "info", "Disabled Start at login (XDG autostart).");
     return false;
   }
@@ -1089,12 +1155,12 @@ export class PortableManager {
 
       this.trayProc = Bun.spawn(
         ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-STA", "-EncodedCommand", encoded],
-        {
+        buildHiddenSpawnOptions({
           cwd: this.rootDir,
           env: trayEnv,
           stdout: "ignore",
           stderr: "ignore",
-        }
+        })
       );
       void this.trayProc.exited.then(() => {
         this.trayProc = null;
@@ -1258,12 +1324,15 @@ export class PortableManager {
       rt.status.state = "starting";
 
       this.log("manager", "info", `Starting Lavalink on port ${this.config.lavalinkPort}...`);
-      const proc = Bun.spawn([java.executable, ...args], {
-        cwd: lavalinkDir,
-        env: baseEnv,
-        stdout: "pipe",
-        stderr: "pipe",
-      });
+      const proc = Bun.spawn(
+        [java.executable, ...args],
+        buildHiddenSpawnOptions({
+          cwd: lavalinkDir,
+          env: baseEnv,
+          stdout: "pipe",
+          stderr: "pipe",
+        })
+      );
       this.attachRuntime("lavalink", proc);
       return;
     }
@@ -1299,12 +1368,15 @@ export class PortableManager {
     rt.status.state = "starting";
 
     this.log("manager", "info", `Starting Cadence server on port ${this.config.cadencePort}...`);
-    const proc = Bun.spawn(cmd, {
-      cwd: this.rootDir,
-      env: baseEnv,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
+    const proc = Bun.spawn(
+      cmd,
+      buildHiddenSpawnOptions({
+        cwd: this.rootDir,
+        env: baseEnv,
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+    );
     this.attachRuntime("cadence", proc);
   }
 
@@ -1473,13 +1545,10 @@ export class PortableManager {
 }
 
 async function openUrlInDefaultBrowser(url: string): Promise<void> {
-  if (process.platform === "win32") {
-    Bun.spawn(["cmd", "/c", "start", "", url], { stdout: "ignore", stderr: "ignore" });
-  } else if (process.platform === "darwin") {
-    Bun.spawn(["open", url], { stdout: "ignore", stderr: "ignore" });
-  } else {
-    Bun.spawn(["xdg-open", url], { stdout: "ignore", stderr: "ignore" });
-  }
+  Bun.spawn(
+    buildBrowserOpenCommand(url),
+    buildHiddenSpawnOptions({ stdout: "ignore", stderr: "ignore" })
+  );
 }
 
 async function terminateProcessTree(
@@ -1489,10 +1558,13 @@ async function terminateProcessTree(
   const pid = proc.pid;
   try {
     if (process.platform === "win32" && pid) {
-      const killer = Bun.spawn(["taskkill", "/PID", String(pid), "/T", "/F"], {
-        stdout: "ignore",
-        stderr: "ignore",
-      });
+      const killer = Bun.spawn(
+        ["taskkill", "/PID", String(pid), "/T", "/F"],
+        buildHiddenSpawnOptions({
+          stdout: "ignore",
+          stderr: "ignore",
+        })
+      );
       await killer.exited;
     } else {
       proc.kill("SIGTERM");
@@ -1679,7 +1751,7 @@ export function createManagerServer(
       }
 
       if (method === "GET" && path === "/api/manager/autostart") {
-        return jsonResponse({ enabled: await manager.isAutostartEnabled() });
+        return jsonResponse({ enabled: await manager.isAutostartEnabled(true) });
       }
 
       if (method === "POST" && path === "/api/manager/autostart") {

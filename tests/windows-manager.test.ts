@@ -6,6 +6,8 @@ import { buildPngIco, formatPortableArchiveName, PORTABLE_TARGETS } from "../scr
 import {
   buildAdoptiumJreUrl,
   buildAutostartCommand,
+  buildBrowserOpenCommand,
+  buildHiddenSpawnOptions,
   buildLinuxDesktopEntry,
   buildMacLaunchAgentPlist,
   createManagerServer,
@@ -48,6 +50,55 @@ describe("Cross-Platform Portable Manager helpers", () => {
     const noMin = buildLinuxDesktopEntry("/home/user/cadence/cadence", false);
     expect(noMin).toContain('Exec="/home/user/cadence/cadence"');
     expect(noMin).not.toContain("--minimized");
+  });
+
+  test("buildHiddenSpawnOptions enforces windowsHide and stdin ignore while preserving options", () => {
+    const defaults = buildHiddenSpawnOptions();
+    expect(defaults).toEqual({ stdin: "ignore", windowsHide: true });
+
+    const custom = buildHiddenSpawnOptions({
+      cwd: "C:\\Cadence",
+      stdout: "pipe",
+      stderr: "pipe",
+      windowsHide: false,
+    });
+    expect(custom.cwd).toBe("C:\\Cadence");
+    expect(custom.stdout).toBe("pipe");
+    expect(custom.stderr).toBe("pipe");
+    expect(custom.stdin).toBe("ignore");
+    expect(custom.windowsHide).toBe(true);
+  });
+
+  test("buildBrowserOpenCommand avoids cmd.exe on Windows and maps Unix openers", () => {
+    const url = "http://127.0.0.1:8000/?a=1&b=2";
+    expect(buildBrowserOpenCommand(url, "win32")).toEqual([
+      "rundll32.exe",
+      "url.dll,FileProtocolHandler",
+      url,
+    ]);
+    expect(buildBrowserOpenCommand(url, "darwin")).toEqual(["open", url]);
+    expect(buildBrowserOpenCommand(url, "linux")).toEqual(["xdg-open", url]);
+  });
+
+  test("windows/manager.ts hides all subprocess consoles and avoids cmd /c start", () => {
+    const repoRoot = resolve(import.meta.dir, "..");
+    const source = readFileSync(join(repoRoot, "windows", "manager.ts"), "utf8");
+    expect(source).not.toContain('["cmd", "/c"');
+
+    const matches = [...source.matchAll(/Bun\.spawn\(/g)];
+    expect(matches.length).toBeGreaterThan(0);
+
+    for (const match of matches) {
+      const idx = match.index ?? 0;
+      const snippet = source.slice(idx, idx + 700);
+      const isFolderOpen =
+        snippet.includes('["explorer.exe", dir]') ||
+        snippet.includes('["open", dir]') ||
+        snippet.includes('["xdg-open", dir]');
+      if (!isFolderOpen) {
+        expect(snippet).toContain("buildHiddenSpawnOptions(");
+      }
+    }
   });
 
   test("buildAdoptiumJreUrl maps OS and architecture to Adoptium API endpoints", () => {
