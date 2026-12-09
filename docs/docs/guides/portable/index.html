@@ -76,7 +76,7 @@
         </figure>
 
         <h2 id="downloads">Portable Release Archives</h2>
-        <p>Every GitHub Release publishes 6 pre-compiled, self-contained <code>.zip</code> archives. All configuration, SQLite databases, logs, Lavalink files, and optional portable Java runtimes live strictly inside the extracted folder.</p>
+        <p>Every GitHub Release publishes 6 pre-compiled, self-contained <code>.zip</code> archives. Extracting any archive creates a clean <code>Cadence/</code> folder (no version number in the folder name), so you can extract newer releases right over your existing folder while keeping <code>data/</code>, <code>.env</code>, <code>logs/</code>, and any portable <code>jre/</code> runtime intact.</p>
 
         <div class="docs-table-wrap download-table">
           <table>
@@ -139,7 +139,7 @@
         <p>Each archive pairs a lightweight native <strong>Tauri v2</strong> desktop shell (<code>Cadence.exe</code> on Windows, <code>Cadence.app</code> on macOS, or <code>cadence</code> on Linux Desktop) with the bundled local runtime, verified against release <code>SHA256SUMS.txt</code> checksums:</p>
         <ul>
           <li><strong>Native Window &amp; Close-to-Tray:</strong> Opens <strong>Cadence Manager</strong> in a standalone desktop window (zero browser tabs or address bar) using the OS native WebView (Edge WebView2, macOS WKWebView, or Linux WebKitGTK). Closing the window hides it cleanly to the System Tray without stopping music playback.</li>
-          <li><strong>Cadence Manager Controls:</strong> Monitor <strong>Cadence</strong>, <strong>Lavalink v4</strong>, and <strong>Java</strong> status badges, PID, uptime, and health checks; Start, Stop, or Restart individual services or all services at once; and click <strong>Open Cadence Web App</strong> to launch the music dashboard (<code>http://localhost:8000</code>).</li>
+          <li><strong>Cadence Manager Controls:</strong> Monitor <strong>Cadence</strong>, <strong>Lavalink v4</strong>, and <strong>Java</strong> status badges, PID, uptime, and health checks; Start, Stop, or Restart individual services or all services at once; click <strong>Open Cadence Web App</strong> to launch the music dashboard (<code>http://localhost:8000</code>); and receive automatic update checks when a new GitHub Release is published.</li>
           <li><strong>Live SSE Console:</strong> Streams real-time stdout/stderr logs from Cadence, Lavalink, and the Manager over Server-Sent Events (<code>/api/manager/logs/stream</code>) with source tabs (<code>All</code>, <code>Cadence</code>, <code>Lavalink</code>, <code>Manager</code>), search filtering, and one-click redacted log copying (all tokens, cookies, webhooks, emails, and external IPs stripped).</li>
           <li><strong>Portable Config Sync:</strong> Saving settings in the Manager updates <code>data/manager-config.json</code> and safely syncs keys into <code>.env</code> inside the portable folder without clobbering unrelated custom variables.</li>
         </ul>

@@ -15,6 +15,13 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import pkg from "../package.json";
 import { redactSecrets } from "../server/logger";
+import {
+  checkGitHubLatestRelease,
+  createInitialUpdateStatus,
+  DEFAULT_UPDATE_REPO,
+  UPDATE_CHECK_TTL_MS,
+  type UpdateStatusDTO,
+} from "../shared/update";
 import { renderManagerHtml } from "./manager-ui";
 
 export interface ManagerConfig {
@@ -26,6 +33,7 @@ export interface ManagerConfig {
   openBrowserOnLaunch: boolean;
   startMinimized: boolean;
   audioPrecacheEnabled: boolean;
+  checkUpdatesOnLaunch: boolean;
   dashboardUrl: string;
   javaHeapMb: number;
   extraJavaArgs: string;
@@ -82,6 +90,7 @@ export interface ManagerStatusPayload {
   lavalink: ServiceStatus;
   java: JavaDetection;
   javaInstall: JavaInstallStatus;
+  update: UpdateStatusDTO;
 }
 
 export interface PortableManagerOptions {
@@ -91,6 +100,8 @@ export interface PortableManagerOptions {
   autoExitOnQuit?: boolean;
   openUrl?: (url: string) => Promise<void>;
   openFolder?: (dir: string) => Promise<void>;
+  updateRepo?: string;
+  fetchImpl?: typeof fetch;
 }
 
 const DEFAULT_MANAGER_CONFIG: ManagerConfig = {
@@ -102,6 +113,7 @@ const DEFAULT_MANAGER_CONFIG: ManagerConfig = {
   openBrowserOnLaunch: true,
   startMinimized: false,
   audioPrecacheEnabled: true,
+  checkUpdatesOnLaunch: true,
   dashboardUrl: "",
   javaHeapMb: 512,
   extraJavaArgs: "",
@@ -146,6 +158,10 @@ export function normalizeManagerConfig(raw: unknown): ManagerConfig {
     audioPrecacheEnabled: toBool(
       obj.audioPrecacheEnabled,
       DEFAULT_MANAGER_CONFIG.audioPrecacheEnabled
+    ),
+    checkUpdatesOnLaunch: toBool(
+      obj.checkUpdatesOnLaunch,
+      DEFAULT_MANAGER_CONFIG.checkUpdatesOnLaunch
     ),
     dashboardUrl: typeof obj.dashboardUrl === "string" ? obj.dashboardUrl.trim() : "",
     javaHeapMb: clampInt(obj.javaHeapMb, 128, 16384, DEFAULT_MANAGER_CONFIG.javaHeapMb),
@@ -606,6 +622,8 @@ export class PortableManager {
   private readonly envPath: string;
   private readonly openUrlFn: (url: string) => Promise<void>;
   private readonly openFolderFn: (dir: string) => Promise<void>;
+  private readonly updateRepo: string;
+  private readonly fetchImpl?: typeof fetch;
 
   private config: ManagerConfig;
   private logs: ManagerLogEntry[] = [];
@@ -619,6 +637,10 @@ export class PortableManager {
 
   private javaCache: JavaDetection | null = null;
   private autostartCache: { value: boolean; checkedAt: number } | null = null;
+  private updateStatus: UpdateStatusDTO;
+  private updateTimer: ReturnType<typeof setInterval> | null = null;
+  private updateStartupTimer: ReturnType<typeof setTimeout> | null = null;
+  private updateCheckInFlight: Promise<UpdateStatusDTO> | null = null;
   private javaInstall: JavaInstallStatus = {
     active: false,
     status: "idle",
@@ -638,6 +660,9 @@ export class PortableManager {
     this.autoExitOnQuit = options.autoExitOnQuit ?? true;
     this.configPath = join(this.dataDir, "manager-config.json");
     this.envPath = join(this.rootDir, ".env");
+    this.updateRepo = options.updateRepo ?? process.env.CADENCE_UPDATE_REPO ?? DEFAULT_UPDATE_REPO;
+    this.fetchImpl = options.fetchImpl;
+    this.updateStatus = createInitialUpdateStatus(this.version);
 
     this.openUrlFn =
       options.openUrl ??
@@ -1502,6 +1527,92 @@ export class PortableManager {
     await this.openUrlFn(url);
   }
 
+  getUpdateStatus(): UpdateStatusDTO {
+    return { ...this.updateStatus };
+  }
+
+  async checkForUpdates(force = false): Promise<UpdateStatusDTO> {
+    const checkedMs = this.updateStatus.checkedAt ? Date.parse(this.updateStatus.checkedAt) : NaN;
+    if (
+      !force &&
+      Number.isFinite(checkedMs) &&
+      Date.now() - checkedMs < UPDATE_CHECK_TTL_MS &&
+      (this.updateStatus.status === "available" || this.updateStatus.status === "up_to_date")
+    ) {
+      return { ...this.updateStatus };
+    }
+
+    if (this.updateCheckInFlight) {
+      return this.updateCheckInFlight;
+    }
+
+    this.updateStatus = {
+      ...this.updateStatus,
+      status: "checking",
+      error: null,
+    };
+
+    const runCheck = checkGitHubLatestRelease({
+      currentVersion: this.version,
+      repo: this.updateRepo,
+      fetchImpl: this.fetchImpl,
+    }).then((result) => {
+      this.updateStatus = result;
+      if (result.updateAvailable && result.latestVersion) {
+        this.log(
+          "manager",
+          "info",
+          `Update available: v${result.latestVersion} (currently v${result.currentVersion}).`
+        );
+      } else if (result.status === "error" && force && result.error) {
+        this.log("manager", "warn", `Update check failed: ${result.error}`);
+      }
+      return { ...this.updateStatus };
+    }).finally(() => {
+      if (this.updateCheckInFlight === runCheck) {
+        this.updateCheckInFlight = null;
+      }
+    });
+
+    this.updateCheckInFlight = runCheck;
+    return runCheck;
+  }
+
+  startUpdateChecking(): void {
+    if (process.env.CADENCE_DISABLE_UPDATE_CHECK === "1") return;
+    this.stopUpdateChecking();
+
+    this.updateStartupTimer = setTimeout(() => {
+      this.updateStartupTimer = null;
+      if (!this.quitting && this.config.checkUpdatesOnLaunch) {
+        void this.checkForUpdates(false);
+      }
+    }, 4000);
+    if (typeof this.updateStartupTimer.unref === "function") {
+      this.updateStartupTimer.unref();
+    }
+
+    this.updateTimer = setInterval(() => {
+      if (!this.quitting && this.config.checkUpdatesOnLaunch) {
+        void this.checkForUpdates(true);
+      }
+    }, UPDATE_CHECK_TTL_MS);
+    if (typeof this.updateTimer.unref === "function") {
+      this.updateTimer.unref();
+    }
+  }
+
+  stopUpdateChecking(): void {
+    if (this.updateStartupTimer) {
+      clearTimeout(this.updateStartupTimer);
+      this.updateStartupTimer = null;
+    }
+    if (this.updateTimer) {
+      clearInterval(this.updateTimer);
+      this.updateTimer = null;
+    }
+  }
+
   async getStatus(portOverride?: number): Promise<ManagerStatusPayload> {
     const [java, autostartEnabled] = await Promise.all([
       this.detectJava(false),
@@ -1525,6 +1636,7 @@ export class PortableManager {
       lavalink: { ...this.runtimes.lavalink.status },
       java,
       javaInstall: { ...this.javaInstall },
+      update: this.getUpdateStatus(),
     };
   }
 
@@ -1532,6 +1644,7 @@ export class PortableManager {
     if (this.quitting) return;
     this.quitting = true;
     this.stopHealthPolling();
+    this.stopUpdateChecking();
     if (this.trayProc) {
       const tray = this.trayProc;
       this.trayProc = null;
@@ -1806,6 +1919,29 @@ export function createManagerServer(
         return jsonResponse({ ok: true, url });
       }
 
+      if (method === "GET" && path === "/api/manager/updates") {
+        return jsonResponse({ update: manager.getUpdateStatus() });
+      }
+
+      if (method === "POST" && path === "/api/manager/updates/check") {
+        const update = await manager.checkForUpdates(true);
+        return jsonResponse({ ok: update.status !== "error", update });
+      }
+
+      if (method === "POST" && path === "/api/manager/open-update") {
+        const body = (await req.json().catch(() => ({}))) as { mode?: string };
+        const update = manager.getUpdateStatus();
+        const targetUrl =
+          body.mode === "release"
+            ? update.releaseUrl
+            : update.assetDownloadUrl || update.releaseUrl;
+        if (!targetUrl || !targetUrl.startsWith("https://")) {
+          return jsonResponse({ error: "No update release URL is available yet." }, 404);
+        }
+        await manager.openBrowser(targetUrl);
+        return jsonResponse({ ok: true, url: targetUrl });
+      }
+
       if (method === "POST" && path === "/api/manager/quit") {
         void manager.shutdown(true);
         return jsonResponse({ ok: true });
@@ -1856,6 +1992,7 @@ export async function startPortableManager(): Promise<void> {
 
   const server = createManagerServer(manager, { port: listenPort });
   manager.startHealthPolling();
+  manager.startUpdateChecking();
   manager.startWindowsTray(server.port);
   manager.log("manager", "info", `Cadence Manager listening on http://127.0.0.1:${server.port}`);
 

@@ -3,6 +3,15 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.3.7] - 2026-12-09
+
+- Added **Automatic Update Checks** across Cadence Manager and the Web Dashboard (`shared/update.ts`, `windows/manager.ts`, `windows/manager-ui.ts`, `server/web.ts`, `web/src/components/SettingsView.tsx`):
+  - **Cadence Manager** now checks GitHub Releases automatically on launch (4s delay) and every 6 hours (`checkUpdatesOnLaunch`, enabled by default), adds an **Auto-Check for Updates** toggle in Settings, a **Check for Updates** button under Portable Tools, and shows an update badge + dismissible banner with release notes, direct download, and release page links.
+  - Added `/api/manager/updates`, `/api/manager/updates/check`, and `/api/manager/open-update` Manager endpoints, plus `POST /api/system/check-updates` and an **Updates** status row in **Settings -> System**.
+- Changed release `.zip` archive extraction to use a single stable `Cadence/` root folder (`PORTABLE_ARCHIVE_ROOT_FOLDER` in `scripts/build-portable.ts`):
+  - While downloadable archives keep versioned filenames (`Cadence_<platform>_<arch>-v<version>.zip`), extracting any release now produces a consistent `Cadence/` folder instead of a version-specific folder name, so upgrading in place preserves `data/`, `.env`, `jre/`, and `logs/`.
+  - Updated `scripts/extract-release-notes.ts` and `docs/docs/guides/portable/index.html` to document in-place upgrades and automatic update checks.
+
 ## [0.3.6] - 2026-12-09
 
 - Fixed repeating visible Windows console (`cmd`) flashes in **Cadence Manager** (`windows/manager.ts`):

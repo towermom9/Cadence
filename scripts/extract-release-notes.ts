@@ -103,7 +103,7 @@ export function buildGitHubReleaseBody(changelogMarkdown: string, version: strin
     "",
     "## Desktop App Downloads (Windows, macOS & Linux Desktop)",
     "",
-    "Native Tauri v2 desktop window + System Tray bundles for **Cadence Manager** (with Lavalink v4 config and close-to-tray). Verify integrity against `SHA256SUMS.txt`.",
+    "Native Tauri v2 desktop window + System Tray bundles for **Cadence Manager** (with Lavalink v4 config, automatic update checks, and close-to-tray). Every archive extracts to a clean `Cadence/` folder (without a version number in the directory name), so upgrading in place preserves your `data/`, `.env`, and `jre/`. Verify integrity against `SHA256SUMS.txt`.",
     "",
     "| Platform | Archive | Entrypoint |",
     "|----------|---------|------------|",

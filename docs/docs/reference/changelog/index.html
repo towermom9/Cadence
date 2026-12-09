@@ -71,7 +71,17 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-3-6">v0.3.6 <span class="release-badge">Latest</span> <span class="release-date">2026-12-09</span></h2>
+        <h2 id="v0-3-7">v0.3.7 <span class="release-badge">Latest</span> <span class="release-date">2026-12-09</span></h2>
+        <ul>
+          <li>Added <strong>Automatic Update Checks</strong> across Cadence Manager and the Web Dashboard (<code>shared/update.ts</code>, <code>windows/manager.ts</code>, <code>windows/manager-ui.ts</code>, <code>server/web.ts</code>, <code>web/src/components/SettingsView.tsx</code>):</li>
+          <li><strong>Cadence Manager</strong> now checks GitHub Releases automatically on launch (4s delay) and every 6 hours (<code>checkUpdatesOnLaunch</code>, enabled by default), adds an <strong>Auto-Check for Updates</strong> toggle in Settings, a <strong>Check for Updates</strong> button under Portable Tools, and shows an update badge + dismissible banner with release notes, direct download, and release page links.</li>
+          <li>Added <code>/api/manager/updates</code>, <code>/api/manager/updates/check</code>, and <code>/api/manager/open-update</code> Manager endpoints, plus <code>POST /api/system/check-updates</code> and an <strong>Updates</strong> status row in <strong>Settings -&gt; System</strong>.</li>
+          <li>Changed release <code>.zip</code> archive extraction to use a single stable <code>Cadence/</code> root folder (<code>PORTABLE_ARCHIVE_ROOT_FOLDER</code> in <code>scripts/build-portable.ts</code>):</li>
+          <li>While downloadable archives keep versioned filenames (<code>Cadence_&lt;platform&gt;_&lt;arch&gt;-v&lt;version&gt;.zip</code>), extracting any release now produces a consistent <code>Cadence/</code> folder instead of a version-specific folder name, so upgrading in place preserves <code>data/</code>, <code>.env</code>, <code>jre/</code>, and <code>logs/</code>.</li>
+          <li>Updated <code>scripts/extract-release-notes.ts</code> and <code>docs/docs/guides/portable/index.html</code> to document in-place upgrades and automatic update checks.</li>
+        </ul>
+
+        <h2 id="v0-3-6">v0.3.6 <span class="release-date">2026-12-09</span></h2>
         <ul>
           <li>Fixed repeating visible Windows console (<code>cmd</code>) flashes in <strong>Cadence Manager</strong> (<code>windows/manager.ts</code>):</li>
           <li>Added <code>buildHiddenSpawnOptions</code> (<code>windowsHide: true</code>, <code>stdin: &quot;ignore&quot;</code>) across every Windows child process spawn (<code>reg.exe</code>, <code>java.exe</code>, <code>powershell.exe</code>, <code>taskkill</code>, and <code>cadence-runtime.exe --server</code>), eliminating console windows when running under the GUI desktop app (<code>Cadence.exe</code>).</li>

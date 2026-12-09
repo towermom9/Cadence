@@ -69,6 +69,8 @@ export const PORTABLE_TARGETS: Record<string, PortableTargetSpec> = {
   },
 };
 
+export const PORTABLE_ARCHIVE_ROOT_FOLDER = "Cadence";
+
 export function formatPortableArchiveName(
   platform: PortableTargetSpec["platform"],
   arch: PortableTargetSpec["arch"],
@@ -415,7 +417,7 @@ function buildReadmeText(spec: PortableTargetSpec, version: string, hasDesktopSh
       divider,
       "",
       "Quick Start (Windows):",
-      "1. Extract this entire folder somewhere writable (for example, C:\\Cadence).",
+      "1. Extract the zip so you have a Cadence\\ folder somewhere writable (for example, C:\\Cadence). Upgrading later? Extract the new zip over the same Cadence\\ folder to keep your data\\, .env, jre\\, and logs\\.",
       hasDesktopShell
         ? "2. Double-click Cadence.exe to open the native Cadence Manager desktop window and System Tray icon."
         : "2. Double-click Cadence.exe to launch Cadence Manager, System Tray icon, Lavalink, and Cadence.",
@@ -425,6 +427,7 @@ function buildReadmeText(spec: PortableTargetSpec, version: string, hasDesktopSh
       "",
       "Notes:",
       "- 32-bit x86 Windows is unsupported by Bun and modern Lavalink v4 (use 64-bit x86-64 or ARM64).",
+      "- Cadence Manager automatically checks GitHub Releases for new versions and alerts you when an update is ready.",
       "- All state, SQLite backups, and settings are stored in data\\ and .env inside this folder.",
       "",
     ].join("\r\n");
@@ -436,7 +439,7 @@ function buildReadmeText(spec: PortableTargetSpec, version: string, hasDesktopSh
       divider,
       "",
       "Quick Start (macOS):",
-      "1. Extract this folder somewhere writable (for example, ~/Applications/Cadence).",
+      "1. Extract the zip so you have a Cadence/ folder somewhere writable (for example, ~/Applications/Cadence). To upgrade later, extract the new release over your existing Cadence/ folder to keep data/, .env, and jre/.",
       "2. If macOS Gatekeeper blocks an unsigned app, run this once in Terminal inside the folder:",
       "   xattr -dr com.apple.quarantine .",
       hasDesktopShell
@@ -446,6 +449,7 @@ function buildReadmeText(spec: PortableTargetSpec, version: string, hasDesktopSh
       "5. Click 'Open Cadence Web App' or visit http://localhost:8000 for the music dashboard.",
       "",
       "Notes:",
+      "- Cadence Manager automatically checks GitHub Releases for new versions.",
       "- All state, SQLite backups, and settings live in data/ and .env inside this folder.",
       "- Login autostart installs ~/Library/LaunchAgents/com.cadence.portable.plist.",
       "",
@@ -457,7 +461,7 @@ function buildReadmeText(spec: PortableTargetSpec, version: string, hasDesktopSh
     divider,
     "",
     "Quick Start (Linux Desktop):",
-    "1. Extract this archive somewhere writable (for example, ~/cadence).",
+    "1. Extract this archive so you have a Cadence/ folder somewhere writable (for example, ~/Cadence). To upgrade later, extract the new release over the same Cadence/ folder to preserve data/, .env, and jre/.",
     hasDesktopShell
       ? "2. Ensure WebKitGTK is installed on your desktop distro (Debian/Ubuntu: sudo apt install libwebkit2gtk-4.1-0 libayatana-appindicator3-1)."
       : "2. Run ./start-cadence.sh (or ./cadence) in your terminal.",
@@ -468,6 +472,7 @@ function buildReadmeText(spec: PortableTargetSpec, version: string, hasDesktopSh
     "",
     "Notes:",
     "- 32-bit x86 Linux is unsupported by Bun and modern Lavalink v4 (use x86-64 or ARM64).",
+    "- Cadence Manager automatically checks GitHub Releases for new versions.",
     "- Login autostart writes ~/.config/autostart/cadence-portable.desktop.",
     "",
   ].join("\n");
@@ -574,11 +579,11 @@ export async function runBuildPortableCli(argv: string[]): Promise<void> {
   // 3. Stage and package each target
   for (const spec of opts.targets) {
     const archiveName = formatPortableArchiveName(spec.platform, spec.arch, version);
-    const folderName = archiveName.replace(/\.zip$/, "");
-    const stageDir = join(opts.outDir, folderName);
+    const stageParent = join(opts.outDir, ".stage", spec.id);
+    const stageDir = join(stageParent, PORTABLE_ARCHIVE_ROOT_FOLDER);
     const zipPath = join(opts.outDir, archiveName);
 
-    rmSync(stageDir, { recursive: true, force: true });
+    rmSync(stageParent, { recursive: true, force: true });
     rmSync(zipPath, { force: true });
     mkdirSync(stageDir, { recursive: true });
     mkdirSync(join(stageDir, "data"), { recursive: true });
@@ -674,9 +679,10 @@ export async function runBuildPortableCli(argv: string[]): Promise<void> {
         repoRoot
       );
     } else {
-      runCommand(["zip", "-r", "-y", zipPath, folderName], opts.outDir);
+      runCommand(["zip", "-r", "-y", zipPath, PORTABLE_ARCHIVE_ROOT_FOLDER], stageParent);
     }
 
+    rmSync(stageParent, { recursive: true, force: true });
     console.log(`Built ${spec.id}: ${zipPath}`);
   }
 }

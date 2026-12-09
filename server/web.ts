@@ -29,6 +29,12 @@ import type {
 } from "@shared/types";
 import { cleanArtistTag } from "@shared/artists";
 import { isValidTimeZone } from "@shared/timezone";
+import {
+  checkGitHubLatestRelease,
+  createInitialUpdateStatus,
+  UPDATE_CHECK_TTL_MS,
+  type UpdateStatusDTO,
+} from "@shared/update";
 import { TtlCache } from "./cache";
 import { applyStoredConfig, config, VALID_SEARCH_SOURCES } from "./config";
 import type { CadenceDatabase } from "./db";
@@ -156,6 +162,47 @@ export function createWebApp(
   const artistCache = new TtlCache<ArtistProfileDTO>(10 * 60_000, 120);
   const relatedCache = new TtlCache<TrackDTO[]>(10 * 60_000, 150);
   let cachedIndexHtml: { mtimeMs: number; html: string } | null = null;
+  let cachedUpdateStatus: UpdateStatusDTO = createInitialUpdateStatus(pkg.version || "1.0.0");
+  let updateCheckInFlight: Promise<UpdateStatusDTO> | null = null;
+
+  const refreshUpdateStatus = async (force = false): Promise<UpdateStatusDTO> => {
+    const checkedMs = cachedUpdateStatus.checkedAt ? Date.parse(cachedUpdateStatus.checkedAt) : NaN;
+    if (
+      !force &&
+      Number.isFinite(checkedMs) &&
+      Date.now() - checkedMs < UPDATE_CHECK_TTL_MS &&
+      (cachedUpdateStatus.status === "available" || cachedUpdateStatus.status === "up_to_date")
+    ) {
+      return { ...cachedUpdateStatus };
+    }
+
+    if (updateCheckInFlight) {
+      return updateCheckInFlight;
+    }
+
+    cachedUpdateStatus = {
+      ...cachedUpdateStatus,
+      status: "checking",
+      error: null,
+    };
+
+    const run = checkGitHubLatestRelease({
+      currentVersion: pkg.version || "1.0.0",
+      repo: process.env.CADENCE_UPDATE_REPO,
+    })
+      .then((res) => {
+        cachedUpdateStatus = res;
+        return { ...cachedUpdateStatus };
+      })
+      .finally(() => {
+        if (updateCheckInFlight === run) {
+          updateCheckInFlight = null;
+        }
+      });
+
+    updateCheckInFlight = run;
+    return run;
+  };
 
   // Compress JSON APIs and static JS/CSS/HTML while skipping WebSocket upgrades and binary images
   const compressMiddleware = compress();
@@ -1008,6 +1055,7 @@ export function createWebApp(
       dependencies: { ...pkg.dependencies },
       devDependencies: { ...pkg.devDependencies },
       logCount: getLogCount(),
+      update: { ...cachedUpdateStatus },
     };
   };
 
@@ -1019,7 +1067,31 @@ export function createWebApp(
     if (!bot.isBotOwner(session.user.id) && !bot.isAnyGuildOwner(session.user.id)) {
       return c.json({ error: "Server owner or bot owner access required." }, 403);
     }
+    const skipAutoCheck =
+      process.env.CADENCE_DISABLE_UPDATE_CHECK === "1" || process.env.NODE_ENV === "test";
+    if (!skipAutoCheck) {
+      const checkedMs = cachedUpdateStatus.checkedAt ? Date.parse(cachedUpdateStatus.checkedAt) : NaN;
+      if (!Number.isFinite(checkedMs) || Date.now() - checkedMs >= UPDATE_CHECK_TTL_MS) {
+        void refreshUpdateStatus(false);
+      }
+    }
     return c.json(buildSystemInfo());
+  });
+
+  app.post("/api/system/check-updates", async (c) => {
+    const session = getSessionFromContext(c, db);
+    if (!session) {
+      return c.json({ error: "Unauthorized" }, 401);
+    }
+    if (!bot.isBotOwner(session.user.id) && !bot.isAnyGuildOwner(session.user.id)) {
+      return c.json({ error: "Server owner or bot owner access required." }, 403);
+    }
+    const update = await refreshUpdateStatus(true);
+    return c.json({
+      ok: update.status !== "error",
+      update,
+      info: buildSystemInfo(),
+    });
   });
 
   app.post("/api/system/domain", async (c) => {

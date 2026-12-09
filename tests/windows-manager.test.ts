@@ -2,7 +2,12 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { buildPngIco, formatPortableArchiveName, PORTABLE_TARGETS } from "../scripts/build-portable";
+import {
+  buildPngIco,
+  formatPortableArchiveName,
+  PORTABLE_ARCHIVE_ROOT_FOLDER,
+  PORTABLE_TARGETS,
+} from "../scripts/build-portable";
 import {
   buildAdoptiumJreUrl,
   buildAutostartCommand,
@@ -134,6 +139,14 @@ describe("Cross-Platform Portable Manager helpers", () => {
     expect(formatPortableArchiveName("linux", "x86-64", "0.3.2")).toBe(
       "Cadence_linux_x86-64-v0.3.2.zip"
     );
+    expect(PORTABLE_ARCHIVE_ROOT_FOLDER).toBe("Cadence");
+
+    const buildSrc = readFileSync(
+      join(resolve(import.meta.dir, ".."), "scripts", "build-portable.ts"),
+      "utf8"
+    );
+    expect(buildSrc).toContain("join(stageParent, PORTABLE_ARCHIVE_ROOT_FOLDER)");
+    expect(buildSrc).not.toContain("join(opts.outDir, folderName)");
   });
 
   test("buildPngIco produces valid 22-byte ICO header plus PNG payload", () => {
@@ -173,6 +186,7 @@ describe("Cross-Platform Portable Manager helpers", () => {
       lavalinkPort: "2333",
       javaHeapMb: 32,
       autoStartServices: "false",
+      checkUpdatesOnLaunch: "false",
       extraJavaArgs: "  -XX:+UseG1GC  ",
     });
     expect(normalized.managerPort).toBe(1024);
@@ -183,11 +197,13 @@ describe("Cross-Platform Portable Manager helpers", () => {
     expect(normalized.autoRestartOnCrash).toBe(true);
     expect(normalized.openBrowserOnLaunch).toBe(true);
     expect(normalized.audioPrecacheEnabled).toBe(true);
+    expect(normalized.checkUpdatesOnLaunch).toBe(false);
     expect(normalized.dashboardUrl).toBe("");
     expect(normalized.extraJavaArgs).toBe("-XX:+UseG1GC");
 
     const defaults = normalizeManagerConfig({});
     expect(defaults.cadencePort).toBe(8000);
+    expect(defaults.checkUpdatesOnLaunch).toBe(true);
   });
 
   test("PortableManager respects CADENCE_PORTABLE_ROOT when rootDir is omitted", () => {
@@ -244,11 +260,34 @@ describe("PortableManager persistence and HTTP endpoints", () => {
   mkdirSync(dataDir, { recursive: true });
   writeFileSync(join(tempRoot, ".env"), "# Initial\nDISCORD_TOKEN=token-one\nPORT=8000\n", "utf8");
 
+  const openedUrls: string[] = [];
+  const assetName = `Cadence_${process.platform === "win32" ? "windows" : process.platform === "darwin" ? "mac" : "linux"}_${process.arch === "arm64" ? "arm64" : "x86-64"}-v9.9.9.zip`;
+  const mockUpdateFetch = (async () =>
+    new Response(
+      JSON.stringify({
+        tag_name: "v9.9.9",
+        html_url: "https://github.com/towermom9/Cadence/releases/tag/v9.9.9",
+        published_at: "2026-12-10T00:00:00Z",
+        body: "## What's Changed\n\n- Added stable Cadence folder.\n",
+        assets: [
+          {
+            name: assetName,
+            browser_download_url: `https://github.com/towermom9/Cadence/releases/download/v9.9.9/${assetName}`,
+          },
+        ],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    )) as unknown as typeof fetch;
+
   const manager = new PortableManager({
     rootDir: tempRoot,
     dataDir,
     version: "0.3.2-test",
     autoExitOnQuit: false,
+    openUrl: async (url) => {
+      openedUrls.push(url);
+    },
+    fetchImpl: mockUpdateFetch,
   });
   const server = createManagerServer(manager, { port: 0, hostname: "127.0.0.1" });
   const baseUrl = `http://127.0.0.1:${server.port}`;
@@ -280,6 +319,54 @@ describe("PortableManager persistence and HTTP endpoints", () => {
     expect(json.cadence).toBeDefined();
     expect(json.lavalink).toBeDefined();
     expect(json.java).toBeDefined();
+    expect(json.update).toBeDefined();
+  });
+
+  test("GET /api/manager/updates, POST /updates/check, and POST /open-update handle releases", async () => {
+    const initialRes = await fetch(`${baseUrl}/api/manager/updates`);
+    expect(initialRes.status).toBe(200);
+    const initialJson = (await initialRes.json()) as { update: { status: string } };
+    expect(initialJson.update.status).toBe("idle");
+
+    const beforeCheckOpenRes = await fetch(`${baseUrl}/api/manager/open-update`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "download" }),
+    });
+    expect(beforeCheckOpenRes.status).toBe(404);
+
+    const checkRes = await fetch(`${baseUrl}/api/manager/updates/check`, { method: "POST" });
+    expect(checkRes.status).toBe(200);
+    const checkJson = (await checkRes.json()) as {
+      ok: boolean;
+      update: {
+        status: string;
+        updateAvailable: boolean;
+        latestVersion: string;
+        assetDownloadUrl: string;
+        releaseUrl: string;
+      };
+    };
+    expect(checkJson.ok).toBe(true);
+    expect(checkJson.update.status).toBe("available");
+    expect(checkJson.update.updateAvailable).toBe(true);
+    expect(checkJson.update.latestVersion).toBe("9.9.9");
+
+    const openDlRes = await fetch(`${baseUrl}/api/manager/open-update`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "download" }),
+    });
+    expect(openDlRes.status).toBe(200);
+    expect(openedUrls.at(-1)).toBe(checkJson.update.assetDownloadUrl);
+
+    const openRelRes = await fetch(`${baseUrl}/api/manager/open-update`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "release" }),
+    });
+    expect(openRelRes.status).toBe(200);
+    expect(openedUrls.at(-1)).toBe(checkJson.update.releaseUrl);
   });
 
   test("GET/POST /api/manager/config persists manager-config.json and .env", async () => {

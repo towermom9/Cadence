@@ -1,3 +1,6 @@
+import type { UpdateStatusDTO } from "./update";
+export type { UpdateStatusDTO } from "./update";
+
 export type SearchSource = "auto" | "ytsearch" | "ytmsearch" | "spsearch" | "dzsearch" | "scsearch";
 
 export type RepeatModeType = "off" | "track" | "queue";
@@ -438,6 +441,7 @@ export interface SystemInfoDTO {
   dependencies: Record<string, string>;
   devDependencies: Record<string, string>;
   logCount: number;
+  update?: UpdateStatusDTO;
 }
 
 export type WsClientMessage =

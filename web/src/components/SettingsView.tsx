@@ -381,6 +381,7 @@ export function SettingsView({
   const [sysText, setSysText] = useState("");
   const [sysLoading, setSysLoading] = useState(false);
   const [sysError, setSysError] = useState<string | null>(null);
+  const [updateChecking, setUpdateChecking] = useState(false);
   const [copiedLogs, setCopiedLogs] = useState(false);
   const [domainInput, setDomainInput] = useState("");
   const [domainSaving, setDomainSaving] = useState(false);
@@ -599,6 +600,21 @@ export function SettingsView({
       });
     } finally {
       setInvitesSaving(false);
+    }
+  }, []);
+
+  const handleCheckUpdates = useCallback(async () => {
+    setUpdateChecking(true);
+    try {
+      const res = await fetch("/api/system/check-updates", { method: "POST" });
+      const data = (await res.json().catch(() => ({}))) as {
+        info?: SystemInfoDTO;
+      };
+      if (data.info) {
+        setSysInfo(data.info);
+      }
+    } finally {
+      setUpdateChecking(false);
     }
   }, []);
 
@@ -2751,10 +2767,49 @@ export function SettingsView({
 
                 <div className="grid gap-4 sm:grid-cols-2">
                   <section className="space-y-3 rounded-2xl border border-white/10 bg-[#121212] p-5">
-                    <h3 className="text-sm font-semibold text-white">Runtime</h3>
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-semibold text-white">Runtime</h3>
+                      <button
+                        type="button"
+                        onClick={handleCheckUpdates}
+                        disabled={updateChecking}
+                        className="rounded-full border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-white/10 disabled:opacity-50"
+                      >
+                        {updateChecking ? "Checking..." : "Check for updates"}
+                      </button>
+                    </div>
                     <dl className="grid grid-cols-2 gap-y-2 text-xs">
                       <dt className="text-zinc-400">Cadence</dt>
                       <dd className="text-right font-mono text-white">v{sysInfo.appVersion}</dd>
+                      <dt className="text-zinc-400">Updates</dt>
+                      <dd className="text-right font-mono">
+                        {updateChecking || sysInfo.update?.status === "checking" ? (
+                          <span className="text-zinc-400">Checking...</span>
+                        ) : sysInfo.update?.updateAvailable && sysInfo.update.latestVersion ? (
+                          sysInfo.update.releaseUrl ? (
+                            <a
+                              href={sysInfo.update.releaseUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300 transition hover:bg-emerald-500/25"
+                            >
+                              Update v{sysInfo.update.latestVersion}
+                            </a>
+                          ) : (
+                            <span className="inline-flex items-center rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                              Update v{sysInfo.update.latestVersion}
+                            </span>
+                          )
+                        ) : sysInfo.update?.status === "up_to_date" ? (
+                          <span className="text-emerald-300">Up to date</span>
+                        ) : sysInfo.update?.status === "error" ? (
+                          <span className="text-rose-300" title={sysInfo.update.error || undefined}>
+                            Check failed
+                          </span>
+                        ) : (
+                          <span className="text-zinc-400">Idle</span>
+                        )}
+                      </dd>
                       <dt className="text-zinc-400">Runtime</dt>
                       <dd className="text-right font-mono text-white">
                         {sysInfo.runtime.name} v{sysInfo.runtime.version}

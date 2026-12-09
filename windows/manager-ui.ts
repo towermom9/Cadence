@@ -69,6 +69,11 @@ export function renderManagerHtml(opts?: { version?: string }): string {
       border-radius: 999px; font-size: 11px; font-weight: 600;
       border: 1px solid var(--border); background: rgba(255,255,255,0.05); color: #e4e4e7;
     }
+    .badge.update-pill {
+      border-color: rgba(52, 211, 153, 0.4); background: rgba(52, 211, 153, 0.14);
+      color: #a7f3d0; cursor: pointer;
+    }
+    .badge.update-pill:hover { background: rgba(52, 211, 153, 0.24); }
     .dot { width: 7px; height: 7px; border-radius: 999px; background: var(--muted); }
     .dot.running { background: var(--green); box-shadow: 0 0 8px rgba(52, 211, 153, 0.6); }
     .dot.starting { background: var(--amber); }
@@ -95,6 +100,10 @@ export function renderManagerHtml(opts?: { version?: string }): string {
       display: none; flex-direction: column; gap: 10px;
     }
     .banner.visible { display: flex; }
+    .banner.update {
+      border-color: rgba(52, 211, 153, 0.35);
+      background: rgba(52, 211, 153, 0.08);
+    }
     .banner-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
     .progress-track { height: 6px; width: 100%; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; }
     .progress-fill { height: 100%; width: 0%; background: var(--accent); transition: width 150ms ease; }
@@ -166,6 +175,7 @@ export function renderManagerHtml(opts?: { version?: string }): string {
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <h1>Cadence Manager</h1>
             <span class="badge">v${version}</span>
+            <button id="update-badge" class="badge update-pill" type="button" style="display:none;"></button>
             <span id="platform-badge" class="badge">Portable</span>
             <span id="overall-badge" class="badge"><span class="dot"></span><span>Connecting...</span></span>
           </div>
@@ -180,6 +190,22 @@ export function renderManagerHtml(opts?: { version?: string }): string {
         <button id="btn-restart-all" type="button">Restart All</button>
       </div>
     </header>
+
+    <div id="update-banner" class="banner update">
+      <div class="banner-row">
+        <div style="min-width:0;flex:1;">
+          <strong id="update-banner-title" style="color:#a7f3d0;">Update Available</strong>
+          <div id="update-banner-desc" style="font-size:12px;color:#d1fae5;margin-top:2px;">
+            Extract the new Cadence folder over your existing folder to update while preserving data/ and .env.
+          </div>
+        </div>
+        <div class="actions">
+          <button id="btn-download-update" class="primary" type="button">Download Update</button>
+          <button id="btn-release-notes" type="button">Release Notes</button>
+          <button id="btn-dismiss-update" type="button">Dismiss</button>
+        </div>
+      </div>
+    </div>
 
     <div id="java-banner" class="banner">
       <div class="banner-row">
@@ -328,6 +354,14 @@ export function renderManagerHtml(opts?: { version?: string }): string {
           <button id="sw-precache" class="switch" type="button" role="switch" aria-checked="true" aria-label="Next-track audio pre-cache"><span></span></button>
         </div>
 
+        <div class="field-row">
+          <div>
+            <div class="field-label">Auto-Check for Updates</div>
+            <div class="field-desc">Check GitHub Releases automatically on launch and every 6 hours.</div>
+          </div>
+          <button id="sw-check-updates" class="switch" type="button" role="switch" aria-checked="true" aria-label="Auto-check for updates"><span></span></button>
+        </div>
+
         <div class="grid-2">
           <div class="input-group">
             <label for="in-cadence-port">Cadence Port</label>
@@ -396,6 +430,7 @@ export function renderManagerHtml(opts?: { version?: string }): string {
         <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:8px;">
           <div style="font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;">Portable Tools</div>
           <div class="actions">
+            <button id="btn-check-updates" type="button">Check for Updates</button>
             <button id="btn-backup" type="button">Backup SQLite Database</button>
             <button type="button" onclick="openFolder('root')">Open Portable Folder</button>
             <button type="button" onclick="openFolder('data')">Open Data Folder</button>
@@ -414,7 +449,8 @@ export function renderManagerHtml(opts?: { version?: string }): string {
       sourceFilter: "all",
       textFilter: "",
       status: null,
-      configLoaded: false
+      configLoaded: false,
+      dismissedUpdateVersion: null
     };
 
     const $ = (id) => document.getElementById(id);
@@ -540,6 +576,31 @@ export function renderManagerHtml(opts?: { version?: string }): string {
       }
 
       setSwitch($("sw-autostart"), Boolean(data.autostartEnabled));
+      renderUpdateStatus(data.update);
+    }
+
+    function renderUpdateStatus(u) {
+      const badge = $("update-badge");
+      const banner = $("update-banner");
+      if (!u || !u.updateAvailable || !u.latestVersion) {
+        badge.style.display = "none";
+        banner.classList.remove("visible");
+        return;
+      }
+
+      badge.textContent = "Update v" + u.latestVersion;
+      badge.style.display = "inline-flex";
+
+      const isDismissed = state.dismissedUpdateVersion === u.latestVersion;
+      banner.classList.toggle("visible", !isDismissed);
+
+      $("update-banner-title").textContent =
+        "Update Available: v" + u.latestVersion + " (current v" + u.currentVersion + ")";
+      const note = u.releaseNotes ? (u.releaseNotes + " - ") : "";
+      $("update-banner-desc").textContent =
+        note + "Extract the new Cadence folder over your existing folder to keep data/ and .env.";
+      $("btn-download-update").style.display = (u.assetDownloadUrl || u.releaseUrl) ? "inline-flex" : "none";
+      $("btn-release-notes").style.display = u.releaseUrl ? "inline-flex" : "none";
     }
 
     async function loadStatus() {
@@ -561,6 +622,7 @@ export function renderManagerHtml(opts?: { version?: string }): string {
         setSwitch($("sw-open-browser"), c.openBrowserOnLaunch);
         setSwitch($("sw-autorestart"), c.autoRestartOnCrash);
         setSwitch($("sw-precache"), c.audioPrecacheEnabled);
+        setSwitch($("sw-check-updates"), c.checkUpdatesOnLaunch !== false);
         $("in-cadence-port").value = c.cadencePort;
         $("in-lavalink-port").value = c.lavalinkPort;
         $("in-java-heap").value = c.javaHeapMb;
@@ -632,6 +694,7 @@ export function renderManagerHtml(opts?: { version?: string }): string {
           openBrowserOnLaunch: getSwitch($("sw-open-browser")),
           autoRestartOnCrash: getSwitch($("sw-autorestart")),
           audioPrecacheEnabled: getSwitch($("sw-precache")),
+          checkUpdatesOnLaunch: getSwitch($("sw-check-updates")),
           cadencePort: Number($("in-cadence-port").value),
           lavalinkPort: Number($("in-lavalink-port").value),
           javaHeapMb: Number($("in-java-heap").value),
@@ -677,6 +740,61 @@ export function renderManagerHtml(opts?: { version?: string }): string {
     }
     $("btn-install-java").addEventListener("click", installJava);
     $("btn-reinstall-java").addEventListener("click", installJava);
+
+    async function openUpdateUrl(mode) {
+      const res = await fetch("/api/manager/open-update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode })
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        $("tools-status").className = "status-note err";
+        $("tools-status").textContent = d.error || "Could not open update URL.";
+      }
+    }
+
+    $("update-badge").addEventListener("click", () => {
+      state.dismissedUpdateVersion = null;
+      if (state.status && state.status.update) renderUpdateStatus(state.status.update);
+    });
+    $("btn-download-update").addEventListener("click", () => openUpdateUrl("download"));
+    $("btn-release-notes").addEventListener("click", () => openUpdateUrl("release"));
+    $("btn-dismiss-update").addEventListener("click", () => {
+      if (state.status && state.status.update && state.status.update.latestVersion) {
+        state.dismissedUpdateVersion = state.status.update.latestVersion;
+      }
+      $("update-banner").classList.remove("visible");
+    });
+
+    $("btn-check-updates").addEventListener("click", async () => {
+      const btn = $("btn-check-updates");
+      btn.disabled = true;
+      $("tools-status").className = "status-note";
+      $("tools-status").textContent = "Checking GitHub Releases for updates...";
+      try {
+        const res = await fetch("/api/manager/updates/check", { method: "POST" });
+        const data = await res.json().catch(() => ({}));
+        const u = data.update;
+        if (u && u.updateAvailable && u.latestVersion) {
+          state.dismissedUpdateVersion = null;
+          $("tools-status").className = "status-note ok";
+          $("tools-status").textContent = "Update available: v" + u.latestVersion;
+        } else if (u && u.status === "up_to_date") {
+          $("tools-status").className = "status-note ok";
+          $("tools-status").textContent = "You are up to date (v" + u.currentVersion + ").";
+        } else {
+          $("tools-status").className = "status-note err";
+          $("tools-status").textContent = (u && u.error) || "Update check failed.";
+        }
+        await loadStatus();
+      } catch (err) {
+        $("tools-status").className = "status-note err";
+        $("tools-status").textContent = err.message || "Update check failed.";
+      } finally {
+        btn.disabled = false;
+      }
+    });
 
     $("btn-backup").addEventListener("click", async () => {
       const res = await fetch("/api/manager/backup", { method: "POST" });
