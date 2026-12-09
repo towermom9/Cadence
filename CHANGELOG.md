@@ -3,6 +3,19 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.3.2] - 2026-12-09
+
+- Unified the **Portable Desktop Edition** into a **single executable** across Windows, macOS, and Linux (`windows/entry.ts`, `windows/manager.ts`, `windows/manager-ui.ts`, `scripts/build-portable.ts`):
+  - Collapsed the Windows portable distribution to **one executable (`Cadence.exe`)** with zero `.NET` SDK dependency (self-spawns `Cadence.exe --server`, embeds the application icon + `--windows-hide-console`, performs loopback single-instance focus detection, and spawns a built-in hidden Windows PowerShell WinForms `NotifyIcon` tray helper).
+  - Added cross-platform builds across **64-bit** targets (`windows_x86-64`, `windows_arm64`, `mac_x86-64`, `mac_arm64`, `linux_x86-64`, `linux_arm64`) packaged as `Cadence_<platform>_<arch>-v<version>.zip` (32-bit `x86` is not supported by Bun or Lavalink v4).
+  - Extended Portable Manager (`http://127.0.0.1:8787`) with cross-platform login autostart (Windows Registry Run, macOS `LaunchAgents` plist, Linux XDG `.desktop`), cross-platform Adoptium Temurin Java 21 `.zip`/`.tar.gz` installation, native `open`/`xdg-open`/`explorer.exe` integration, and macOS/Linux launch scripts (`Cadence.command` / `start-cadence.sh`).
+- Added **Automatic GitHub Releases with Changelog Notes** (`.github/workflows/release.yml`, `scripts/extract-release-notes.ts`):
+  - Automatically triggers on `package.json` / `CHANGELOG.md` updates on `main` (when the `v<version>` release does not yet exist), `v*.*.*` tags, or manual workflow dispatch.
+  - Builds all 6 portable `Cadence_<platform>_<arch>-v<version>.zip` archives + `SHA256SUMS.txt` and publishes the GitHub Release using the matching release notes extracted directly from `CHANGELOG.md` (`Node 24`-native GitHub Actions throughout).
+- Expanded and refreshed the **Documentation Site** (`docs/`):
+  - Added 3 new guides: **Portable Desktop App** (`docs/docs/guides/portable/`), **Audio Pre-Caching & DSP** (`docs/docs/guides/audio-performance/`), and **Community, Live Lyrics & Wrapped** (`docs/docs/guides/community-and-wrapped/`).
+  - Added 6 custom SVG architecture & UI preview diagrams (`docs/assets/images/*.svg`), refreshed all existing guides, updated the sidebar navigation across all pages + `scripts/sync-changelog-docs.ts`, and expanded the client-side docs search index (`docs/assets/site.js`).
+
 ## [0.3.1] - 2026-12-09
 
 - Added **Next-Track Audio Pre-Caching** (`server/audioCache.ts`, `server/music.ts`, `server/web.ts`, `server/config.ts`) for near-instant track transitions:

@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Portable Desktop App | Cadence Docs</title>
+    <link rel="icon" type="image/png" href="../../../assets/favicon.png" />
+    <script>try{var t=localStorage.getItem("cadence-docs-theme");if(t==="dark"||t==="light")document.documentElement.dataset.theme=t;}catch(e){}</script>
+    <link rel="stylesheet" href="../../../assets/site.css" />
+  </head>
+  <body data-root="../../..">
+    <header class="site-nav">
+      <div class="nav-inner">
+        <div class="nav-left">
+          <button type="button" class="menu-toggle" data-menu-toggle aria-label="Open menu">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <a class="brand-link" href="../../../">
+            <span class="cadence-mark cadence-icon" aria-hidden="true">
+              <span class="layer layer-accent"></span>
+              <span class="layer layer-inner"></span>
+            </span>
+            <span>Cadence</span>
+          </a>
+        </div>
+        <div class="nav-right">
+          <button type="button" class="search-trigger" data-open-search aria-label="Search documentation">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <span>Search</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+          <nav class="nav-links">
+            <a class="active" href="../getting-started/">Guides</a>
+            <a href="../../reference/commands/">Commands</a>
+            <a href="../../reference/changelog/">Changelog</a>
+            <a href="../../reference/troubleshooting/">FAQ</a>
+          </nav>
+          <button type="button" class="theme-btn" data-theme-toggle aria-label="Switch theme"></button>
+          <a class="icon-btn" href="https://github.com/towermom9/Cadence" target="_blank" rel="noopener noreferrer" aria-label="GitHub">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.69-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.08 11.08 0 0 1 5.79 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.69 5.4-5.26 5.68.41.36.78 1.06.78 2.14 0 1.55-.01 2.79-.01 3.17 0 .31.21.67.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z" /></svg>
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <div class="docs-shell">
+      <aside class="docs-sidebar">
+        <div class="sidebar-group">
+          <div class="sidebar-group-title">Guides</div>
+          <a class="sidebar-link" href="../getting-started/">Getting Started</a>
+          <a class="sidebar-link" href="../installation/">Installation &amp; Deployment</a>
+          <a class="sidebar-link active" href="../portable/">Portable Desktop App</a>
+          <a class="sidebar-link" href="../discord-setup/">Discord Bot Setup</a>
+          <a class="sidebar-link" href="../playback/">Playback &amp; Empty VC</a>
+          <a class="sidebar-link" href="../audio-performance/">Audio Pre-Caching &amp; DSP</a>
+          <a class="sidebar-link" href="../community-and-wrapped/">Community, Live Lyrics &amp; Wrapped</a>
+          <a class="sidebar-link" href="../rbac/">Role-Based Access &amp; Domains</a>
+          <a class="sidebar-link" href="../accessibility/">Accessibility</a>
+          <a class="sidebar-link" href="../localization/">Internationalization &amp; Localization</a>
+        </div>
+        <div class="sidebar-group">
+          <div class="sidebar-group-title">Reference</div>
+          <a class="sidebar-link" href="../../reference/commands/">Commands &amp; Shortcuts</a>
+          <a class="sidebar-link" href="../../reference/changelog/">Changelog</a>
+          <a class="sidebar-link" href="../../reference/troubleshooting/">Troubleshooting &amp; FAQ</a>
+        </div>
+      </aside>
+
+      <main class="docs-content">
+        <h1>Portable Desktop App</h1>
+        <p class="docs-lead">Zero-install, single-executable portable bundles for Windows, macOS, and Linux with an offline Manager Dashboard, native Windows System Tray, one-click Java 21 setup, and per-user login autostart.</p>
+
+        <figure class="doc-figure">
+          <img src="../../../assets/images/portable-manager-preview.svg" alt="Cadence Portable Desktop Manager Dashboard at http://127.0.0.1:8787 and Windows System Tray preview" />
+          <figcaption>Portable Desktop Manager Dashboard (<code>http://127.0.0.1:8787</code>), live redacted SSE console, and native Windows System Tray controls.</figcaption>
+        </figure>
+
+        <h2 id="downloads">Portable Release Archives</h2>
+        <p>Every GitHub Release publishes 6 pre-compiled, self-contained <code>.zip</code> archives. All configuration, SQLite databases, logs, Lavalink files, and optional portable Java runtimes live strictly inside the extracted folder.</p>
+
+        <div class="docs-table-wrap download-table">
+          <table>
+            <thead>
+              <tr>
+                <th>Platform</th>
+                <th>Architecture</th>
+                <th>Archive Name</th>
+                <th>Entrypoint</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Windows</td>
+                <td><code>x86-64</code> (64-bit)</td>
+                <td><code>Cadence_windows_x86-64-v&lt;version&gt;.zip</code></td>
+                <td><code>Cadence.exe</code></td>
+              </tr>
+              <tr>
+                <td>Windows</td>
+                <td><code>arm64</code> (Snapdragon / ARM64)</td>
+                <td><code>Cadence_windows_arm64-v&lt;version&gt;.zip</code></td>
+                <td><code>Cadence.exe</code></td>
+              </tr>
+              <tr>
+                <td>macOS</td>
+                <td><code>arm64</code> (Apple Silicon)</td>
+                <td><code>Cadence_mac_arm64-v&lt;version&gt;.zip</code></td>
+                <td><code>Cadence.command</code> / <code>./cadence</code></td>
+              </tr>
+              <tr>
+                <td>macOS</td>
+                <td><code>x86-64</code> (Intel Mac)</td>
+                <td><code>Cadence_mac_x86-64-v&lt;version&gt;.zip</code></td>
+                <td><code>Cadence.command</code> / <code>./cadence</code></td>
+              </tr>
+              <tr>
+                <td>Linux</td>
+                <td><code>x86-64</code> (64-bit)</td>
+                <td><code>Cadence_linux_x86-64-v&lt;version&gt;.zip</code></td>
+                <td><code>start-cadence.sh</code> / <code>./cadence</code></td>
+              </tr>
+              <tr>
+                <td>Linux</td>
+                <td><code>arm64</code> (ARM64 / Raspberry Pi 64-bit)</td>
+                <td><code>Cadence_linux_arm64-v&lt;version&gt;.zip</code></td>
+                <td><code>start-cadence.sh</code> / <code>./cadence</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout info">
+          <div class="callout-title">Why 32-bit x86 Is Not Supported</div>
+          Cadence compiles with Bun and pairs with Lavalink v4 (Java 17+ / 21+), both of which require 64-bit <code>x86-64</code> or <code>arm64</code> CPUs and operating systems. 32-bit Windows/Linux (<code>x86</code> / <code>i386</code>) cannot execute the bundled runtime or allocate modern Lavalink JVM heaps.
+        </div>
+
+        <h2 id="manager-dashboard">Manager Dashboard &amp; Single-Executable Architecture</h2>
+        <p>Each portable archive ships a single unified executable (<code>Cadence.exe</code> on Windows, <code>cadence</code> plus double-clickable <code>Cadence.command</code> on macOS, or <code>cadence</code> + <code>start-cadence.sh</code> on Linux) verified against release <code>SHA256SUMS.txt</code> checksums:</p>
+        <ul>
+          <li><strong>Manager Dashboard (<code>http://127.0.0.1:8787</code>):</strong> Monitor <strong>Cadence</strong>, <strong>Lavalink v4</strong>, and <strong>Java</strong> status badges, PID, uptime, and health checks; Start, Stop, or Restart individual services or all services at once; and open the Cadence Web App (<code>http://localhost:8000</code>).</li>
+          <li><strong>Live SSE Console:</strong> Streams real-time stdout/stderr logs from Cadence, Lavalink, and the Manager over Server-Sent Events (<code>/api/manager/logs/stream</code>) with source tabs (<code>All</code>, <code>Cadence</code>, <code>Lavalink</code>, <code>Manager</code>), search filtering, and one-click redacted log copying (all tokens, cookies, webhooks, emails, and external IPs stripped).</li>
+          <li><strong>Portable Config Sync:</strong> Saving settings in the Manager updates <code>data/manager-config.json</code> and safely syncs keys into <code>.env</code> inside the portable folder without clobbering unrelated custom variables.</li>
+        </ul>
+
+        <h2 id="windows-tray">Windows System Tray &amp; Portable Java 21 Installer</h2>
+        <ul>
+          <li><strong>Native Windows Tray:</strong> Launching <code>Cadence.exe</code> on Windows (x64 &amp; ARM64) runs silently without an extra black console window, enforces single-instance locking, and adds a Cadence System Tray icon with quick actions (Open Manager Dashboard, Open Cadence Web App, Start All, Stop All, Restart All, Start with Windows, Open Portable Folder, Quit Cadence).</li>
+          <li><strong>One-Click Portable Java 21:</strong> Lavalink requires Java 17+. If no compatible JDK/JRE is detected on Windows, macOS, or Linux, click <strong>Install Portable Java 21</strong> in the Manager Dashboard to download and extract Eclipse Adoptium Temurin 21 JRE directly into <code>./jre/</code> inside your portable folder.</li>
+          <li><strong>SQLite Backups:</strong> Click <strong>Backup SQLite</strong> in Portable Tools to snapshot <code>data/cadence.sqlite</code> into <code>data/backups/cadence-YYYYMMDD-HHMMSS.sqlite</code>.</li>
+        </ul>
+
+        <h2 id="autostart">Login Autostart Across Windows, macOS &amp; Linux</h2>
+        <p>Enabling <strong>Start on Login</strong> in the Manager Dashboard registers a per-user startup entry with <code>--minimized</code> (no administrator or root privileges required):</p>
+        <ul>
+          <li><strong>Windows:</strong> Adds <code>CadencePortable</code> under <code>HKCU\Software\Microsoft\Windows\CurrentVersion\Run</code> launching <code>Cadence.exe --minimized</code> directly to the System Tray.</li>
+          <li><strong>macOS:</strong> Writes a user LaunchAgent plist at <code>~/Library/LaunchAgents/com.cadence.portable.plist</code>.</li>
+          <li><strong>Linux:</strong> Writes an XDG autostart desktop entry at <code>~/.config/autostart/cadence-portable.desktop</code>.</li>
+        </ul>
+
+        <h2 id="os-trust">SmartScreen &amp; macOS Gatekeeper Notes</h2>
+        <ul>
+          <li><strong>Windows SmartScreen:</strong> Unsigned community executables may show a <em>Windows protected your PC</em> prompt on first launch. Click <strong>More info -&gt; Run anyway</strong> to proceed.</li>
+          <li><strong>macOS Gatekeeper:</strong> If macOS blocks the extracted binary because it was downloaded from the internet, strip the quarantine attribute once from Terminal:
+            <div class="code-wrap"><pre><code>xattr -dr com.apple.quarantine ./Cadence*</code></pre></div>
+          </li>
+        </ul>
+
+        <div class="pager">
+          <a class="pager-link prev" href="../installation/">
+            <span class="pager-label">Previous page</span>
+            <span class="pager-title">&larr; Installation &amp; Deployment</span>
+          </a>
+          <a class="pager-link next" href="../discord-setup/">
+            <span class="pager-label">Next page</span>
+            <span class="pager-title">Discord Bot Setup &rarr;</span>
+          </a>
+        </div>
+      </main>
+
+      <aside class="docs-toc">
+        <div class="toc-title">On this page</div>
+        <ul class="toc-list"></ul>
+      </aside>
+    </div>
+
+    <script src="../../../assets/site.js"></script>
+  </body>
+</html>

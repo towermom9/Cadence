@@ -49,8 +49,11 @@
           <div class="sidebar-group-title">Guides</div>
           <a class="sidebar-link" href="../getting-started/">Getting Started</a>
           <a class="sidebar-link" href="../installation/">Installation &amp; Deployment</a>
+          <a class="sidebar-link" href="../portable/">Portable Desktop App</a>
           <a class="sidebar-link" href="../discord-setup/">Discord Bot Setup</a>
           <a class="sidebar-link active" href="../playback/">Playback &amp; Empty VC</a>
+          <a class="sidebar-link" href="../audio-performance/">Audio Pre-Caching &amp; DSP</a>
+          <a class="sidebar-link" href="../community-and-wrapped/">Community, Live Lyrics &amp; Wrapped</a>
           <a class="sidebar-link" href="../rbac/">Role-Based Access &amp; Domains</a>
           <a class="sidebar-link" href="../accessibility/">Accessibility</a>
           <a class="sidebar-link" href="../localization/">Internationalization &amp; Localization</a>
@@ -86,6 +89,15 @@
           <li><strong>7 Autoplay Moods:</strong> Choose between <code>All</code>, <code>Familiar</code>, <code>Discover</code>, <code>Popular</code>, <code>Deep Cuts</code>, <code>Chill</code>, and <code>Upbeat</code>, and customize what happens when you click an Autoplay song in <strong>Settings -&gt; Playback</strong>.</li>
         </ul>
 
+        <h2 id="discovery-and-artist-profiles">Artist Profiles, Session Restore &amp; Fair Queue</h2>
+        <ul>
+          <li><strong>Artist Profile Browsing:</strong> Click any artist name across Search, Queue, History, or Now Playing to open their dedicated artist page featuring <strong>Popular</strong> and <strong>Recent</strong> releases plus clickable related artist chips backed by YouTube Music <code>browseId</code> lookups.</li>
+          <li><strong>Session Restore (<code>/restore</code>):</strong> Cadence persists guild queue snapshots in SQLite. Run <code>/restore</code> (or <code>?restore</code>) to rebuild your active queue, current track, and playback position after a restart or disconnect.</li>
+          <li><strong>Fair Queue &amp; Vote-Skip:</strong> Enable <code>/settings fairqueue</code> to interleave requests round-robin by requester so one listener cannot dominate the queue, and <code>/settings voteskip</code> to require listener majority agreement before skipping.</li>
+          <li><strong>Sleep Timer (<code>/sleeptimer</code>):</strong> Schedule playback to pause or disconnect automatically after a countdown in minutes or right at the end of the current track.</li>
+        </ul>
+        <p>Looking for gapless next-track pre-buffering and real-time audio filters, or shared server playlists and live Discord chat lyrics? Continue to <a class="inline-link" href="../audio-performance/">Audio Pre-Caching &amp; DSP</a> and <a class="inline-link" href="../community-and-wrapped/">Community, Live Lyrics &amp; Wrapped</a>.</p>
+
         <h2 id="empty-vc">Empty Voice Channel Auto-Pause, Resume &amp; Disconnect</h2>
         <p>Configure these per-server options under <strong>Settings -&gt; Server</strong> (auto-saved immediately) or <code>/settings emptyvc</code>:</p>
         <ul>
@@ -105,9 +117,9 @@
             <span class="pager-label">Previous page</span>
             <span class="pager-title">&larr; Discord Bot Setup</span>
           </a>
-          <a class="pager-link next" href="../rbac/">
+          <a class="pager-link next" href="../audio-performance/">
             <span class="pager-label">Next page</span>
-            <span class="pager-title">Role-Based Access &amp; Domains &rarr;</span>
+            <span class="pager-title">Audio Pre-Caching &amp; DSP &rarr;</span>
           </a>
         </div>
       </main>

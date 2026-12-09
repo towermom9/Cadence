@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" width="960" height="520" role="img" aria-labelledby="dash-title dash-desc">
+  <title id="dash-title">Cadence Web Dashboard UI Preview</title>
+  <desc id="dash-desc">Preview of the Cadence web dashboard showing Sidebar navigation, Timeline Queue with Previous, Current, Manual Queue, and Autoplay sections, PlayerBar, and Mobile 3-state sheet.</desc>
+  <rect width="960" height="520" rx="16" fill="#0f1014" stroke="#262936" stroke-width="1.5" />
+
+  <!-- Desktop Dashboard Frame -->
+  <rect x="24" y="24" width="676" height="472" rx="12" fill="#08090c" stroke="#2a2e3b" />
+
+  <!-- Sidebar -->
+  <rect x="24" y="24" width="152" height="404" rx="12" fill="#12141b" />
+  <circle cx="48" cy="52" r="10" fill="#ff0033" />
+  <polygon points="45,47 53,52 45,57" fill="#ffffff" />
+  <text x="66" y="57" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="700">Cadence</text>
+
+  <rect x="34" y="76" width="132" height="28" rx="7" fill="#1f2330" />
+  <text x="48" y="94" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="11" font-weight="600">Home</text>
+  <text x="48" y="122" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="11">Explore</text>
+  <text x="48" y="148" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="11">Library</text>
+  <text x="48" y="174" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="11">Community</text>
+  <text x="48" y="200" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="11">Wrapped</text>
+  <text x="48" y="226" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="11">Settings</text>
+
+  <line x1="36" y1="246" x2="162" y2="246" stroke="#232735" />
+  <text x="40" y="266" fill="#757d90" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="700">PLAY ON SERVER</text>
+  <rect x="36" y="276" width="128" height="28" rx="6" fill="#181b24" stroke="#2c3140" />
+  <circle cx="48" cy="290" r="4" fill="#22c55e" />
+  <text x="58" y="294" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="11">Music Lounge VC</text>
+
+  <!-- Main Area: Now Playing Hero + Timeline -->
+  <rect x="190" y="38" width="234" height="376" rx="10" fill="#12141b" stroke="#232735" />
+  <rect x="218" y="58" width="178" height="178" rx="12" fill="#1b1e27" stroke="#ff0033" stroke-opacity="0.4" />
+  <circle cx="307" cy="147" r="42" fill="#ff0033" fill-opacity="0.16" />
+  <polygon points="295,128 328,147 295,166" fill="#ff0033" />
+  <text x="218" y="262" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="15" font-weight="700">Midnight City</text>
+  <text x="218" y="280" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="12">M83 - Hurry Up, We're Dreaming</text>
+  <rect x="218" y="296" width="70" height="22" rx="11" fill="#1f2330" />
+  <text x="232" y="311" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="600">Like</text>
+  <rect x="296" y="296" width="96" height="22" rx="11" fill="#1f2330" />
+  <text x="312" y="311" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="600">Start Radio</text>
+
+  <text x="218" y="346" fill="#757d90" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="700">AUDIO EFFECTS &amp; TIMER</text>
+  <rect x="218" y="356" width="84" height="22" rx="6" fill="#ff0033" fill-opacity="0.18" stroke="#ff0033" stroke-opacity="0.45" />
+  <text x="230" y="371" fill="#ff758f" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="600">Bass Boost</text>
+  <rect x="308" y="356" width="88" height="22" rx="6" fill="#1b1e27" stroke="#2d3242" />
+  <text x="322" y="371" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="10">Sleep: 24m</text>
+
+  <!-- Right Timeline Queue -->
+  <rect x="436" y="38" width="250" height="376" rx="10" fill="#12141b" stroke="#232735" />
+  <text x="454" y="62" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="700">UP NEXT</text>
+  <text x="530" y="62" fill="#757d90" font-family="Inter, system-ui, sans-serif" font-size="12">LYRICS</text>
+  <text x="602" y="62" fill="#757d90" font-family="Inter, system-ui, sans-serif" font-size="12">RELATED</text>
+  <rect x="454" y="68" width="52" height="2" fill="#ff0033" />
+
+  <text x="450" y="92" fill="#757d90" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="700">PREVIOUS (HISTORY)</text>
+  <rect x="448" y="98" width="226" height="32" rx="7" fill="#171a23" opacity="0.7" />
+  <text x="460" y="118" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="11">1. Outro - M83</text>
+
+  <text x="450" y="150" fill="#ff758f" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="700">NOW PLAYING (DRAGGABLE)</text>
+  <rect x="448" y="156" width="226" height="38" rx="8" fill="#1e222e" stroke="#ff0033" stroke-opacity="0.5" />
+  <text x="460" y="179" fill="#ffffff" font-family="Inter, system-ui, sans-serif" font-size="11" font-weight="700">Midnight City - M83 (4:03)</text>
+
+  <text x="450" y="214" fill="#757d90" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="700">MANUAL QUEUE</text>
+  <rect x="448" y="220" width="226" height="32" rx="7" fill="#171a23" />
+  <text x="460" y="240" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="11">1. Nightcall - Kavinsky</text>
+  <rect x="448" y="256" width="226" height="32" rx="7" fill="#171a23" />
+  <text x="460" y="276" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="11">2. Genesis - Justice</text>
+
+  <line x1="450" y1="302" x2="672" y2="302" stroke="#262936" stroke-dasharray="4 3" />
+  <text x="450" y="318" fill="#10b981" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="700">AUTOPLAY (7 MOODS)</text>
+  <rect x="448" y="324" width="42" height="18" rx="9" fill="#eef0f5" />
+  <text x="461" y="337" fill="#0f1014" font-family="Inter, system-ui, sans-serif" font-size="9" font-weight="700">All</text>
+  <rect x="494" y="324" width="54" height="18" rx="9" fill="#1b1e27" />
+  <text x="504" y="337" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="9">Chill</text>
+  <rect x="552" y="324" width="60" height="18" rx="9" fill="#1b1e27" />
+  <text x="562" y="337" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="9">Upbeat</text>
+  <rect x="448" y="348" width="226" height="32" rx="7" fill="#151821" />
+  <text x="460" y="368" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="11">Resonance - HOME (Pre-cached)</text>
+
+  <!-- PlayerBar -->
+  <rect x="24" y="428" width="676" height="68" rx="10" fill="#16181f" stroke="#2d3242" />
+  <rect x="24" y="428" width="280" height="3" fill="#ff0033" />
+  <text x="44" y="460" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="700">1:42 / 4:03</text>
+  <circle cx="360" cy="462" r="14" fill="#eef0f5" />
+  <polygon points="356,456 367,462 356,468" fill="#0f1014" />
+  <text x="520" y="466" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="11">Vol: 65%</text>
+  <rect x="574" y="459" width="90" height="5" rx="2.5" fill="#2d3242" />
+  <rect x="574" y="459" width="58" height="5" rx="2.5" fill="#eef0f5" />
+
+  <!-- Mobile 3-State Sheet Preview -->
+  <rect x="720" y="24" width="216" height="472" rx="22" fill="#12141b" stroke="#2d3242" stroke-width="2" />
+  <text x="742" y="54" fill="#ff758f" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="700">MOBILE PWA SHEET</text>
+  <rect x="740" y="70" width="176" height="176" rx="12" fill="#1b1e27" stroke="#2d3242" />
+  <polygon points="815,134 850,158 815,182" fill="#ff0033" />
+  <text x="742" y="272" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="700">Midnight City</text>
+  <text x="742" y="290" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="11">3-State GPU Morph Sheet</text>
+  <rect x="742" y="308" width="172" height="4" rx="2" fill="#2d3242" />
+  <rect x="742" y="308" width="76" height="4" rx="2" fill="#ff0033" />
+  <circle cx="828" cy="348" r="18" fill="#eef0f5" />
+  <polygon points="822,340 837,348 822,356" fill="#0f1014" />
+  <rect x="734" y="394" width="188" height="46" rx="12" fill="#1b1e27" stroke="#2d3242" />
+  <rect x="810" y="401" width="36" height="4" rx="2" fill="#4b5563" />
+  <text x="752" y="424" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="700">UP NEXT</text>
+  <text x="814" y="424" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="10">LYRICS</text>
+  <text x="868" y="424" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="10">RELATED</text>
+  <rect x="720" y="452" width="216" height="44" rx="16" fill="#16181f" />
+  <text x="746" y="478" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="10">Home</text>
+  <text x="796" y="478" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="10">Explore</text>
+  <text x="854" y="478" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="10">Library</text>
+</svg>

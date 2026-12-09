@@ -217,13 +217,17 @@ docker compose up -d --build
 
 Then open **[http://localhost:8686](http://localhost:8686)** (or your configured `DASHBOARD_URL`) to complete the 4-step **Web Onboarding Wizard**.
 
-### Option 3: Windows Portable Edition (.zip)
-Run Cadence natively on Windows without Docker, WSL, or manual runtime setup:
+### Option 3: Portable Desktop Edition (.zip) - Windows, macOS & Linux
+Run Cadence natively with zero Docker or manual runtime setup using a single compiled binary (`Cadence.exe` on Windows, `cadence` on macOS & Linux):
 
-1. Download and extract `Cadence-v<version>-windows-portable.zip` from [GitHub Releases](https://github.com/towermom9/Cadence/releases) (or build locally with `bun run scripts/build-windows-portable.ts`).
-2. Double-click **`Cadence.exe`** to launch the native Windows System Tray icon and open the **Cadence Manager Dashboard** at **[http://127.0.0.1:8787](http://127.0.0.1:8787)**.
+1. Download and extract the archive for your platform from [GitHub Releases](https://github.com/towermom9/Cadence/releases) (automatically published with `CHANGELOG.md` notes and `SHA256SUMS.txt`), or build locally with `bun run scripts/build-portable.ts --target=<target>`:
+   - **Windows (`x86-64` / `arm64`)**: `Cadence_windows_x86-64-v<version>.zip`, `Cadence_windows_arm64-v<version>.zip` - double-click **`Cadence.exe`** (built-in Windows System Tray icon + Manager Dashboard).
+   - **macOS (`x86-64` / `arm64`)**: `Cadence_mac_x86-64-v<version>.zip`, `Cadence_mac_arm64-v<version>.zip` - launch **`Cadence.command`** (or `./cadence`).
+   - **Linux (`x86-64` / `arm64`)**: `Cadence_linux_x86-64-v<version>.zip`, `Cadence_linux_arm64-v<version>.zip` - run **`./start-cadence.sh`** (or `./cadence`).
+   - *Note: 32-bit `x86` systems are unsupported because Bun and modern Lavalink v4 (Java 17+) require 64-bit (`x86-64` or `arm64`) runtimes.*
+2. Open the **Cadence Portable Manager** at **[http://127.0.0.1:8787](http://127.0.0.1:8787)**.
 3. If Java 17+ is not installed, click **Install Portable Java 21** inside the Manager Dashboard to download an isolated Temurin 21 JRE into `./jre/`.
-4. Toggle **Start with Windows** (per-user HKCU Autostart, no UAC prompt required), monitor live redacted logs, back up `data/cadence.sqlite`, and open the web app at `http://localhost:8000`.
+4. Toggle **Start at Login** (per-user HKCU Run on Windows, LaunchAgent on macOS, XDG autostart on Linux), monitor live redacted logs, back up `data/cadence.sqlite`, and open the web app at `http://localhost:8000`.
 
 <details>
   <summary><strong>Discord Developer Portal Setup Checklist</strong></summary>

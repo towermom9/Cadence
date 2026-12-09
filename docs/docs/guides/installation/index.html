@@ -49,8 +49,11 @@
           <div class="sidebar-group-title">Guides</div>
           <a class="sidebar-link" href="../getting-started/">Getting Started</a>
           <a class="sidebar-link active" href="../installation/">Installation &amp; Deployment</a>
+          <a class="sidebar-link" href="../portable/">Portable Desktop App</a>
           <a class="sidebar-link" href="../discord-setup/">Discord Bot Setup</a>
           <a class="sidebar-link" href="../playback/">Playback &amp; Empty VC</a>
+          <a class="sidebar-link" href="../audio-performance/">Audio Pre-Caching &amp; DSP</a>
+          <a class="sidebar-link" href="../community-and-wrapped/">Community, Live Lyrics &amp; Wrapped</a>
           <a class="sidebar-link" href="../rbac/">Role-Based Access &amp; Domains</a>
           <a class="sidebar-link" href="../accessibility/">Accessibility</a>
           <a class="sidebar-link" href="../localization/">Internationalization &amp; Localization</a>
@@ -158,6 +161,61 @@ networks:
     name: cadence</code></pre>
         </div>
 
+        <h2 id="env-variables">Key Environment Variables</h2>
+        <div class="docs-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Variable</th>
+                <th>Default</th>
+                <th>Description</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>CADENCE_PORT</code></td>
+                <td><code>8686</code> (Compose)</td>
+                <td>Host HTTP/WebSocket port mapped to container port <code>8000</code></td>
+              </tr>
+              <tr>
+                <td><code>CADENCE_DATA_DIR</code></td>
+                <td><code>./data</code></td>
+                <td>Host directory persisted to <code>DATA_DIR</code> (<code>/app/data</code>) for <code>cadence.sqlite</code></td>
+              </tr>
+              <tr>
+                <td><code>INTERNAL_CALLBACK_URL</code></td>
+                <td><code>http://cadence:8000</code></td>
+                <td>Base URL Lavalink calls to stream pre-cached audio (use <code>http://127.0.0.1:8000</code> outside Docker)</td>
+              </tr>
+              <tr>
+                <td><code>AUDIO_PRECACHE_ENABLED</code></td>
+                <td><code>true</code></td>
+                <td>Enable proactive background buffering for the upcoming track</td>
+              </tr>
+              <tr>
+                <td><code>AUDIO_PRECACHE_MAX_MB</code></td>
+                <td><code>64</code></td>
+                <td>Maximum local pre-cache budget in MB before evicting older cached streams</td>
+              </tr>
+              <tr>
+                <td><code>AUDIO_PRECACHE_MAX_MINUTES</code></td>
+                <td><code>20</code></td>
+                <td>Maximum track length in minutes eligible for local pre-caching</td>
+              </tr>
+              <tr>
+                <td><code>TRACK_STUCK_THRESHOLD_MS</code></td>
+                <td><code>20000</code></td>
+                <td>Milliseconds before Lavalink triggers automatic stuck-track seek/replay recovery</td>
+              </tr>
+              <tr>
+                <td><code>OWNER_USER_ID</code></td>
+                <td>App Owner</td>
+                <td>Optional Discord user ID override for Bot Owner access and <code>ownerOnlyInvites</code> DM alerts</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
         <h2 id="local-dev">Option 2: Local Bare-Metal Development</h2>
         <div class="code-wrap">
           <pre><code>bun install
@@ -170,14 +228,52 @@ bun run dev
 bun run dev:web</code></pre>
         </div>
 
-        <h2 id="windows-portable">Option 3: Windows Portable Edition (.zip)</h2>
-        <p>Run Cadence natively on Windows with zero Docker or manual runtime installation:</p>
-        <ul>
-          <li>Download and extract <code>Cadence-v&lt;version&gt;-windows-portable.zip</code> from <a class="inline-link" href="https://github.com/towermom9/Cadence/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a> (all config, logs, and SQLite data remain inside the extracted folder).</li>
-          <li>Launch <code>Cadence.exe</code> to start the native Windows System Tray icon and open the <strong>Windows Manager Dashboard</strong> at <code>http://127.0.0.1:8787</code>.</li>
-          <li>If Java 17+ is missing, click <strong>Install Portable Java 21</strong> in the Manager Dashboard to download an isolated Temurin 21 JRE directly into <code>./jre/</code>.</li>
-          <li>Enable <strong>Start with Windows</strong> in Manager Settings to register per-user login autostart (no UAC prompt required), manage services, stream redacted console logs, or back up <code>data/cadence.sqlite</code>.</li>
-        </ul>
+        <h2 id="portable-desktop">Option 3: Single-Exe Portable Desktop App (.zip)</h2>
+        <p>Run Cadence natively on Windows, macOS, or Linux with zero Docker, Bun, or Node installation. All config, logs, and SQLite data stay inside the extracted folder:</p>
+        <div class="docs-table-wrap">
+          <table class="download-table">
+            <thead>
+              <tr>
+                <th>Platform &amp; Architecture</th>
+                <th>Release Archive</th>
+                <th>Launcher</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Windows x64 (<code>x86-64</code>)</td>
+                <td><code>Cadence_windows_x86-64-v&lt;version&gt;.zip</code></td>
+                <td><code>Cadence.exe</code></td>
+              </tr>
+              <tr>
+                <td>Windows ARM64 (<code>arm64</code>)</td>
+                <td><code>Cadence_windows_arm64-v&lt;version&gt;.zip</code></td>
+                <td><code>Cadence.exe</code></td>
+              </tr>
+              <tr>
+                <td>macOS Apple Silicon (<code>arm64</code>)</td>
+                <td><code>Cadence_mac_arm64-v&lt;version&gt;.zip</code></td>
+                <td><code>Cadence.command</code> / <code>cadence</code></td>
+              </tr>
+              <tr>
+                <td>macOS Intel (<code>x86-64</code>)</td>
+                <td><code>Cadence_mac_x86-64-v&lt;version&gt;.zip</code></td>
+                <td><code>Cadence.command</code> / <code>cadence</code></td>
+              </tr>
+              <tr>
+                <td>Linux x64 (<code>x86-64</code>)</td>
+                <td><code>Cadence_linux_x86-64-v&lt;version&gt;.zip</code></td>
+                <td><code>start-cadence.sh</code> / <code>./cadence</code></td>
+              </tr>
+              <tr>
+                <td>Linux ARM64 (<code>arm64</code>)</td>
+                <td><code>Cadence_linux_arm64-v&lt;version&gt;.zip</code></td>
+                <td><code>start-cadence.sh</code> / <code>./cadence</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>See the full <a class="inline-link" href="../portable/">Portable Desktop App</a> guide for tray Manager UI features, one-click Portable Java 21 installation, macOS Gatekeeper notes, and login autostart options.</p>
 
         <h2 id="reverse-proxy">Reverse Proxy &amp; HTTPS</h2>
         <ul>
@@ -190,9 +286,9 @@ bun run dev:web</code></pre>
             <span class="pager-label">Previous page</span>
             <span class="pager-title">&larr; Getting Started</span>
           </a>
-          <a class="pager-link next" href="../discord-setup/">
+          <a class="pager-link next" href="../portable/">
             <span class="pager-label">Next page</span>
-            <span class="pager-title">Discord Bot Setup &rarr;</span>
+            <span class="pager-title">Portable Desktop App &rarr;</span>
           </a>
         </div>
       </main>

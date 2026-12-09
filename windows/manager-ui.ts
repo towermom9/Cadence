@@ -150,9 +150,10 @@ export function renderManagerHtml(opts?: { version?: string }): string {
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <h1>Cadence Portable Manager</h1>
             <span class="badge">v${version}</span>
+            <span id="platform-badge" class="badge">Portable</span>
             <span id="overall-badge" class="badge"><span class="dot"></span><span>Connecting...</span></span>
           </div>
-          <div class="sub" id="root-path-label">Portable Windows Edition - Self-contained runtime</div>
+          <div class="sub" id="root-path-label">Cross-platform portable runtime - Self-contained setup</div>
         </div>
       </div>
 
@@ -265,10 +266,10 @@ export function renderManagerHtml(opts?: { version?: string }): string {
 
         <div class="field-row">
           <div>
-            <div class="field-label">Start with Windows</div>
-            <div class="field-desc">Launch Cadence minimized in your Windows System Tray on login (no UAC prompt).</div>
+            <div class="field-label" id="lbl-autostart">Start automatically at login</div>
+            <div class="field-desc" id="desc-autostart">Launch Cadence minimized automatically when you sign in.</div>
           </div>
-          <button id="sw-autostart" class="switch" type="button" role="switch" aria-checked="false" aria-label="Start with Windows"><span></span></button>
+          <button id="sw-autostart" class="switch" type="button" role="switch" aria-checked="false" aria-label="Start automatically at login"><span></span></button>
         </div>
 
         <div class="field-row">
@@ -281,8 +282,8 @@ export function renderManagerHtml(opts?: { version?: string }): string {
 
         <div class="field-row">
           <div>
-            <div class="field-label">Start Minimized to Tray</div>
-            <div class="field-desc">Keep Manager window closed on startup when using Cadence.exe.</div>
+            <div class="field-label">Start Minimized</div>
+            <div class="field-desc">Keep the Manager browser window closed on startup.</div>
           </div>
           <button id="sw-minimized" class="switch" type="button" role="switch" aria-checked="false" aria-label="Start minimized"><span></span></button>
         </div>
@@ -461,9 +462,28 @@ export function renderManagerHtml(opts?: { version?: string }): string {
       }
     }
 
+    function formatPlatformLabel(platform, arch) {
+      const p = platform === "win32" ? "Windows" : platform === "darwin" ? "macOS" : "Linux";
+      const a = arch === "arm64" ? (platform === "darwin" ? "Apple Silicon" : "ARM64") : "x64";
+      return p + " " + a;
+    }
+
     function applyStatus(data) {
       state.status = data;
       $("root-path-label").textContent = "Root: " + data.rootDir;
+      if (data.platform) {
+        $("platform-badge").textContent = formatPlatformLabel(data.platform, data.arch || "x64");
+        if (data.platform === "win32") {
+          $("lbl-autostart").textContent = "Start with Windows";
+          $("desc-autostart").textContent = "Launch Cadence minimized in your Windows System Tray on login (no UAC prompt).";
+        } else if (data.platform === "darwin") {
+          $("lbl-autostart").textContent = "Start at macOS Login";
+          $("desc-autostart").textContent = "Install LaunchAgent so Cadence starts automatically when you sign in.";
+        } else {
+          $("lbl-autostart").textContent = "Start at Linux Login";
+          $("desc-autostart").textContent = "Install XDG autostart desktop entry for automatic login launch.";
+        }
+      }
       const webUrl = (data.config && data.config.dashboardUrl) ? data.config.dashboardUrl : ("http://localhost:" + data.cadence.port);
       $("open-web-btn").href = webUrl;
 

@@ -2,8 +2,12 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { buildPngIco, formatPortableArchiveName, PORTABLE_TARGETS } from "../scripts/build-portable";
 import {
+  buildAdoptiumJreUrl,
   buildAutostartCommand,
+  buildLinuxDesktopEntry,
+  buildMacLaunchAgentPlist,
   createManagerServer,
   normalizeManagerConfig,
   parseEnvFile,
@@ -12,7 +16,7 @@ import {
   serializeEnvFile,
 } from "../windows/manager";
 
-describe("Windows Portable Manager helpers", () => {
+describe("Cross-Platform Portable Manager helpers", () => {
   test("buildAutostartCommand quotes paths and appends --minimized when requested", () => {
     expect(buildAutostartCommand("C:\\Program Files\\Cadence\\Cadence.exe", true)).toBe(
       '"C:\\Program Files\\Cadence\\Cadence.exe" --minimized'
@@ -20,6 +24,88 @@ describe("Windows Portable Manager helpers", () => {
     expect(buildAutostartCommand('"D:\\Cadence\\Cadence.exe"', false)).toBe(
       '"D:\\Cadence\\Cadence.exe"'
     );
+  });
+
+  test("buildMacLaunchAgentPlist generates valid LaunchAgent XML", () => {
+    const plist = buildMacLaunchAgentPlist("/Applications/Cadence/cadence", true);
+    expect(plist).toContain("<string>com.cadence.portable</string>");
+    expect(plist).toContain("<string>/Applications/Cadence/cadence</string>");
+    expect(plist).toContain("<string>--minimized</string>");
+    expect(plist).toContain("<key>RunAtLoad</key>");
+    expect(plist).toContain("<true/>");
+
+    const noMin = buildMacLaunchAgentPlist("/Applications/Cadence/cadence", false);
+    expect(noMin).not.toContain("--minimized");
+  });
+
+  test("buildLinuxDesktopEntry generates valid XDG desktop entry", () => {
+    const desktop = buildLinuxDesktopEntry("/home/user/cadence/cadence", true);
+    expect(desktop).toContain("[Desktop Entry]");
+    expect(desktop).toContain("Type=Application");
+    expect(desktop).toContain('Exec="/home/user/cadence/cadence" --minimized');
+    expect(desktop).toContain("X-GNOME-Autostart-enabled=true");
+
+    const noMin = buildLinuxDesktopEntry("/home/user/cadence/cadence", false);
+    expect(noMin).toContain('Exec="/home/user/cadence/cadence"');
+    expect(noMin).not.toContain("--minimized");
+  });
+
+  test("buildAdoptiumJreUrl maps OS and architecture to Adoptium API endpoints", () => {
+    expect(buildAdoptiumJreUrl("win32", "x64")).toBe(
+      "https://api.adoptium.net/v3/binary/latest/21/ga/windows/x64/jre/hotspot/normal/eclipse"
+    );
+    expect(buildAdoptiumJreUrl("win32", "arm64")).toBe(
+      "https://api.adoptium.net/v3/binary/latest/21/ga/windows/aarch64/jre/hotspot/normal/eclipse"
+    );
+    expect(buildAdoptiumJreUrl("darwin", "arm64")).toBe(
+      "https://api.adoptium.net/v3/binary/latest/21/ga/mac/aarch64/jre/hotspot/normal/eclipse"
+    );
+    expect(buildAdoptiumJreUrl("linux", "x64")).toBe(
+      "https://api.adoptium.net/v3/binary/latest/21/ga/linux/x64/jre/hotspot/normal/eclipse"
+    );
+  });
+
+  test("formatPortableArchiveName and PORTABLE_TARGETS cover all 6 64-bit targets", () => {
+    expect(Object.keys(PORTABLE_TARGETS).sort()).toEqual([
+      "linux_arm64",
+      "linux_x86-64",
+      "mac_arm64",
+      "mac_x86-64",
+      "windows_arm64",
+      "windows_x86-64",
+    ]);
+    expect(formatPortableArchiveName("windows", "x86-64", "0.3.2")).toBe(
+      "Cadence_windows_x86-64-v0.3.2.zip"
+    );
+    expect(formatPortableArchiveName("mac", "arm64", "0.3.2")).toBe(
+      "Cadence_mac_arm64-v0.3.2.zip"
+    );
+    expect(formatPortableArchiveName("linux", "x86-64", "0.3.2")).toBe(
+      "Cadence_linux_x86-64-v0.3.2.zip"
+    );
+  });
+
+  test("buildPngIco produces valid 22-byte ICO header plus PNG payload", () => {
+    // Minimal synthetic PNG header with 64x64 dimensions in IHDR
+    const fakePng = new Uint8Array(32);
+    fakePng.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+    const dvPng = new DataView(fakePng.buffer);
+    dvPng.setUint32(16, 64, false);
+    dvPng.setUint32(20, 64, false);
+
+    const ico = buildPngIco(fakePng);
+    expect(ico.byteLength).toBe(22 + 32);
+    const dvIco = new DataView(ico.buffer);
+    expect(dvIco.getUint16(0, true)).toBe(0);
+    expect(dvIco.getUint16(2, true)).toBe(1);
+    expect(dvIco.getUint16(4, true)).toBe(1);
+    expect(ico[6]).toBe(64);
+    expect(ico[7]).toBe(64);
+    expect(dvIco.getUint16(10, true)).toBe(1);
+    expect(dvIco.getUint16(12, true)).toBe(32);
+    expect(dvIco.getUint32(14, true)).toBe(32);
+    expect(dvIco.getUint32(18, true)).toBe(22);
+    expect(ico[22]).toBe(0x89);
   });
 
   test("parseJavaMajorVersion parses legacy 1.8 and modern 17/21 outputs", () => {
@@ -75,7 +161,7 @@ describe("Windows Portable Manager helpers", () => {
     const initial = [
       "# Discord config",
       "DISCORD_TOKEN=old-token",
-      "PORT=3000",
+      "PORT=8000",
       "# Leave comments untouched",
       'CUSTOM_GREETING="hello world"',
       "",
@@ -83,7 +169,7 @@ describe("Windows Portable Manager helpers", () => {
 
     const parsed = parseEnvFile(initial);
     expect(parsed.DISCORD_TOKEN).toBe("old-token");
-    expect(parsed.PORT).toBe("3000");
+    expect(parsed.PORT).toBe("8000");
     expect(parsed.CUSTOM_GREETING).toBe("hello world");
 
     const updated = serializeEnvFile(initial, {
@@ -105,12 +191,12 @@ describe("PortableManager persistence and HTTP endpoints", () => {
   const tempRoot = mkdtempSync(join(tmpdir(), "cadence-win-mgr-"));
   const dataDir = join(tempRoot, "data");
   mkdirSync(dataDir, { recursive: true });
-  writeFileSync(join(tempRoot, ".env"), "# Initial\nDISCORD_TOKEN=token-one\nPORT=3000\n", "utf8");
+  writeFileSync(join(tempRoot, ".env"), "# Initial\nDISCORD_TOKEN=token-one\nPORT=8000\n", "utf8");
 
   const manager = new PortableManager({
     rootDir: tempRoot,
     dataDir,
-    version: "0.3.1-test",
+    version: "0.3.2-test",
     autoExitOnQuit: false,
   });
   const server = createManagerServer(manager, { port: 0, hostname: "127.0.0.1" });
@@ -127,16 +213,19 @@ describe("PortableManager persistence and HTTP endpoints", () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain("Cadence");
+    expect(html).toContain("platform-badge");
     expect(html).not.toContain("\u2014");
     expect(html).not.toContain("cdn.");
   });
 
-  test("GET /api/manager/status returns structured runtime status", async () => {
+  test("GET /api/manager/status returns structured runtime status with platform/arch", async () => {
     const res = await fetch(`${baseUrl}/api/manager/status`);
     expect(res.status).toBe(200);
     const json = (await res.json()) as Record<string, unknown>;
     expect(json.rootDir).toBe(tempRoot);
     expect(json.port).toBe(server.port);
+    expect(json.platform).toBe(process.platform);
+    expect(json.arch).toBe(process.arch);
     expect(json.cadence).toBeDefined();
     expect(json.lavalink).toBeDefined();
     expect(json.java).toBeDefined();

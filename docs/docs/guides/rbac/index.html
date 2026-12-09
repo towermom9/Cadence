@@ -49,8 +49,11 @@
           <div class="sidebar-group-title">Guides</div>
           <a class="sidebar-link" href="../getting-started/">Getting Started</a>
           <a class="sidebar-link" href="../installation/">Installation &amp; Deployment</a>
+          <a class="sidebar-link" href="../portable/">Portable Desktop App</a>
           <a class="sidebar-link" href="../discord-setup/">Discord Bot Setup</a>
           <a class="sidebar-link" href="../playback/">Playback &amp; Empty VC</a>
+          <a class="sidebar-link" href="../audio-performance/">Audio Pre-Caching &amp; DSP</a>
+          <a class="sidebar-link" href="../community-and-wrapped/">Community, Live Lyrics &amp; Wrapped</a>
           <a class="sidebar-link active" href="../rbac/">Role-Based Access &amp; Domains</a>
           <a class="sidebar-link" href="../accessibility/">Accessibility</a>
           <a class="sidebar-link" href="../localization/">Internationalization &amp; Localization</a>
@@ -68,6 +71,13 @@
         <p class="docs-lead">Manage per-server role permissions across 4 cascading tiers and configure Cadence's public domain live under System Settings.</p>
 
         <h2 id="permission-matrix">4-Tier Permission Matrix</h2>
+        <figure class="doc-figure">
+          <img
+            src="../../../assets/images/rbac-tiers.svg"
+            alt="Cadence 4-tier Discord Role-Based Access Control hierarchy across User, DJ, Admin, and Owner tiers plus Owner-Only Invite Guard"
+          />
+          <figcaption>4-Tier Cascading Discord RBAC Matrix &amp; Bot Owner-Only Server Invite Guard</figcaption>
+        </figure>
         <div class="docs-table-wrap">
           <table>
             <thead>
@@ -102,6 +112,20 @@
           </table>
         </div>
 
+        <h2 id="owner-only-invites">Bot Owner-Only Server Invites (Invite Protection)</h2>
+        <p>Keep private or self-hosted Cadence instances locked exclusively to servers approved by the Bot Owner:</p>
+        <ul>
+          <li><strong>Enable Protection:</strong> Under <strong>Settings -&gt; System</strong> (Bot Owner) toggle <strong>Bot Owner-Only Server Invites</strong> (<code>ownerOnlyInvites</code>), or call <code>POST /api/system/invites</code>.</li>
+          <li><strong>Configured Bot Owner:</strong> Cadence identifies the Bot Owner from your Discord application owner/team or the optional <code>OWNER_USER_ID</code> environment variable (also used as fallback if Discord's application fetch is unavailable).</li>
+          <li><strong>Live <code>GuildCreate</code> Guard:</strong> Whenever the bot joins a new server while <code>ownerOnlyInvites</code> is enabled, Cadence checks the server's Audit Log (<code>AuditLogEvent.BotAdd</code>) and falls back to verifying whether the Bot Owner holds <code>ManageGuild</code> or <code>Administrator</code> in that guild.</li>
+          <li><strong>Automatic Leave &amp; DM Alert:</strong> If the invite was not authorized by the Bot Owner, Cadence leaves the server automatically and sends the Bot Owner a Discord DM detailing the guild name, guild ID, and inviter.</li>
+        </ul>
+
+        <div class="callout info">
+          <div class="callout-title">Session OAuth2 Refresh &amp; Mutual Guild Fallback</div>
+          Web dashboard sessions automatically refresh expiring Discord OAuth2 access tokens (<code>refresh_token</code> + <code>token_expires_at</code>). If Discord's user guilds API is temporarily throttled, Cadence gracefully falls back to checking mutual servers directly through the bot's live Discord Gateway cache.
+        </div>
+
         <h2 id="domain-settings">Changing Public Domain in System Settings</h2>
         <p>Tier 4 Owners can change Cadence's public URL (for example when moving from <code>http://localhost:8000</code> to <code>https://music.example.com</code>) directly inside <strong>Settings -&gt; System -&gt; Public Domain &amp; Dashboard URL</strong> without restarting the container or editing SQLite manually.</p>
         <ol>
@@ -111,9 +135,9 @@
         </ol>
 
         <div class="pager">
-          <a class="pager-link prev" href="../playback/">
+          <a class="pager-link prev" href="../community-and-wrapped/">
             <span class="pager-label">Previous page</span>
-            <span class="pager-title">&larr; Playback &amp; Empty VC</span>
+            <span class="pager-title">&larr; Community, Live Lyrics &amp; Wrapped</span>
           </a>
           <a class="pager-link next" href="../accessibility/">
             <span class="pager-label">Next page</span>

@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" width="960" height="420" role="img" aria-labelledby="rbac-title rbac-desc">
+  <title id="rbac-title">Cadence 4-Tier Discord RBAC Hierarchy</title>
+  <desc id="rbac-desc">Cascading 4-tier Discord Role-Based Access Control across User, DJ, Admin, and Server Owner or Bot Owner plus Bot Owner-Only Server Invites.</desc>
+  <rect width="960" height="420" rx="16" fill="#0f1014" stroke="#262936" stroke-width="1.5" />
+
+  <text x="32" y="38" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="16" font-weight="700">4-Tier Cascading Discord RBAC Hierarchy</text>
+  <text x="32" y="58" fill="#8b93a7" font-family="Inter, system-ui, sans-serif" font-size="12">Authenticated via Discord OAuth2 identity across REST, WebSocket, and Discord commands</text>
+
+  <!-- Tier 1 -->
+  <rect x="28" y="84" width="212" height="222" rx="12" fill="#16181f" stroke="#3b82f6" stroke-opacity="0.45" />
+  <rect x="44" y="100" width="76" height="20" rx="10" fill="#3b82f6" fill-opacity="0.16" />
+  <text x="56" y="114" fill="#60a5fa" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="700">TIER 1 - USER</text>
+  <text x="44" y="142" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="13" font-weight="700">Basic Access</text>
+  <text x="44" y="162" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="11">Everyone by default, or</text>
+  <text x="44" y="178" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="11">Access Roles (accessRoleIds)</text>
+  <line x1="44" y1="194" x2="224" y2="194" stroke="#262936" />
+  <text x="44" y="214" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="11">- Search &amp; /play, /playnext</text>
+  <text x="44" y="232" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="11">- Personal playlists &amp; likes</text>
+  <text x="44" y="250" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="11">- Community playlist adds</text>
+  <text x="44" y="268" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="11">- Remove own queued tracks</text>
+  <text x="44" y="286" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="11">- Cast Vote-Skip in VC</text>
+
+  <!-- Tier 2 -->
+  <rect x="256" y="84" width="212" height="222" rx="12" fill="#16181f" stroke="#10b981" stroke-opacity="0.45" />
+  <rect x="272" y="100" width="72" height="20" rx="10" fill="#10b981" fill-opacity="0.16" />
+  <text x="284" y="114" fill="#34d399" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="700">TIER 2 - DJ</text>
+  <text x="272" y="142" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="13" font-weight="700">Playback &amp; Queue</text>
+  <text x="272" y="162" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="11">Configured DJ Role, OR</text>
+  <text x="272" y="178" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="11">alone in voice channel</text>
+  <line x1="272" y1="194" x2="452" y2="194" stroke="#262936" />
+  <text x="272" y="214" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="11">- Skip, /skipto, seek, replay</text>
+  <text x="272" y="232" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="11">- Volume, loop, shuffle</text>
+  <text x="272" y="250" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="11">- Autoplay, DSP, Sleep Timer</text>
+  <text x="272" y="268" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="11">- Reorder, clear, dismiss</text>
+  <text x="272" y="286" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="11">- /restore &amp; /stop</text>
+
+  <!-- Tier 3 -->
+  <rect x="484" y="84" width="212" height="222" rx="12" fill="#16181f" stroke="#f59e0b" stroke-opacity="0.45" />
+  <rect x="500" y="100" width="90" height="20" rx="10" fill="#f59e0b" fill-opacity="0.16" />
+  <text x="512" y="114" fill="#fbbf24" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="700">TIER 3 - ADMIN</text>
+  <text x="500" y="142" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="13" font-weight="700">Server Configuration</text>
+  <text x="500" y="162" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="11">Admin Roles, Manage Server,</text>
+  <text x="500" y="178" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="11">or Discord Administrator</text>
+  <line x1="500" y1="194" x2="680" y2="194" stroke="#262936" />
+  <text x="500" y="214" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="11">- Settings -&gt; Server (auto-save)</text>
+  <text x="500" y="232" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="11">- /settings subcommands</text>
+  <text x="500" y="250" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="11">- Request channel &amp; lyrics</text>
+  <text x="500" y="268" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="11">- Guardrails &amp; Fair Queue</text>
+  <text x="500" y="286" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="11">- Empty VC &amp; Monthly Wrapped</text>
+
+  <!-- Tier 4 -->
+  <rect x="712" y="84" width="220" height="222" rx="12" fill="#16181f" stroke="#ff0033" stroke-opacity="0.55" />
+  <rect x="728" y="100" width="96" height="20" rx="10" fill="#ff0033" fill-opacity="0.18" />
+  <text x="740" y="114" fill="#ff758f" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="700">TIER 4 - OWNER</text>
+  <text x="728" y="142" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="13" font-weight="700">System &amp; Diagnostics</text>
+  <text x="728" y="162" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="11">Discord Server Owner or</text>
+  <text x="728" y="178" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="11">Bot Owner / OWNER_USER_ID</text>
+  <line x1="728" y1="194" x2="916" y2="194" stroke="#262936" />
+  <text x="728" y="214" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="11">- Settings -&gt; System tab</text>
+  <text x="728" y="232" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="11">- Live Public Domain URL</text>
+  <text x="728" y="250" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="11">- Stuck-track timeout &amp; TZ</text>
+  <text x="728" y="268" fill="#eef0f5" font-family="Inter, system-ui, sans-serif" font-size="11">- Redacted debug log export</text>
+  <text x="728" y="286" fill="#ff758f" font-family="Inter, system-ui, sans-serif" font-size="11">- Bot Owner: Invite Lock</text>
+
+  <!-- Bot Owner Invite Lock Callout -->
+  <rect x="28" y="324" width="904" height="70" rx="12" fill="#16181f" stroke="#ff0033" stroke-opacity="0.35" />
+  <text x="46" y="350" fill="#ff758f" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="700">BOT OWNER-ONLY SERVER INVITES (ownerOnlyInvites)</text>
+  <text x="46" y="372" fill="#9ca3b5" font-family="Inter, system-ui, sans-serif" font-size="11">When enabled by the Bot Owner via POST /api/system/invites, public invite links are hidden and Events.GuildCreate verifies BotAdd audit logs (or ManageGuild fallback) - automatically leaving unauthorized servers and notifying the Bot Owner by DM.</text>
+</svg>

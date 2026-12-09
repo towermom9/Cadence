@@ -1,0 +1,149 @@
+name: Release Portable & GitHub Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Create or update GitHub Release"
+        required: false
+        default: true
+        type: boolean
+  push:
+    branches:
+      - main
+    paths:
+      - "package.json"
+      - "CHANGELOG.md"
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: "release-${{ github.ref }}"
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      should_release: ${{ steps.meta.outputs.should_release }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Run typecheck, tests & web build
+        run: bun run verify
+
+      - name: Determine release metadata
+        id: meta
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+          SHOULD_RELEASE="false"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            if [ "${{ inputs.publish_release }}" = "true" ]; then
+              SHOULD_RELEASE="true"
+            fi
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            SHOULD_RELEASE="true"
+          else
+            if ! gh release view "$TAG" >/dev/null 2>&1; then
+              SHOULD_RELEASE="true"
+            fi
+          fi
+          echo "should_release=$SHOULD_RELEASE" >> "$GITHUB_OUTPUT"
+
+  build-portable:
+    needs: prepare
+    if: needs.prepare.outputs.should_release == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows_x86-64
+            os: windows-latest
+          - target: windows_arm64
+            os: windows-latest
+          - target: mac_x86-64
+            os: ubuntu-latest
+          - target: mac_arm64
+            os: ubuntu-latest
+          - target: linux_x86-64
+            os: ubuntu-latest
+          - target: linux_arm64
+            os: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build Portable package (${{ matrix.target }})
+        run: bun run scripts/build-portable.ts --target=${{ matrix.target }}
+
+      - name: Upload Portable artifact (${{ matrix.target }})
+        uses: actions/upload-artifact@v7
+        with:
+          name: portable-${{ matrix.target }}
+          path: dist/Cadence_${{ matrix.target }}-v*.zip
+          if-no-files-found: error
+
+  publish-release:
+    needs: [prepare, build-portable]
+    if: needs.prepare.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Download all portable artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: portable-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum Cadence_*.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Extract release notes from CHANGELOG.md
+        run: bun run scripts/extract-release-notes.ts --version "${{ needs.prepare.outputs.version }}" --out release-notes.md
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ needs.prepare.outputs.tag }}"
+          TITLE="Cadence $TAG"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes-file release-notes.md
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* --title "$TITLE" --notes-file release-notes.md --target "$GITHUB_SHA"
+          fi

@@ -870,6 +870,57 @@ tr:last-child td {
   font-size: 0.85rem;
 }
 
+/* Figures, Badges & Download Tables */
+.doc-figure {
+  margin: 22px 0 28px;
+}
+
+.doc-figure img {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  border-radius: 16px;
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--card-shadow);
+  background: #0f1014;
+}
+
+.doc-figure figcaption {
+  margin-top: 10px;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.home-preview {
+  margin: 40px 0 36px;
+}
+
+.badge-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 20px;
+}
+
+.badge-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 0.79rem;
+  font-weight: 600;
+  background: var(--bg-alt);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.download-table code {
+  white-space: nowrap;
+}
+
 /* Search Modal */
 .search-backdrop {
   position: fixed;

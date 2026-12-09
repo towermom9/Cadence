@@ -4,8 +4,8 @@ node_modules
 data
 web/dist
 dist
-windows/tray/bin
-windows/tray/obj
+.cache
+.bun-cache
 lavalink/logs
 lavalink/plugins
 *.sqlite*

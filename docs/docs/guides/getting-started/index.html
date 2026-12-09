@@ -49,8 +49,11 @@
           <div class="sidebar-group-title">Guides</div>
           <a class="sidebar-link active" href="../getting-started/">Getting Started</a>
           <a class="sidebar-link" href="../installation/">Installation &amp; Deployment</a>
+          <a class="sidebar-link" href="../portable/">Portable Desktop App</a>
           <a class="sidebar-link" href="../discord-setup/">Discord Bot Setup</a>
           <a class="sidebar-link" href="../playback/">Playback &amp; Empty VC</a>
+          <a class="sidebar-link" href="../audio-performance/">Audio Pre-Caching &amp; DSP</a>
+          <a class="sidebar-link" href="../community-and-wrapped/">Community, Live Lyrics &amp; Wrapped</a>
           <a class="sidebar-link" href="../rbac/">Role-Based Access &amp; Domains</a>
           <a class="sidebar-link" href="../accessibility/">Accessibility</a>
           <a class="sidebar-link" href="../localization/">Internationalization &amp; Localization</a>
@@ -68,7 +71,15 @@
         <p class="docs-lead">Get Cadence up and running with Docker Compose and connect your Discord server in just a few minutes.</p>
 
         <h2 id="overview">What is Cadence?</h2>
-        <p>Cadence combines a <code>discord.js</code> v14 music bot, a Hono REST + WebSocket API server, a React 19 YouTube Music inspired web dashboard, and an embedded <code>bun:sqlite</code> database into a single lightweight process paired with a self-contained Lavalink v4 audio node.</p>
+        <p>Cadence combines a <code>discord.js</code> v14 music bot, a Hono REST + WebSocket API server, a React 19 YouTube Music inspired web dashboard, an embedded <code>bun:sqlite</code> database, and a local Next-Track Audio Pre-Cache proxy into a single lightweight process paired with a self-contained Lavalink v4 audio node.</p>
+
+        <figure class="doc-figure">
+          <img
+            src="../../../assets/images/architecture-overview.svg"
+            alt="Cadence single-process architecture diagram connecting Discord Gateway, Web Dashboard, SQLite, Next-Track Audio Pre-Cache proxy, and Lavalink v4"
+          />
+          <figcaption>Cadence Architecture - Unified Bot, API, Web UI, SQLite &amp; Audio Pre-Cache Proxy paired with Lavalink v4</figcaption>
+        </figure>
 
         <div class="callout info">
           <div class="callout-title">Single-Process Design</div>
@@ -77,18 +88,27 @@
 
         <h2 id="prerequisites">Prerequisites</h2>
         <ul>
-          <li><strong>Docker</strong> and <strong>Docker Compose v2+</strong> (recommended for hosting)</li>
+          <li><strong>Docker</strong> and <strong>Docker Compose v2+</strong> (recommended for always-on hosting), <strong>or</strong></li>
+          <li><strong>Portable Desktop App</strong> single-executable release for Windows (x64 / ARM64), macOS (Apple Silicon / Intel), or Linux (x64 / ARM64) - no Bun or Node install required</li>
           <li>Or <strong>Bun v1.2+</strong> + Docker (for local bare-metal development)</li>
           <li>A <a class="inline-link" href="https://discord.com/developers/applications" target="_blank" rel="noopener noreferrer">Discord Application</a> with a Bot Token, Client ID, and Client Secret</li>
         </ul>
 
-        <h2 id="quick-launch">Quick Launch with Docker</h2>
+        <h2 id="quick-launch">Option A: Quick Launch with Docker</h2>
         <p>Start Cadence using the pre-built GHCR images:</p>
         <div class="code-wrap">
           <pre><code>git clone https://github.com/towermom9/Cadence.git
 cd Cadence
 docker compose up -d</code></pre>
         </div>
+
+        <h2 id="portable-launch">Option B: Single-Exe Portable Desktop App</h2>
+        <p>Want to run Cadence directly on your Windows PC, Mac, or Linux desktop without Docker?</p>
+        <ol>
+          <li>Download <code>Cadence_&lt;platform&gt;_&lt;arch&gt;-v&lt;version&gt;.zip</code> from <a class="inline-link" href="https://github.com/towermom9/Cadence/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a> and extract it anywhere.</li>
+          <li>Run <code>Cadence.exe</code> (Windows), <code>Cadence.command</code> (macOS), or <code>./cadence</code> (Linux).</li>
+          <li>Open the native Manager Dashboard (or install Portable Java 21 in one click on Windows) and complete setup in your browser.</li>
+        </ol>
 
         <div class="callout tip">
           <div class="callout-title">Guided Setup Wizard</div>
@@ -97,9 +117,10 @@ docker compose up -d</code></pre>
 
         <h2 id="next-steps">Next Steps</h2>
         <ol>
-          <li>Review the full Compose template in <a class="inline-link" href="../installation/">Installation &amp; Deployment</a>.</li>
+          <li>Review Docker Compose options and environment variables in <a class="inline-link" href="../installation/">Installation &amp; Deployment</a>.</li>
+          <li>See native tray, autostart, and OS instructions in the <a class="inline-link" href="../portable/">Portable Desktop App</a> guide.</li>
           <li>Configure Discord Gateway intents and OAuth2 callbacks in <a class="inline-link" href="../discord-setup/">Discord Bot Setup</a>.</li>
-          <li>Explore <a class="inline-link" href="../../reference/commands/">Commands &amp; Shortcuts</a> and <a class="inline-link" href="../playback/">Playback &amp; Empty VC</a> features.</li>
+          <li>Explore <a class="inline-link" href="../playback/">Playback &amp; Empty VC</a>, <a class="inline-link" href="../audio-performance/">Audio Pre-Caching &amp; DSP</a>, and <a class="inline-link" href="../../reference/commands/">Commands &amp; Shortcuts</a>.</li>
         </ol>
 
         <div class="pager">

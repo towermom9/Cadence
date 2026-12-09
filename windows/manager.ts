@@ -1,4 +1,6 @@
 import {
+  appendFileSync,
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -8,8 +10,8 @@ import {
   rmSync,
   statSync,
   writeFileSync,
-  appendFileSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import pkg from "../package.json";
 import { redactSecrets } from "../server/logger";
@@ -71,6 +73,9 @@ export interface ManagerLogEntry {
 export interface ManagerStatusPayload {
   rootDir: string;
   port: number;
+  platform: string;
+  arch: string;
+  isCompiled: boolean;
   autostartEnabled: boolean;
   config: ManagerConfig;
   cadence: ServiceStatus;
@@ -104,10 +109,10 @@ const DEFAULT_MANAGER_CONFIG: ManagerConfig = {
 
 const RUN_REG_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_REG_VALUE = "CadencePortable";
+const MAC_LAUNCH_AGENT_LABEL = "com.cadence.portable";
+const LINUX_DESKTOP_FILENAME = "cadence-portable.desktop";
 const MAX_LOG_ENTRIES = 600;
 const MAX_LOG_FILE_BYTES = 5 * 1024 * 1024;
-const ADOPTIUM_JRE_21_URL =
-  "https://api.adoptium.net/v3/binary/latest/21/ga/windows/x64/jre/hotspot/normal/eclipse";
 
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
   const parsed = typeof value === "number" ? value : Number(value);
@@ -156,6 +161,80 @@ export function buildAutostartCommand(exePath: string, minimized = true): string
   return minimized ? `"${clean}" --minimized` : `"${clean}"`;
 }
 
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/**
+ * Build macOS ~/Library/LaunchAgents/com.cadence.portable.plist XML content.
+ */
+export function buildMacLaunchAgentPlist(exePath: string, minimized = true): string {
+  const clean = exePath.trim().replace(/^"+|"+$/g, "");
+  const args = minimized
+    ? `    <string>${escapeXml(clean)}</string>\n    <string>--minimized</string>`
+    : `    <string>${escapeXml(clean)}</string>`;
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+    '<plist version="1.0">',
+    "<dict>",
+    "  <key>Label</key>",
+    `  <string>${MAC_LAUNCH_AGENT_LABEL}</string>`,
+    "  <key>ProgramArguments</key>",
+    "  <array>",
+    args,
+    "  </array>",
+    "  <key>RunAtLoad</key>",
+    "  <true/>",
+    "  <key>KeepAlive</key>",
+    "  <false/>",
+    "</dict>",
+    "</plist>",
+    "",
+  ].join("\n");
+}
+
+/**
+ * Build Linux ~/.config/autostart/cadence-portable.desktop entry content.
+ */
+export function buildLinuxDesktopEntry(exePath: string, minimized = true): string {
+  const clean = exePath.trim().replace(/^"+|"+$/g, "");
+  const execLine = minimized ? `"${clean}" --minimized` : `"${clean}"`;
+  return [
+    "[Desktop Entry]",
+    "Type=Application",
+    "Version=1.0",
+    "Name=Cadence Portable",
+    "Comment=Cadence Discord Music Bot and Web Dashboard",
+    `Exec=${execLine}`,
+    "Terminal=false",
+    "X-GNOME-Autostart-enabled=true",
+    "",
+  ].join("\n");
+}
+
+/**
+ * Build Adoptium Temurin JRE 21 download URL for a given Node platform and CPU architecture.
+ */
+export function buildAdoptiumJreUrl(platform: string, arch: string): string {
+  const p = platform.toLowerCase();
+  const os =
+    p === "win32" || p === "windows"
+      ? "windows"
+      : p === "darwin" || p === "mac" || p === "macos"
+        ? "mac"
+        : "linux";
+
+  const a = arch.toLowerCase();
+  const mappedArch = a === "arm64" || a === "aarch64" ? "aarch64" : "x64";
+
+  return `https://api.adoptium.net/v3/binary/latest/21/ga/${os}/${mappedArch}/jre/hotspot/normal/eclipse`;
+}
+
 /**
  * Parse major Java version from `java -version` output (supports 1.8 and modern 17/21+ formats).
  */
@@ -187,7 +266,6 @@ function unquoteEnvValue(raw: string): string {
   if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
     return trimmed.slice(1, -1);
   }
-  // Strip unquoted inline comments (`FOO=bar # comment`)
   const inlineComment = trimmed.match(/^([^\s#]+)\s+#.*$/);
   return inlineComment ? inlineComment[1] : trimmed;
 }
@@ -276,13 +354,20 @@ export function serializeEnvFile(existingContent: string, updates: Record<string
   return joined.endsWith(eol) || joined === "" ? joined : joined + eol;
 }
 
+/**
+ * Returns true when running inside a compiled standalone binary rather than `bun run`.
+ */
+export function isCompiledExecutable(): boolean {
+  const execName = basename(process.execPath).toLowerCase();
+  return execName !== "bun.exe" && execName !== "bun";
+}
+
 function resolveDefaultRootDir(): string {
   const portableRoot = process.env.CADENCE_PORTABLE_ROOT?.trim();
   if (portableRoot) {
     return resolve(portableRoot);
   }
-  const execName = basename(process.execPath).toLowerCase();
-  if (execName !== "bun.exe" && execName !== "bun") {
+  if (isCompiledExecutable()) {
     return dirname(process.execPath);
   }
   return process.cwd();
@@ -315,6 +400,158 @@ function splitArgs(input: string): string[] {
   return args;
 }
 
+function buildWindowsTrayPsScript(): string {
+  // Runs inside built-in Windows PowerShell (-STA) with .NET Framework WinForms (works on x64 and ARM64).
+  return `
+$ErrorActionPreference = "SilentlyContinue"
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+
+$managerPort = [int]($env:CADENCE_MANAGER_PORT)
+if ($managerPort -le 0) { $managerPort = 8787 }
+$cadencePort = [int]($env:CADENCE_PORT)
+if ($cadencePort -le 0) { $cadencePort = 8000 }
+$rootDir = $env:CADENCE_ROOT_DIR
+$managerPid = [int]($env:CADENCE_MANAGER_PID)
+$baseUrl = "http://127.0.0.1:$managerPort"
+
+function New-CadenceIcon {
+  $bmp = New-Object System.Drawing.Bitmap 32, 32
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+  $g.Clear([System.Drawing.Color]::Transparent)
+  $bgBrush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(14, 14, 18))
+  $pen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(255, 0, 51)), 2.2
+  $barBrush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 255, 255))
+  $g.FillEllipse($bgBrush, 1, 1, 29, 29)
+  $g.DrawEllipse($pen, 1, 1, 29, 29)
+  $g.FillRectangle($barBrush, 8, 13, 3, 7)
+  $g.FillRectangle($barBrush, 14, 8, 4, 16)
+  $g.FillRectangle($barBrush, 21, 11, 3, 10)
+  $hIcon = $bmp.GetHicon()
+  $icon = [System.Drawing.Icon]::FromHandle($hIcon)
+  $g.Dispose()
+  $bgBrush.Dispose()
+  $pen.Dispose()
+  $barBrush.Dispose()
+  $bmp.Dispose()
+  return $icon
+}
+
+function Invoke-Api($method, $path, $body = $null) {
+  try {
+    $params = @{
+      Uri = "$baseUrl$path"
+      Method = $method
+      TimeoutSec = 3
+      UseBasicParsing = $true
+    }
+    if ($null -ne $body) {
+      $params.ContentType = "application/json"
+      $params.Body = $body
+    }
+    $res = Invoke-WebRequest @params
+    if ($res.Content) { return ($res.Content | ConvertFrom-Json) }
+  } catch {}
+  return $null
+}
+
+$trayIcon = New-CadenceIcon
+$menu = New-Object System.Windows.Forms.ContextMenuStrip
+
+$statusItem = New-Object System.Windows.Forms.ToolStripMenuItem "Cadence Portable - Starting..."
+$statusItem.Enabled = $false
+
+$openMgrItem = New-Object System.Windows.Forms.ToolStripMenuItem "Open Manager Dashboard"
+$openMgrItem.Add_Click({ Start-Process "$baseUrl" })
+
+$openWebItem = New-Object System.Windows.Forms.ToolStripMenuItem "Open Cadence Web App"
+$openWebItem.Add_Click({ Start-Process "http://127.0.0.1:$script:cadencePort" })
+
+$startAllItem = New-Object System.Windows.Forms.ToolStripMenuItem "Start All"
+$startAllItem.Add_Click({ $null = Invoke-Api "POST" "/api/manager/services/all/start" "{}" })
+
+$stopAllItem = New-Object System.Windows.Forms.ToolStripMenuItem "Stop All"
+$stopAllItem.Add_Click({ $null = Invoke-Api "POST" "/api/manager/services/all/stop" "{}" })
+
+$restartAllItem = New-Object System.Windows.Forms.ToolStripMenuItem "Restart All"
+$restartAllItem.Add_Click({ $null = Invoke-Api "POST" "/api/manager/services/all/restart" "{}" })
+
+$autostartItem = New-Object System.Windows.Forms.ToolStripMenuItem "Start with Windows"
+$autostartItem.Add_Click({
+  $next = -not $autostartItem.Checked
+  $json = '{"enabled":' + $(if ($next) { 'true' } else { 'false' }) + '}'
+  $resp = Invoke-Api "POST" "/api/manager/autostart" $json
+  if ($resp -and $resp.ok) { $autostartItem.Checked = [bool]$resp.enabled }
+})
+
+$openFolderItem = New-Object System.Windows.Forms.ToolStripMenuItem "Open Portable Folder"
+$openFolderItem.Add_Click({
+  if ($rootDir) { Start-Process "explorer.exe" -ArgumentList ('"' + $rootDir + '"') }
+})
+
+$quitItem = New-Object System.Windows.Forms.ToolStripMenuItem "Quit Cadence"
+$quitItem.Add_Click({
+  $null = Invoke-Api "POST" "/api/manager/quit" "{}"
+  $notify.Visible = $false
+  $timer.Stop()
+  [System.Windows.Forms.Application]::Exit()
+})
+
+$null = $menu.Items.Add($statusItem)
+$null = $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+$null = $menu.Items.Add($openMgrItem)
+$null = $menu.Items.Add($openWebItem)
+$null = $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+$null = $menu.Items.Add($startAllItem)
+$null = $menu.Items.Add($stopAllItem)
+$null = $menu.Items.Add($restartAllItem)
+$null = $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+$null = $menu.Items.Add($autostartItem)
+$null = $menu.Items.Add($openFolderItem)
+$null = $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+$null = $menu.Items.Add($quitItem)
+
+$notify = New-Object System.Windows.Forms.NotifyIcon
+$notify.Icon = $trayIcon
+$notify.Text = "Cadence Portable"
+$notify.ContextMenuStrip = $menu
+$notify.Visible = $true
+$notify.Add_DoubleClick({ Start-Process "$baseUrl" })
+
+function Refresh-TrayState {
+  if ($managerPid -gt 0) {
+    $alive = Get-Process -Id $managerPid -ErrorAction SilentlyContinue
+    if (-not $alive) {
+      $notify.Visible = $false
+      $timer.Stop()
+      [System.Windows.Forms.Application]::Exit()
+      return
+    }
+  }
+  $st = Invoke-Api "GET" "/api/manager/status"
+  if ($st) {
+    if ($st.config -and $st.config.cadencePort) { $script:cadencePort = [int]$st.config.cadencePort }
+    $autostartItem.Checked = [bool]$st.autostartEnabled
+    $label = "Cadence: $($st.cadence.state) | Lavalink: $($st.lavalink.state)"
+    $statusItem.Text = $label
+    if ($label.Length -gt 63) { $notify.Text = $label.Substring(0, 63) } else { $notify.Text = $label }
+  }
+}
+
+$menu.add_Opening({ Refresh-TrayState })
+$timer = New-Object System.Windows.Forms.Timer
+$timer.Interval = 5000
+$timer.Add_Tick({ Refresh-TrayState })
+$timer.Start()
+Refresh-TrayState
+
+[System.Windows.Forms.Application]::Run()
+$notify.Dispose()
+$trayIcon.Dispose()
+`;
+}
+
 interface ManagedRuntime {
   proc: ReturnType<typeof Bun.spawn> | null;
   status: ServiceStatus;
@@ -340,6 +577,7 @@ export class PortableManager {
   private nextLogId = 1;
   private logListeners = new Set<(entry: ManagerLogEntry) => void>();
   private healthTimer: ReturnType<typeof setInterval> | null = null;
+  private trayProc: ReturnType<typeof Bun.spawn> | null = null;
   private quitting = false;
 
   private javaCache: JavaDetection | null = null;
@@ -358,7 +596,7 @@ export class PortableManager {
     this.rootDir = resolve(options.rootDir ?? resolveDefaultRootDir());
     this.dataDir = resolve(options.dataDir ?? join(this.rootDir, "data"));
     this.logsDir = join(this.rootDir, "logs");
-    this.version = options.version ?? (typeof pkg.version === "string" ? pkg.version : "0.3.1");
+    this.version = options.version ?? (typeof pkg.version === "string" ? pkg.version : "0.3.2");
     this.autoExitOnQuit = options.autoExitOnQuit ?? true;
     this.configPath = join(this.dataDir, "manager-config.json");
     this.envPath = join(this.rootDir, ".env");
@@ -366,9 +604,7 @@ export class PortableManager {
     this.openUrlFn =
       options.openUrl ??
       (async (url: string) => {
-        if (process.platform === "win32") {
-          Bun.spawn(["cmd", "/c", "start", "", url], { stdout: "ignore", stderr: "ignore" });
-        }
+        await openUrlInDefaultBrowser(url);
       });
 
     this.openFolderFn =
@@ -376,6 +612,10 @@ export class PortableManager {
       (async (dir: string) => {
         if (process.platform === "win32") {
           Bun.spawn(["explorer.exe", dir], { stdout: "ignore", stderr: "ignore" });
+        } else if (process.platform === "darwin") {
+          Bun.spawn(["open", dir], { stdout: "ignore", stderr: "ignore" });
+        } else {
+          Bun.spawn(["xdg-open", dir], { stdout: "ignore", stderr: "ignore" });
         }
       });
 
@@ -414,6 +654,7 @@ export class PortableManager {
           uptimeMs: 0,
           port: this.config.cadencePort,
           healthy: false,
+          version: null,
           exitCode: null,
           restartCount: 0,
         },
@@ -531,13 +772,20 @@ export class PortableManager {
       return this.javaCache;
     }
 
+    const binName = process.platform === "win32" ? "java.exe" : "java";
     const candidates: Array<{ source: JavaDetection["source"]; exe: string }> = [];
-    const portableExe = join(this.rootDir, "jre", "bin", "java.exe");
-    if (existsSync(portableExe)) {
-      candidates.push({ source: "portable", exe: portableExe });
+
+    const portableDirect = join(this.rootDir, "jre", "bin", binName);
+    const portableMacHome = join(this.rootDir, "jre", "Contents", "Home", "bin", binName);
+    if (existsSync(portableDirect)) {
+      candidates.push({ source: "portable", exe: portableDirect });
     }
+    if (existsSync(portableMacHome)) {
+      candidates.push({ source: "portable", exe: portableMacHome });
+    }
+
     if (process.env.JAVA_HOME) {
-      const homeExe = join(process.env.JAVA_HOME, "bin", "java.exe");
+      const homeExe = join(process.env.JAVA_HOME, "bin", binName);
       if (existsSync(homeExe)) {
         candidates.push({ source: "java_home", exe: homeExe });
       }
@@ -593,26 +841,27 @@ export class PortableManager {
       progressPct: 0,
       downloadedMb: 0,
       totalMb: 0,
-      message: "Downloading Adoptium Temurin JRE 21 for Windows x64...",
+      message: `Downloading Adoptium Temurin JRE 21 (${process.platform}/${process.arch})...`,
     };
     this.log("manager", "info", this.javaInstall.message);
 
-    // Run async in background so HTTP caller receives immediate acceptance.
     void this.runJavaInstall();
     return { ...this.javaInstall };
   }
 
   private async runJavaInstall(): Promise<void> {
+    const isWin = process.platform === "win32";
     const tempDir = join(this.dataDir, "tmp-jre");
-    const zipPath = join(tempDir, "temurin-jre-21.zip");
+    const archivePath = join(tempDir, isWin ? "temurin-jre-21.zip" : "temurin-jre-21.tar.gz");
     const extractDir = join(tempDir, "extracted");
     const targetJreDir = join(this.rootDir, "jre");
+    const downloadUrl = buildAdoptiumJreUrl(process.platform, process.arch);
 
     try {
       rmSync(tempDir, { recursive: true, force: true });
       mkdirSync(extractDir, { recursive: true });
 
-      const res = await fetch(ADOPTIUM_JRE_21_URL, { redirect: "follow" });
+      const res = await fetch(downloadUrl, { redirect: "follow" });
       if (!res.ok || !res.body) {
         throw new Error(`Adoptium download failed with HTTP ${res.status}`);
       }
@@ -642,35 +891,54 @@ export class PortableManager {
         combined.set(chunk, offset);
         offset += chunk.byteLength;
       }
-      writeFileSync(zipPath, combined);
+      writeFileSync(archivePath, combined);
 
       this.javaInstall.status = "extracting";
       this.javaInstall.progressPct = 92;
       this.javaInstall.message = "Extracting portable JRE 21...";
       this.log("manager", "info", "Extracting portable JRE 21 archive...");
 
-      const ps = Bun.spawn(
-        [
-          "powershell.exe",
-          "-NoProfile",
-          "-ExecutionPolicy",
-          "Bypass",
-          "-Command",
-          `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${extractDir.replace(/'/g, "''")}' -Force`,
-        ],
-        { stdout: "pipe", stderr: "pipe" }
-      );
-      const psExit = await ps.exited;
-      if (psExit !== 0) {
-        const errText = await new Response(ps.stderr).text();
-        throw new Error(`Expand-Archive failed (${psExit}): ${errText.trim()}`);
+      if (isWin) {
+        const ps = Bun.spawn(
+          [
+            "powershell.exe",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            `Expand-Archive -LiteralPath '${archivePath.replace(/'/g, "''")}' -DestinationPath '${extractDir.replace(/'/g, "''")}' -Force`,
+          ],
+          { stdout: "pipe", stderr: "pipe" }
+        );
+        const psExit = await ps.exited;
+        if (psExit !== 0) {
+          const errText = await new Response(ps.stderr).text();
+          throw new Error(`Expand-Archive failed (${psExit}): ${errText.trim()}`);
+        }
+      } else {
+        const tar = Bun.spawn(["tar", "-xzf", archivePath, "-C", extractDir], {
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        const tarExit = await tar.exited;
+        if (tarExit !== 0) {
+          const errText = await new Response(tar.stderr).text();
+          throw new Error(`tar extraction failed (${tarExit}): ${errText.trim()}`);
+        }
       }
 
+      const binName = isWin ? "java.exe" : "java";
       const entries = readdirSync(extractDir);
-      const nestedRoot = entries.find((name) => existsSync(join(extractDir, name, "bin", "java.exe")));
+      const nestedRoot = entries.find(
+        (name) =>
+          existsSync(join(extractDir, name, "bin", binName)) ||
+          existsSync(join(extractDir, name, "Contents", "Home", "bin", binName))
+      );
       const sourceJreDir = nestedRoot ? join(extractDir, nestedRoot) : extractDir;
-      if (!existsSync(join(sourceJreDir, "bin", "java.exe"))) {
-        throw new Error("Extracted archive did not contain bin/java.exe");
+      const hasDirectBin = existsSync(join(sourceJreDir, "bin", binName));
+      const hasMacBundleBin = existsSync(join(sourceJreDir, "Contents", "Home", "bin", binName));
+      if (!hasDirectBin && !hasMacBundleBin) {
+        throw new Error(`Extracted archive did not contain bin/${binName}`);
       }
 
       rmSync(targetJreDir, { recursive: true, force: true });
@@ -702,50 +970,133 @@ export class PortableManager {
     }
   }
 
-  async isAutostartEnabled(): Promise<boolean> {
-    if (process.platform !== "win32") return false;
-    try {
-      const proc = Bun.spawn(["reg.exe", "query", RUN_REG_KEY, "/v", RUN_REG_VALUE], {
-        stdout: "ignore",
-        stderr: "ignore",
-      });
-      return (await proc.exited) === 0;
-    } catch {
-      return false;
+  private getLaunchTargetPath(): string {
+    const candidate =
+      process.platform === "win32"
+        ? join(this.rootDir, "Cadence.exe")
+        : join(this.rootDir, "cadence");
+    if (existsSync(candidate)) {
+      return candidate;
     }
+    return process.execPath;
+  }
+
+  private getMacPlistPath(): string {
+    return join(homedir(), "Library", "LaunchAgents", `${MAC_LAUNCH_AGENT_LABEL}.plist`);
+  }
+
+  private getLinuxDesktopPath(): string {
+    return join(homedir(), ".config", "autostart", LINUX_DESKTOP_FILENAME);
+  }
+
+  async isAutostartEnabled(): Promise<boolean> {
+    if (process.platform === "win32") {
+      try {
+        const proc = Bun.spawn(["reg.exe", "query", RUN_REG_KEY, "/v", RUN_REG_VALUE], {
+          stdout: "ignore",
+          stderr: "ignore",
+        });
+        return (await proc.exited) === 0;
+      } catch {
+        return false;
+      }
+    }
+    if (process.platform === "darwin") {
+      return existsSync(this.getMacPlistPath());
+    }
+    return existsSync(this.getLinuxDesktopPath());
   }
 
   async setAutostart(enabled: boolean): Promise<boolean> {
-    if (process.platform !== "win32") return false;
-    if (enabled) {
-      const trayExe = join(this.rootDir, "Cadence.exe");
-      const managerExe = join(this.rootDir, "cadence-manager.exe");
-      const launchTarget = existsSync(trayExe)
-        ? trayExe
-        : existsSync(managerExe)
-          ? managerExe
-          : process.execPath;
-      const command = buildAutostartCommand(launchTarget, true);
-      const proc = Bun.spawn(
-        ["reg.exe", "add", RUN_REG_KEY, "/v", RUN_REG_VALUE, "/t", "REG_SZ", "/d", command, "/f"],
-        { stdout: "pipe", stderr: "pipe" }
-      );
-      const code = await proc.exited;
-      if (code !== 0) {
-        const err = await new Response(proc.stderr).text();
-        throw new Error(`Failed to enable autostart: ${err.trim()}`);
+    const launchTarget = this.getLaunchTargetPath();
+
+    if (process.platform === "win32") {
+      if (enabled) {
+        const command = buildAutostartCommand(launchTarget, true);
+        const proc = Bun.spawn(
+          ["reg.exe", "add", RUN_REG_KEY, "/v", RUN_REG_VALUE, "/t", "REG_SZ", "/d", command, "/f"],
+          { stdout: "pipe", stderr: "pipe" }
+        );
+        const code = await proc.exited;
+        if (code !== 0) {
+          const err = await new Response(proc.stderr).text();
+          throw new Error(`Failed to enable autostart: ${err.trim()}`);
+        }
+        this.log("manager", "info", "Enabled Start at login (Windows HKCU Run).");
+        return true;
       }
-      this.log("manager", "info", "Enabled Start with Windows (HKCU Run).");
-      return true;
+
+      const proc = Bun.spawn(["reg.exe", "delete", RUN_REG_KEY, "/v", RUN_REG_VALUE, "/f"], {
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+      await proc.exited;
+      this.log("manager", "info", "Disabled Start at login (Windows HKCU Run).");
+      return false;
     }
 
-    const proc = Bun.spawn(["reg.exe", "delete", RUN_REG_KEY, "/v", RUN_REG_VALUE, "/f"], {
-      stdout: "ignore",
-      stderr: "ignore",
-    });
-    await proc.exited;
-    this.log("manager", "info", "Disabled Start with Windows (HKCU Run).");
+    if (process.platform === "darwin") {
+      const plistPath = this.getMacPlistPath();
+      if (enabled) {
+        mkdirSync(dirname(plistPath), { recursive: true });
+        writeFileSync(plistPath, buildMacLaunchAgentPlist(launchTarget, true), "utf8");
+        this.log("manager", "info", `Enabled Start at login (${plistPath}).`);
+        return true;
+      }
+      rmSync(plistPath, { force: true });
+      this.log("manager", "info", "Disabled Start at login (macOS LaunchAgent).");
+      return false;
+    }
+
+    const desktopPath = this.getLinuxDesktopPath();
+    if (enabled) {
+      mkdirSync(dirname(desktopPath), { recursive: true });
+      writeFileSync(desktopPath, buildLinuxDesktopEntry(launchTarget, true), "utf8");
+      chmodSync(desktopPath, 0o755);
+      this.log("manager", "info", `Enabled Start at login (${desktopPath}).`);
+      return true;
+    }
+    rmSync(desktopPath, { force: true });
+    this.log("manager", "info", "Disabled Start at login (XDG autostart).");
     return false;
+  }
+
+  startWindowsTray(managerPort: number): void {
+    if (process.platform !== "win32") return;
+    if (process.env.CADENCE_NO_TRAY === "1") return;
+    if (this.trayProc) return;
+
+    try {
+      const script = buildWindowsTrayPsScript();
+      const encoded = Buffer.from(script, "utf16le").toString("base64");
+      const trayEnv: Record<string, string> = {};
+      for (const [k, v] of Object.entries(process.env)) {
+        if (v !== undefined) trayEnv[k] = v;
+      }
+      trayEnv.CADENCE_MANAGER_PORT = String(managerPort);
+      trayEnv.CADENCE_PORT = String(this.config.cadencePort);
+      trayEnv.CADENCE_ROOT_DIR = this.rootDir;
+      trayEnv.CADENCE_MANAGER_PID = String(process.pid);
+
+      this.trayProc = Bun.spawn(
+        ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-STA", "-EncodedCommand", encoded],
+        {
+          cwd: this.rootDir,
+          env: trayEnv,
+          stdout: "ignore",
+          stderr: "ignore",
+        }
+      );
+      void this.trayProc.exited.then(() => {
+        this.trayProc = null;
+      });
+    } catch (err) {
+      this.log(
+        "manager",
+        "warn",
+        `Could not start Windows system tray icon: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
   }
 
   private async pipeStream(
@@ -908,17 +1259,16 @@ export class PortableManager {
       return;
     }
 
-    // Cadence server
-    const serverExe = join(this.rootDir, "cadence-server.exe");
+    // Cadence server: self-spawn when compiled into unified binary; otherwise `bun run server/index.ts`.
     const devEntry = join(this.rootDir, "server", "index.ts");
     let cmd: string[];
-    if (existsSync(serverExe)) {
-      cmd = [serverExe];
+    if (isCompiledExecutable()) {
+      cmd = [process.execPath, "--server"];
     } else if (existsSync(devEntry)) {
       cmd = [process.execPath, "run", devEntry];
     } else {
       rt.status.state = "error";
-      const msg = `Missing ${serverExe}.`;
+      const msg = `Missing server entrypoint at ${devEntry}.`;
       this.log("cadence", "error", msg);
       throw new Error(msg);
     }
@@ -1007,26 +1357,8 @@ export class PortableManager {
     }
 
     rt.status.state = "stopping";
-    const pid = proc.pid;
-    try {
-      if (process.platform === "win32" && pid) {
-        const killer = Bun.spawn(["taskkill", "/PID", String(pid), "/T", "/F"], {
-          stdout: "ignore",
-          stderr: "ignore",
-        });
-        await killer.exited;
-      } else {
-        proc.kill();
-      }
-    } catch {
-      try {
-        proc.kill();
-      } catch {
-        // Already exited.
-      }
-    }
+    await terminateProcessTree(proc);
 
-    await Promise.race([proc.exited, new Promise((r) => setTimeout(r, 4000))]);
     rt.proc = null;
     rt.startedAt = null;
     rt.status.pid = null;
@@ -1103,6 +1435,9 @@ export class PortableManager {
     return {
       rootDir: this.rootDir,
       port: portOverride ?? this.config.managerPort,
+      platform: process.platform,
+      arch: process.arch,
+      isCompiled: isCompiledExecutable(),
       autostartEnabled,
       config: this.getConfig(),
       cadence: { ...this.runtimes.cadence.status },
@@ -1116,9 +1451,62 @@ export class PortableManager {
     if (this.quitting) return;
     this.quitting = true;
     this.stopHealthPolling();
+    if (this.trayProc) {
+      const tray = this.trayProc;
+      this.trayProc = null;
+      await terminateProcessTree(tray, 1500);
+    }
     await this.stopAll();
     if (exitProcess && this.autoExitOnQuit) {
       setTimeout(() => process.exit(0), 150);
+    }
+  }
+}
+
+async function openUrlInDefaultBrowser(url: string): Promise<void> {
+  if (process.platform === "win32") {
+    Bun.spawn(["cmd", "/c", "start", "", url], { stdout: "ignore", stderr: "ignore" });
+  } else if (process.platform === "darwin") {
+    Bun.spawn(["open", url], { stdout: "ignore", stderr: "ignore" });
+  } else {
+    Bun.spawn(["xdg-open", url], { stdout: "ignore", stderr: "ignore" });
+  }
+}
+
+async function terminateProcessTree(
+  proc: ReturnType<typeof Bun.spawn>,
+  waitMs = 3500
+): Promise<void> {
+  const pid = proc.pid;
+  try {
+    if (process.platform === "win32" && pid) {
+      const killer = Bun.spawn(["taskkill", "/PID", String(pid), "/T", "/F"], {
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+      await killer.exited;
+    } else {
+      proc.kill("SIGTERM");
+    }
+  } catch {
+    try {
+      proc.kill();
+    } catch {
+      // Already exited.
+    }
+  }
+
+  const exited = await Promise.race([
+    proc.exited.then(() => true),
+    new Promise<boolean>((resolveTimeout) => setTimeout(() => resolveTimeout(false), waitMs)),
+  ]);
+
+  if (!exited) {
+    try {
+      proc.kill("SIGKILL");
+      await Promise.race([proc.exited, new Promise((r) => setTimeout(r, 1000))]);
+    } catch {
+      // Ignore already exited.
     }
   }
 }
@@ -1326,17 +1714,45 @@ export function createManagerServer(
   return server;
 }
 
-if (import.meta.main) {
+async function isManagerAlreadyRunning(port: number): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 600);
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/manager/status`, {
+      signal: controller.signal,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Start the Portable Manager daemon (with single-instance detection, optional Windows tray, and browser launch).
+ */
+export async function startPortableManager(): Promise<void> {
   const args = process.argv.slice(2);
   const isMinimized = args.includes("--minimized");
   const manager = new PortableManager();
   const cfg = manager.getConfig();
   const envPort = Number(process.env.CADENCE_MANAGER_PORT);
   const listenPort =
-    Number.isFinite(envPort) && envPort >= 1024 && envPort <= 65535 ? Math.round(envPort) : cfg.managerPort;
+    Number.isFinite(envPort) && envPort >= 1024 && envPort <= 65535
+      ? Math.round(envPort)
+      : cfg.managerPort;
+
+  if (await isManagerAlreadyRunning(listenPort)) {
+    if (!isMinimized) {
+      await openUrlInDefaultBrowser(`http://127.0.0.1:${listenPort}`);
+    }
+    process.exit(0);
+  }
 
   const server = createManagerServer(manager, { port: listenPort });
   manager.startHealthPolling();
+  manager.startWindowsTray(server.port);
   manager.log("manager", "info", `Cadence Portable Manager listening on http://127.0.0.1:${server.port}`);
 
   if (cfg.autoStartServices) {
@@ -1354,4 +1770,8 @@ if (import.meta.main) {
   };
   process.on("SIGINT", handleSignal);
   process.on("SIGTERM", handleSignal);
+}
+
+if (import.meta.main) {
+  await startPortableManager();
 }

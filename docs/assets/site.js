@@ -65,13 +65,25 @@
       section: "Guides / Installation",
       title: "Pre-Built GHCR Docker Compose Stack",
       path: "docs/guides/installation/#docker-compose",
-      content: "ghcr.io/towermom9/cadence ghcr.io/towermom9/cadence-lavalink yt-cipher spotify-tokener _JAVA_OPTIONS DATA_DIR Portainer Dokploy Coolify.",
+      content: "ghcr.io/towermom9/cadence ghcr.io/towermom9/cadence-lavalink yt-cipher spotify-tokener _JAVA_OPTIONS DATA_DIR CADENCE_PORT CADENCE_DATA_DIR OWNER_USER_ID INTERNAL_CALLBACK_URL AUDIO_PRECACHE_ENABLED TRACK_STUCK_THRESHOLD_MS Portainer Dokploy Coolify.",
     },
     {
       section: "Guides / Installation",
       title: "Local Development & Reverse Proxy HTTPS",
       path: "docs/guides/installation/#local-dev",
       content: "bun install bun run dev bun run dev:web Vite HMR reverse proxy WebSocket /ws upgrade HTTPS DASHBOARD_URL.",
+    },
+    {
+      section: "Guides / Portable Desktop App",
+      title: "Single-Executable Portable Releases (Windows, macOS & Linux)",
+      path: "docs/guides/portable/#downloads",
+      content: "Portable Desktop App single-exe standalone zip Windows x86-64 ARM64 macOS Apple Silicon Intel Linux Cadence.exe Cadence.command cadence tar bun compile zero dependencies.",
+    },
+    {
+      section: "Guides / Portable Desktop App",
+      title: "Portable Manager Dashboard, Tray & Autostart",
+      path: "docs/guides/portable/#manager-dashboard",
+      content: "Windows System Tray Manager Dashboard 127.0.0.1 8787 Install Portable Java 21 Temurin jre Start with Windows login autostart redacted logs backup cadence.sqlite macOS LaunchAgent Linux systemd.",
     },
     {
       section: "Guides / Discord Setup",
@@ -87,9 +99,9 @@
     },
     {
       section: "Guides / Playback & Empty VC",
-      title: "Auto Server Switch on VC Join & Queue Loop",
+      title: "Auto Server Switch, Artist Profiles & Session Restore",
       path: "docs/guides/playback/#vc-auto-switch",
-      content: "Automatically switches Play on Server dashboard when joining a voice channel Queue Loop skips Autoplay 7 Autoplay moods All Familiar Discover Popular Deep Cuts Chill Upbeat.",
+      content: "Automatically switches Play on Server dashboard Queue Loop skips Autoplay 7 Autoplay moods All Familiar Discover Popular Deep Cuts Chill Upbeat Artist profile Popular Recent browseId /restore Vote-Skip Fair Queue Sleep Timer.",
     },
     {
       section: "Guides / Playback & Empty VC",
@@ -98,10 +110,28 @@
       content: "Pause when voice channel is empty continue playing delay 0s 5m auto-disconnect 24/7 mode ignore deafened listeners auto-resume.",
     },
     {
+      section: "Guides / Audio Pre-Caching & DSP",
+      title: "Next-Track Audio Pre-Caching & Local Stream Proxy",
+      path: "docs/guides/audio-performance/#pre-resolution-and-precache",
+      content: "AudioCacheService next-track pre-resolution local audio proxy /api/internal/audio-cache AUDIO_PRECACHE_ENABLED AUDIO_PRECACHE_MAX_MB AUDIO_PRECACHE_MAX_MINUTES INTERNAL_CALLBACK_URL zero-stutter gapless handoff.",
+    },
+    {
+      section: "Guides / Audio Pre-Caching & DSP",
+      title: "Real-Time DSP Audio Filters, Speed & Pitch",
+      path: "docs/guides/audio-performance/#dsp-effects",
+      content: "/filter /speed /pitch /cleareffect Nightcore Bass Boost Soft Vocal Vibrato Vaporwave Karaoke 8D Audio timescale.",
+    },
+    {
+      section: "Guides / Community, Live Lyrics & Wrapped",
+      title: "Community Playlists, Live Chat Lyrics & Monthly Wrapped",
+      path: "docs/guides/community-and-wrapped/#community-playlists",
+      content: "/community guild playlists public DJ editable /lyrics live synced chat lyrics SuppressNotifications liveLyricsRepostNewest /wrapped timezone monthly stats Music Controller.",
+    },
+    {
       section: "Guides / RBAC & Domains",
-      title: "4-Tier Permission Matrix (User, DJ, Admin, Owner)",
+      title: "4-Tier Permission Matrix & Owner-Only Server Invites",
       path: "docs/guides/rbac/#permission-matrix",
-      content: "Tier 1 User Basic Access Roles Tier 2 DJ Role alone in VC Tier 3 Admin Manage Server Server Settings Tier 4 Server Owner Bot Owner System Settings.",
+      content: "Tier 1 User Basic Access Roles Tier 2 DJ Role alone in VC Tier 3 Admin Manage Server Server Settings Tier 4 Server Owner Bot Owner System Settings ownerOnlyInvites OWNER_USER_ID Events.GuildCreate AuditLogEvent.BotAdd DM notification.",
     },
     {
       section: "Guides / RBAC & Domains",

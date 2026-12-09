@@ -49,8 +49,11 @@
           <div class="sidebar-group-title">Guides</div>
           <a class="sidebar-link" href="../../guides/getting-started/">Getting Started</a>
           <a class="sidebar-link" href="../../guides/installation/">Installation &amp; Deployment</a>
+          <a class="sidebar-link" href="../../guides/portable/">Portable Desktop App</a>
           <a class="sidebar-link" href="../../guides/discord-setup/">Discord Bot Setup</a>
           <a class="sidebar-link" href="../../guides/playback/">Playback &amp; Empty VC</a>
+          <a class="sidebar-link" href="../../guides/audio-performance/">Audio Pre-Caching &amp; DSP</a>
+          <a class="sidebar-link" href="../../guides/community-and-wrapped/">Community, Live Lyrics &amp; Wrapped</a>
           <a class="sidebar-link" href="../../guides/rbac/">Role-Based Access &amp; Domains</a>
           <a class="sidebar-link" href="../../guides/accessibility/">Accessibility</a>
           <a class="sidebar-link" href="../../guides/localization/">Internationalization &amp; Localization</a>
@@ -92,6 +95,25 @@
           <li>Ensure <strong>Server Members Intent</strong> is enabled in the Discord Developer Portal so Cadence can read member roles accurately.</li>
           <li><strong>Tier 2 (DJ):</strong> Listeners alone in a voice channel receive automatic DJ controls; in multi-listener rooms, assign a <strong>DJ Role</strong> in <strong>Settings -&gt; Server</strong>.</li>
           <li><strong>Tier 3 (Admin):</strong> Requires Discord <code>Manage Server</code>, <code>Administrator</code>, or a role explicitly added under <strong>Tier 3 &middot; Admin</strong> in <strong>Settings -&gt; Server</strong>.</li>
+        </ul>
+
+        <h2 id="audio-precache-faq">Next-Track Audio Pre-Caching Fails or Falls Back to Direct Streaming</h2>
+        <ul>
+          <li><strong>Check <code>INTERNAL_CALLBACK_URL</code>:</strong> Lavalink fetches pre-cached audio bytes from Cadence over <code>/api/internal/audio-cache/:trackId</code>. In Docker Compose this must point to <code>http://cadence:8000</code> (container hostname), whereas on local bare-metal or Portable Desktop installs it defaults to <code>http://127.0.0.1:8000</code>.</li>
+          <li><strong>Limits &amp; Live Streams:</strong> Pre-caching skips live streams and tracks exceeding <code>AUDIO_PRECACHE_MAX_MINUTES</code> (default <code>20</code> minutes) or cache budgets exceeding <code>AUDIO_PRECACHE_MAX_MB</code> (default <code>64</code> MB). Set <code>AUDIO_PRECACHE_ENABLED=false</code> if running with extremely tight disk or memory quotas.</li>
+        </ul>
+
+        <h2 id="portable-faq">Portable Desktop App: Java 21, Gatekeeper / SmartScreen &amp; 64-Bit Support</h2>
+        <ul>
+          <li><strong>Windows Missing Java 17+:</strong> Click <strong>Install Portable Java 21</strong> inside the Windows Manager Dashboard (<code>http://127.0.0.1:8787</code>) to download an isolated Temurin 21 JRE into <code>./jre/</code>.</li>
+          <li><strong>Windows SmartScreen / macOS Gatekeeper:</strong> Self-built or unsigned community binaries may trigger an OS warning on first run. On Windows click <strong>More info -&gt; Run anyway</strong>; on macOS clear the quarantine flag with <code>xattr -dr com.apple.quarantine /path/to/Cadence</code> before launching <code>Cadence.command</code>.</li>
+          <li><strong>Why Is 32-Bit (x86) Not Provided?</strong> Cadence compiles native single-executable releases using <code>bun build --compile</code>, which officially targets 64-bit architectures (<code>x64</code> / <code>arm64</code>) on Windows, macOS, and Linux.</li>
+        </ul>
+
+        <h2 id="owner-invites-faq">Bot Leaves Newly Invited Server Immediately (<code>ownerOnlyInvites</code>)</h2>
+        <ul>
+          <li>When <strong>Bot Owner-Only Server Invites</strong> is enabled under <strong>Settings -&gt; System</strong>, Cadence automatically leaves any newly joined server unless the Bot Owner invited it (verified via <code>AuditLogEvent.BotAdd</code> or Bot Owner <code>ManageGuild</code>/<code>Administrator</code> permissions) and sends a DM report to the Bot Owner.</li>
+          <li>Set <code>OWNER_USER_ID</code> in your environment if Discord team/application ownership lookup cannot resolve your Discord user ID automatically.</li>
         </ul>
 
         <h2 id="backups">How Do I Back Up and Migrate Cadence?</h2>

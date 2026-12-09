@@ -50,8 +50,11 @@
           <div class="sidebar-group-title">Guides</div>
           <a class="sidebar-link" href="../../guides/getting-started/">Getting Started</a>
           <a class="sidebar-link" href="../../guides/installation/">Installation &amp; Deployment</a>
+          <a class="sidebar-link" href="../../guides/portable/">Portable Desktop App</a>
           <a class="sidebar-link" href="../../guides/discord-setup/">Discord Bot Setup</a>
           <a class="sidebar-link" href="../../guides/playback/">Playback &amp; Empty VC</a>
+          <a class="sidebar-link" href="../../guides/audio-performance/">Audio Pre-Caching &amp; DSP</a>
+          <a class="sidebar-link" href="../../guides/community-and-wrapped/">Community, Live Lyrics &amp; Wrapped</a>
           <a class="sidebar-link" href="../../guides/rbac/">Role-Based Access &amp; Domains</a>
           <a class="sidebar-link" href="../../guides/accessibility/">Accessibility</a>
           <a class="sidebar-link" href="../../guides/localization/">Internationalization &amp; Localization</a>
@@ -68,7 +71,21 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-3-1">v0.3.1 <span class="release-badge">Latest</span> <span class="release-date">2026-12-09</span></h2>
+        <h2 id="v0-3-2">v0.3.2 <span class="release-badge">Latest</span> <span class="release-date">2026-12-09</span></h2>
+        <ul>
+          <li>Unified the <strong>Portable Desktop Edition</strong> into a <strong>single executable</strong> across Windows, macOS, and Linux (<code>windows/entry.ts</code>, <code>windows/manager.ts</code>, <code>windows/manager-ui.ts</code>, <code>scripts/build-portable.ts</code>):</li>
+          <li>Collapsed the Windows portable distribution to <strong>one executable (<code>Cadence.exe</code>)</strong> with zero <code>.NET</code> SDK dependency (self-spawns <code>Cadence.exe --server</code>, embeds the application icon + <code>--windows-hide-console</code>, performs loopback single-instance focus detection, and spawns a built-in hidden Windows PowerShell WinForms <code>NotifyIcon</code> tray helper).</li>
+          <li>Added cross-platform builds across <strong>64-bit</strong> targets (<code>windows_x86-64</code>, <code>windows_arm64</code>, <code>mac_x86-64</code>, <code>mac_arm64</code>, <code>linux_x86-64</code>, <code>linux_arm64</code>) packaged as <code>Cadence_&lt;platform&gt;_&lt;arch&gt;-v&lt;version&gt;.zip</code> (32-bit <code>x86</code> is not supported by Bun or Lavalink v4).</li>
+          <li>Extended Portable Manager (<code>http://127.0.0.1:8787</code>) with cross-platform login autostart (Windows Registry Run, macOS <code>LaunchAgents</code> plist, Linux XDG <code>.desktop</code>), cross-platform Adoptium Temurin Java 21 <code>.zip</code>/<code>.tar.gz</code> installation, native <code>open</code>/<code>xdg-open</code>/<code>explorer.exe</code> integration, and macOS/Linux launch scripts (<code>Cadence.command</code> / <code>start-cadence.sh</code>).</li>
+          <li>Added <strong>Automatic GitHub Releases with Changelog Notes</strong> (<code>.github/workflows/release.yml</code>, <code>scripts/extract-release-notes.ts</code>):</li>
+          <li>Automatically triggers on <code>package.json</code> / <code>CHANGELOG.md</code> updates on <code>main</code> (when the <code>v&lt;version&gt;</code> release does not yet exist), <code>v*.*.*</code> tags, or manual workflow dispatch.</li>
+          <li>Builds all 6 portable <code>Cadence_&lt;platform&gt;_&lt;arch&gt;-v&lt;version&gt;.zip</code> archives + <code>SHA256SUMS.txt</code> and publishes the GitHub Release using the matching release notes extracted directly from <code>CHANGELOG.md</code> (<code>Node 24</code>-native GitHub Actions throughout).</li>
+          <li>Expanded and refreshed the <strong>Documentation Site</strong> (<code>docs/</code>):</li>
+          <li>Added 3 new guides: <strong>Portable Desktop App</strong> (<code>docs/docs/guides/portable/</code>), <strong>Audio Pre-Caching &amp; DSP</strong> (<code>docs/docs/guides/audio-performance/</code>), and <strong>Community, Live Lyrics &amp; Wrapped</strong> (<code>docs/docs/guides/community-and-wrapped/</code>).</li>
+          <li>Added 6 custom SVG architecture &amp; UI preview diagrams (<code>docs/assets/images/*.svg</code>), refreshed all existing guides, updated the sidebar navigation across all pages + <code>scripts/sync-changelog-docs.ts</code>, and expanded the client-side docs search index (<code>docs/assets/site.js</code>).</li>
+        </ul>
+
+        <h2 id="v0-3-1">v0.3.1 <span class="release-date">2026-12-09</span></h2>
         <ul>
           <li>Added <strong>Next-Track Audio Pre-Caching</strong> (<code>server/audioCache.ts</code>, <code>server/music.ts</code>, <code>server/web.ts</code>, <code>server/config.ts</code>) for near-instant track transitions:</li>
           <li>Added bounded in-memory LRU audio pre-caching (<code>AUDIO_PRECACHE_ENABLED</code>, <code>AUDIO_PRECACHE_MAX_MB</code> default <code>64</code>, <code>AUDIO_PRECACHE_MAX_MINUTES</code> default <code>15</code>, and <code>INTERNAL_CALLBACK_URL</code>) that pre-fetches the next 1-2 upcoming resolved YouTube / YouTube Music audio streams (<code>ANDROID_VR</code> with <code>IOS</code> fallback, preferring Opus <code>251 -&gt; 250 -&gt; 249</code> then AAC <code>140</code>) in the background.</li>

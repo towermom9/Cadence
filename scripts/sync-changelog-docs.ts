@@ -145,8 +145,11 @@ export function renderChangelogDocsHtml(markdown: string): string {
           <div class="sidebar-group-title">Guides</div>
           <a class="sidebar-link" href="../../guides/getting-started/">Getting Started</a>
           <a class="sidebar-link" href="../../guides/installation/">Installation &amp; Deployment</a>
+          <a class="sidebar-link" href="../../guides/portable/">Portable Desktop App</a>
           <a class="sidebar-link" href="../../guides/discord-setup/">Discord Bot Setup</a>
           <a class="sidebar-link" href="../../guides/playback/">Playback &amp; Empty VC</a>
+          <a class="sidebar-link" href="../../guides/audio-performance/">Audio Pre-Caching &amp; DSP</a>
+          <a class="sidebar-link" href="../../guides/community-and-wrapped/">Community, Live Lyrics &amp; Wrapped</a>
           <a class="sidebar-link" href="../../guides/rbac/">Role-Based Access &amp; Domains</a>
           <a class="sidebar-link" href="../../guides/accessibility/">Accessibility</a>
           <a class="sidebar-link" href="../../guides/localization/">Internationalization &amp; Localization</a>

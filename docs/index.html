@@ -61,14 +61,15 @@
             Music Bot &amp; Dashboard
           </h1>
           <p class="hero-tagline">
-            Free, open-source Discord music bot and real-time YouTube Music style web dashboard unified into a single lightweight container.
+            Free, open-source Discord music bot and real-time YouTube Music style web dashboard - deploy via Docker Compose or single-executable Portable Desktop apps for Windows, macOS, and Linux.
           </p>
           <div class="hero-actions">
             <a class="btn btn-brand" href="./docs/guides/getting-started/">Get Started</a>
+            <a class="btn btn-alt" href="./docs/guides/portable/">Portable Desktop App</a>
             <a class="btn btn-alt" href="./docs/guides/installation/">Docker Compose</a>
             <a class="btn btn-alt" href="./docs/reference/commands/">42 Commands</a>
-            <a class="btn btn-alt" href="./docs/guides/accessibility/">Accessibility</a>
-            <a class="btn btn-alt" href="./docs/guides/localization/">Localization</a>
+            <a class="btn btn-alt" href="./docs/guides/audio-performance/">Pre-Caching &amp; DSP</a>
+            <a class="btn btn-alt" href="./docs/guides/community-and-wrapped/">Community &amp; Wrapped</a>
             <a class="btn btn-alt" href="./docs/reference/changelog/">Changelog</a>
             <a
               class="btn btn-alt"
@@ -90,6 +91,14 @@
         </div>
       </section>
 
+      <figure class="doc-figure home-preview">
+        <img
+          src="./assets/images/dashboard-overview.svg"
+          alt="Cadence real-time YouTube Music inspired web dashboard preview showing timeline queue, synced lyrics, and perceptual volume controls"
+        />
+        <figcaption>Unified Web Dashboard - Timeline Queue, Live Synced Lyrics, Related Tracks, and Perceptual Volume Curve</figcaption>
+      </figure>
+
       <section class="features-grid" aria-label="Core Features">
         <article class="feature-card">
           <div class="feature-icon">
@@ -99,51 +108,7 @@
             </svg>
           </div>
           <h3>YouTube Music Dashboard</h3>
-          <p>60fps progress interpolation, AMOLED dark mode, 9 dynamic accent themes, Up Next / Lyrics / Related tabs, and mobile PWA navigation.</p>
-        </article>
-
-        <article class="feature-card">
-          <div class="feature-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M3 6h18M3 12h18M3 18h12" />
-            </svg>
-          </div>
-          <h3>Timeline Queue &amp; Drag-and-Drop</h3>
-          <p>Browse history, current song, manual queue, and Autoplay suggestions in one timeline. Move even the active track without stopping audio.</p>
-        </article>
-
-        <article class="feature-card">
-          <div class="feature-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M9 18V5l12-2v13" />
-              <circle cx="6" cy="18" r="3" />
-              <circle cx="18" cy="16" r="3" />
-            </svg>
-          </div>
-          <h3>7-Mood Autoplay &amp; Synced Lyrics</h3>
-          <p>Radio recommendations from your history and liked tracks, plus synced LRC/ELRC lyrics with click-to-seek and auto-scroll.</p>
-        </article>
-
-        <article class="feature-card">
-          <div class="feature-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3Z" />
-              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-              <line x1="12" y1="19" x2="12" y2="23" />
-            </svg>
-          </div>
-          <h3>Smart Voice Channel Awareness</h3>
-          <p>Automatically switches your active dashboard server to the VC you join, pauses when VC empties, and resumes playback when someone returns.</p>
-        </article>
-
-        <article class="feature-card">
-          <div class="feature-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
-            </svg>
-          </div>
-          <h3>4-Tier Role Access Control</h3>
-          <p>Cascading Discord permissions across User, DJ, Admin, and Server/Bot Owner tiers, plus live public domain management under System Settings.</p>
+          <p>60fps progress interpolation, AMOLED dark mode, 9 accent themes + custom hex colors, Up Next / Lyrics / Related tabs, Artist profiles, and mobile PWA navigation.</p>
         </article>
 
         <article class="feature-card">
@@ -154,8 +119,52 @@
               <line x1="12" y1="17" x2="12" y2="21" />
             </svg>
           </div>
-          <h3>Single-Process &amp; SQLite</h3>
-          <p>No MongoDB or extra config files needed. Pre-built GHCR images include bundled Lavalink v4 plugins with ~7-second cold starts.</p>
+          <h3>Single-Exe Portable Desktop</h3>
+          <p>Run natively on Windows (x64 &amp; ARM64), macOS (Apple Silicon &amp; Intel), and Linux with one self-contained executable, tray Manager UI, and one-click Java 21 setup.</p>
+        </article>
+
+        <article class="feature-card">
+          <div class="feature-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
+            </svg>
+          </div>
+          <h3>Next-Track Audio Pre-Caching</h3>
+          <p>Proactively buffers the upcoming track to bounded local storage and proxies it over <code>/api/internal/audio-cache</code> for zero-stutter gapless transitions and fast DSP presets.</p>
+        </article>
+
+        <article class="feature-card">
+          <div class="feature-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M9 18V5l12-2v13" />
+              <circle cx="6" cy="18" r="3" />
+              <circle cx="18" cy="16" r="3" />
+            </svg>
+          </div>
+          <h3>42 Commands, Community &amp; Wrapped</h3>
+          <p>Uniform Discord embeds, live synced chat lyrics, guild-wide <code>/community</code> playlists, automated monthly <code>/wrapped</code> summaries, and Dedicated Request Channel mode.</p>
+        </article>
+
+        <article class="feature-card">
+          <div class="feature-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+            </svg>
+          </div>
+          <h3>4-Tier RBAC &amp; Invite Protection</h3>
+          <p>Cascading Discord permissions across User, DJ, Admin, and Owner tiers, OAuth2 token refresh, and Bot Owner-only guild invite guards with instant DM alerts.</p>
+        </article>
+
+        <article class="feature-card">
+          <div class="feature-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3Z" />
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+              <line x1="12" y1="19" x2="12" y2="23" />
+            </svg>
+          </div>
+          <h3>Smart VC &amp; Accessible by Design</h3>
+          <p>Empty-VC auto-pause/resume, 7-mood Autoplay, WCAG 2.2 accessibility controls, 6 localized languages, and single-process SQLite persistence.</p>
         </article>
       </section>
     </main>
