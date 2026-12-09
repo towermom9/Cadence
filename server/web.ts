@@ -161,10 +161,108 @@ export function createWebApp(
   const compressMiddleware = compress();
   app.use("*", async (c, next) => {
     const path = c.req.path;
-    if (path === "/ws" || path === "/api/artwork" || path === "/api/stats/card.png") {
+    if (
+      path === "/ws" ||
+      path === "/api/artwork" ||
+      path === "/api/stats/card.png" ||
+      path.startsWith("/api/internal/audio-cache/")
+    ) {
       return next();
     }
     return compressMiddleware(c, next);
+  });
+
+  app.on(["GET", "HEAD"], "/api/internal/audio-cache/:key", (c) => {
+    const key = c.req.param("key") || "";
+    const sig = c.req.query("sig") || "";
+    if (!bot.music.audioCache.verifyKey(key, sig)) {
+      return c.text("Forbidden", 403);
+    }
+
+    const entry = bot.music.audioCache.getEntry(key);
+    if (!entry) {
+      return c.text("Not Found", 404);
+    }
+
+    const total = entry.buffer.byteLength;
+    const isHead = c.req.method === "HEAD";
+    const baseHeaders: Record<string, string> = {
+      "Accept-Ranges": "bytes",
+      "Content-Type": entry.contentType,
+      "Cache-Control": "private, no-store",
+    };
+
+    const rangeHeader = c.req.header("range");
+    if (rangeHeader) {
+      const match = rangeHeader.trim().match(/^bytes=(\d*)-(\d*)$/i);
+      if (!match) {
+        return new Response(null, {
+          status: 416,
+          headers: {
+            ...baseHeaders,
+            "Content-Range": `bytes */${total}`,
+          },
+        });
+      }
+
+      const [, startStr, endStr] = match;
+      let start: number;
+      let end: number;
+
+      if (startStr === "" && endStr === "") {
+        return new Response(null, {
+          status: 416,
+          headers: {
+            ...baseHeaders,
+            "Content-Range": `bytes */${total}`,
+          },
+        });
+      } else if (startStr === "") {
+        const suffix = Number.parseInt(endStr, 10);
+        if (!Number.isFinite(suffix) || suffix <= 0) {
+          return new Response(null, {
+            status: 416,
+            headers: {
+              ...baseHeaders,
+              "Content-Range": `bytes */${total}`,
+            },
+          });
+        }
+        start = Math.max(0, total - suffix);
+        end = total - 1;
+      } else {
+        start = Number.parseInt(startStr, 10);
+        end = endStr ? Math.min(total - 1, Number.parseInt(endStr, 10)) : total - 1;
+      }
+
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= total || end < start) {
+        return new Response(null, {
+          status: 416,
+          headers: {
+            ...baseHeaders,
+            "Content-Range": `bytes */${total}`,
+          },
+        });
+      }
+
+      const chunkLen = end - start + 1;
+      return new Response(isHead ? null : new Uint8Array(entry.buffer.subarray(start, end + 1)), {
+        status: 206,
+        headers: {
+          ...baseHeaders,
+          "Content-Range": `bytes ${start}-${end}/${total}`,
+          "Content-Length": String(chunkLen),
+        },
+      });
+    }
+
+    return new Response(isHead ? null : new Uint8Array(entry.buffer), {
+      status: 200,
+      headers: {
+        ...baseHeaders,
+        "Content-Length": String(total),
+      },
+    });
   });
 
   app.get("/api/health", (c) => {

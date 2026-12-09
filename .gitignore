@@ -12,6 +12,8 @@ node_modules/
 # Production & Vite build outputs
 web/dist/
 dist/
+windows/tray/bin/
+windows/tray/obj/
 build/
 .vite/
 vite.config.js.timestamp-*

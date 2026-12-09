@@ -84,6 +84,9 @@ services:
   cadence:
     container_name: cadence
     image: ghcr.io/towermom9/cadence:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
     restart: unless-stopped
     env_file:
       - path: .env
@@ -93,25 +96,34 @@ services:
       - LAVALINK_PORT=2333
       - LAVALINK_PASSWORD=${LAVALINK_PASSWORD:-youshallnotpass}
       - DATA_DIR=/app/data
+      - DASHBOARD_URL=${DASHBOARD_URL:-http://localhost:8686}
+      - INTERNAL_CALLBACK_URL=${INTERNAL_CALLBACK_URL:-http://cadence:8000}
+      - AUDIO_PRECACHE_ENABLED=${AUDIO_PRECACHE_ENABLED:-true}
+      - AUDIO_PRECACHE_MAX_MB=${AUDIO_PRECACHE_MAX_MB:-64}
     ports:
-      - "8686:8000"
+      - "${CADENCE_PORT:-8686}:8000"
     volumes:
-      - ./data:/app/data
+      - ${CADENCE_DATA_DIR:-./data}:/app/data
     networks:
       - cadence
     depends_on:
       lavalink:
-        condition: service_started
+        condition: service_healthy
 
   lavalink:
     container_name: cadence-lavalink
     image: ghcr.io/towermom9/cadence-lavalink:latest
+    build:
+      context: ./lavalink
+      dockerfile: Dockerfile
     restart: unless-stopped
     environment:
       - _JAVA_OPTIONS=-Xmx1G
       - SERVER_PORT=2333
       - LAVALINK_SERVER_PASSWORD=${LAVALINK_PASSWORD:-youshallnotpass}
+      - TRACK_STUCK_THRESHOLD_MS=${TRACK_STUCK_THRESHOLD_MS:-20000}
       - YT_CIPHER_URL=http://yt-cipher:8001
+      - YT_CIPHER_PASSWORD=${YT_CIPHER_PASSWORD:-}
       - SPOTIFY_TOKEN_ENDPOINT=http://spotify-tokener:49152/api/token
     expose:
       - "2333"
@@ -157,6 +169,15 @@ bun run dev
 # Terminal 2: Vite HMR frontend (:5173)
 bun run dev:web</code></pre>
         </div>
+
+        <h2 id="windows-portable">Option 3: Windows Portable Edition (.zip)</h2>
+        <p>Run Cadence natively on Windows with zero Docker or manual runtime installation:</p>
+        <ul>
+          <li>Download and extract <code>Cadence-v&lt;version&gt;-windows-portable.zip</code> from <a class="inline-link" href="https://github.com/towermom9/Cadence/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a> (all config, logs, and SQLite data remain inside the extracted folder).</li>
+          <li>Launch <code>Cadence.exe</code> to start the native Windows System Tray icon and open the <strong>Windows Manager Dashboard</strong> at <code>http://127.0.0.1:8787</code>.</li>
+          <li>If Java 17+ is missing, click <strong>Install Portable Java 21</strong> in the Manager Dashboard to download an isolated Temurin 21 JRE directly into <code>./jre/</code>.</li>
+          <li>Enable <strong>Start with Windows</strong> in Manager Settings to register per-user login autostart (no UAC prompt required), manage services, stream redacted console logs, or back up <code>data/cadence.sqlite</code>.</li>
+        </ul>
 
         <h2 id="reverse-proxy">Reverse Proxy &amp; HTTPS</h2>
         <ul>

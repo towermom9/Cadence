@@ -3,6 +3,21 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.3.1] - 2026-12-09
+
+- Added **Next-Track Audio Pre-Caching** (`server/audioCache.ts`, `server/music.ts`, `server/web.ts`, `server/config.ts`) for near-instant track transitions:
+  - Added bounded in-memory LRU audio pre-caching (`AUDIO_PRECACHE_ENABLED`, `AUDIO_PRECACHE_MAX_MB` default `64`, `AUDIO_PRECACHE_MAX_MINUTES` default `15`, and `INTERNAL_CALLBACK_URL`) that pre-fetches the next 1-2 upcoming resolved YouTube / YouTube Music audio streams (`ANDROID_VR` with `IOS` fallback, preferring Opus `251 -> 250 -> 249` then AAC `140`) in the background.
+  - Added per-process HMAC-SHA256 signed `/api/internal/audio-cache/:key` `GET`/`HEAD` endpoints with full HTTP `Range` (`206 Partial Content` / `416`) support and compression bypass so Lavalink can stream and seek cached audio instantaneously.
+  - Preserved `originalEncoded` in `trackToDTO()` so playlists, history, and session snapshots never persist ephemeral cache URLs, with automatic silent fallback to `originalEncoded` in `trackError` / `trackStuck` if a cached stream fails.
+  - Updated `lavalink/application.yml` to skip failed playback lookups on the search-only `MUSIC` client (`clientOptions.MUSIC.playback: false`) and tuned `bufferDurationMs: 250` / `frameBufferDurationMs: 600` for snappier track startup.
+- Added **Portable Windows Edition (`.zip`)** (`windows/manager.ts`, `windows/manager-ui.ts`, `windows/tray/CadenceTray.csproj`, `windows/tray/Program.cs`, `scripts/build-windows-portable.ts`):
+  - Zero-install portable distribution bundling `Cadence.exe` (native `.NET 8` Windows System Tray launcher), `cadence-manager.exe`, `cadence-server.exe`, and `lavalink/`.
+  - Added an offline-ready **Windows Manager Dashboard** (`http://127.0.0.1:8787`) with service Start/Stop/Restart controls, real-time redacted SSE logs, `.env` + `manager-config.json` editing, one-click Adoptium Temurin Java 21 portable installation, SQLite backups, Explorer shortcuts, and **Start with Windows** (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`) login autostart.
+- Fixed GitHub Actions Node 20 deprecation warnings, GHCR `unknown/unknown` manifest entries, and added Windows CI releases:
+  - Upgraded `.github/workflows/pages.yml` (`actions/checkout@v7`, `oven-sh/setup-bun@v2`, `actions/configure-pages@v6`, `actions/upload-pages-artifact@v5`, `actions/deploy-pages@v5`) and `.github/workflows/docker-publish.yml` (`checkout@v7`, `docker/setup-qemu-action@v4`, `setup-buildx-action@v4`, `login-action@v4`, `metadata-action@v6`, `build-push-action@v7`) to Node 24-native action versions.
+  - Added `provenance: false` and `sbom: false` to both `docker/build-push-action@v7` steps in `.github/workflows/docker-publish.yml` to eliminate the extra `unknown/unknown` attestation manifest on GHCR.
+  - Added `.github/workflows/windows-portable.yml` to build and upload `Cadence-v<version>-windows-portable.zip` on manual dispatch and attach it to `v*.*.*` GitHub Releases.
+
 ## [0.3.0] - 2026-12-09
 
 - Fixed critical and high-severity RBAC, cross-guild IDOR, and Bot Owner privilege issues:

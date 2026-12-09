@@ -11,6 +11,7 @@ import {
   matchesTrackBlacklist,
   normalizeYouTubeChannelUrl,
   parseYouTubeViewCount,
+  pickTracksForAudioPreload,
   pickTracksToPreload,
   shouldUseTrackChannelForArtist,
   shuffleManualQueue,
@@ -586,5 +587,53 @@ describe("server/music artist page, YTM video filter & blacklist helpers", () =>
         channelUrl: "https://www.youtube.com/channel/UC3SyT4_WLHzN7JmHQwKQZww",
       })
     ).toBe(true);
+  });
+
+  test("pickTracksForAudioPreload filters resolved YouTube/YTM tracks by duration, stream, and cache state", () => {
+    const valid = {
+      encoded: "ENC_VALID",
+      info: { identifier: "dQw4w9WgXcQ", uri: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", duration: 180_000, isStream: false },
+      userData: {},
+    };
+    const stream = {
+      encoded: "ENC_STREAM",
+      info: { identifier: "JM9u4nsGLSs", uri: "https://www.youtube.com/watch?v=JM9u4nsGLSs", duration: 180_000, isStream: true },
+      userData: {},
+    };
+    const tooLong = {
+      encoded: "ENC_LONG",
+      info: { identifier: "BOokFwrmri4", uri: "https://www.youtube.com/watch?v=BOokFwrmri4", duration: 25 * 60_000, isStream: false },
+      userData: {},
+    };
+    const alreadyCached = {
+      encoded: "ENC_HTTP",
+      info: { identifier: "5jbjN0Ai9X4", uri: "https://music.youtube.com/watch?v=5jbjN0Ai9X4", duration: 180_000, isStream: false },
+      userData: { audioCacheKey: "5jbjN0Ai9X4", originalEncoded: "ORIG" },
+    };
+    const nonYt = {
+      encoded: "ENC_SC",
+      info: { identifier: "sc-123456789", uri: "https://soundcloud.com/a/b", duration: 180_000, isStream: false },
+      userData: {},
+    };
+    const wrapOldest = {
+      encoded: "ENC_WRAP",
+      info: { identifier: "abcDEF12345", uri: "https://www.youtube.com/watch?v=abcDEF12345", duration: 120_000, isStream: false },
+      userData: {},
+    };
+
+    expect(
+      pickTracksForAudioPreload([valid, stream], [], { maxDurationMs: 15 * 60_000 })
+    ).toEqual([valid]);
+
+    expect(
+      pickTracksForAudioPreload([tooLong, alreadyCached, nonYt], [], { maxDurationMs: 15 * 60_000 })
+    ).toEqual([]);
+
+    expect(
+      pickTracksForAudioPreload([], [wrapOldest], {
+        repeatMode: "queue",
+        maxDurationMs: 15 * 60_000,
+      })
+    ).toEqual([wrapOldest]);
   });
 });

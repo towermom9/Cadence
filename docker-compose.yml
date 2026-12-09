@@ -17,6 +17,9 @@ services:
       - LAVALINK_PASSWORD=${LAVALINK_PASSWORD:-youshallnotpass}
       - DATA_DIR=/app/data
       - DASHBOARD_URL=${DASHBOARD_URL:-http://localhost:8686}
+      - INTERNAL_CALLBACK_URL=${INTERNAL_CALLBACK_URL:-http://cadence:8000}
+      - AUDIO_PRECACHE_ENABLED=${AUDIO_PRECACHE_ENABLED:-true}
+      - AUDIO_PRECACHE_MAX_MB=${AUDIO_PRECACHE_MAX_MB:-64}
     ports:
       - "${CADENCE_PORT:-8686}:8000"
     volumes:

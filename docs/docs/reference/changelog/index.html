@@ -68,7 +68,23 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-3-0">v0.3.0 <span class="release-badge">Latest</span> <span class="release-date">2026-12-09</span></h2>
+        <h2 id="v0-3-1">v0.3.1 <span class="release-badge">Latest</span> <span class="release-date">2026-12-09</span></h2>
+        <ul>
+          <li>Added <strong>Next-Track Audio Pre-Caching</strong> (<code>server/audioCache.ts</code>, <code>server/music.ts</code>, <code>server/web.ts</code>, <code>server/config.ts</code>) for near-instant track transitions:</li>
+          <li>Added bounded in-memory LRU audio pre-caching (<code>AUDIO_PRECACHE_ENABLED</code>, <code>AUDIO_PRECACHE_MAX_MB</code> default <code>64</code>, <code>AUDIO_PRECACHE_MAX_MINUTES</code> default <code>15</code>, and <code>INTERNAL_CALLBACK_URL</code>) that pre-fetches the next 1-2 upcoming resolved YouTube / YouTube Music audio streams (<code>ANDROID_VR</code> with <code>IOS</code> fallback, preferring Opus <code>251 -&gt; 250 -&gt; 249</code> then AAC <code>140</code>) in the background.</li>
+          <li>Added per-process HMAC-SHA256 signed <code>/api/internal/audio-cache/:key</code> <code>GET</code>/<code>HEAD</code> endpoints with full HTTP <code>Range</code> (<code>206 Partial Content</code> / <code>416</code>) support and compression bypass so Lavalink can stream and seek cached audio instantaneously.</li>
+          <li>Preserved <code>originalEncoded</code> in <code>trackToDTO()</code> so playlists, history, and session snapshots never persist ephemeral cache URLs, with automatic silent fallback to <code>originalEncoded</code> in <code>trackError</code> / <code>trackStuck</code> if a cached stream fails.</li>
+          <li>Updated <code>lavalink/application.yml</code> to skip failed playback lookups on the search-only <code>MUSIC</code> client (<code>clientOptions.MUSIC.playback: false</code>) and tuned <code>bufferDurationMs: 250</code> / <code>frameBufferDurationMs: 600</code> for snappier track startup.</li>
+          <li>Added <strong>Portable Windows Edition (<code>.zip</code>)</strong> (<code>windows/manager.ts</code>, <code>windows/manager-ui.ts</code>, <code>windows/tray/CadenceTray.csproj</code>, <code>windows/tray/Program.cs</code>, <code>scripts/build-windows-portable.ts</code>):</li>
+          <li>Zero-install portable distribution bundling <code>Cadence.exe</code> (native <code>.NET 8</code> Windows System Tray launcher), <code>cadence-manager.exe</code>, <code>cadence-server.exe</code>, and <code>lavalink/</code>.</li>
+          <li>Added an offline-ready <strong>Windows Manager Dashboard</strong> (<code>http://127.0.0.1:8787</code>) with service Start/Stop/Restart controls, real-time redacted SSE logs, <code>.env</code> + <code>manager-config.json</code> editing, one-click Adoptium Temurin Java 21 portable installation, SQLite backups, Explorer shortcuts, and <strong>Start with Windows</strong> (<code>HKCU\Software\Microsoft\Windows\CurrentVersion\Run</code>) login autostart.</li>
+          <li>Fixed GitHub Actions Node 20 deprecation warnings, GHCR <code>unknown/unknown</code> manifest entries, and added Windows CI releases:</li>
+          <li>Upgraded <code>.github/workflows/pages.yml</code> (<code>actions/checkout@v7</code>, <code>oven-sh/setup-bun@v2</code>, <code>actions/configure-pages@v6</code>, <code>actions/upload-pages-artifact@v5</code>, <code>actions/deploy-pages@v5</code>) and <code>.github/workflows/docker-publish.yml</code> (<code>checkout@v7</code>, <code>docker/setup-qemu-action@v4</code>, <code>setup-buildx-action@v4</code>, <code>login-action@v4</code>, <code>metadata-action@v6</code>, <code>build-push-action@v7</code>) to Node 24-native action versions.</li>
+          <li>Added <code>provenance: false</code> and <code>sbom: false</code> to both <code>docker/build-push-action@v7</code> steps in <code>.github/workflows/docker-publish.yml</code> to eliminate the extra <code>unknown/unknown</code> attestation manifest on GHCR.</li>
+          <li>Added <code>.github/workflows/windows-portable.yml</code> to build and upload <code>Cadence-v&lt;version&gt;-windows-portable.zip</code> on manual dispatch and attach it to <code>v*.*.*</code> GitHub Releases.</li>
+        </ul>
+
+        <h2 id="v0-3-0">v0.3.0 <span class="release-date">2026-12-09</span></h2>
         <ul>
           <li>Fixed critical and high-severity RBAC, cross-guild IDOR, and Bot Owner privilege issues:</li>
           <li>Fixed cross-guild IDOR in <code>CadenceBot.hasGuildAccess()</code> (<code>server/bot.ts</code>) and <code>/api/stats*</code> (<code>server/web.ts</code>) so non-members cannot read another server's Wrapped stats, PNG cards, or listener lists when <code>accessRoleIds</code> is empty.</li>

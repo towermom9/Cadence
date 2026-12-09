@@ -29,6 +29,7 @@ import type {
   TrackDTO,
   VoteSkipStateDTO,
 } from "@shared/types";
+import { NextTrackAudioCache } from "./audioCache";
 import { config } from "./config";
 import type { CadenceDatabase } from "./db";
 
@@ -45,6 +46,43 @@ export interface PreloadableTrackLike {
   encoded?: string | null;
   resolve?: unknown;
   userData?: unknown;
+}
+
+export interface AudioPreloadableTrackLike extends PreloadableTrackLike {
+  info?: {
+    identifier?: string | null;
+    uri?: string | null;
+    duration?: number | null;
+    isStream?: boolean | null;
+  };
+}
+
+function getOrderedUpcomingTracks<T>(
+  queueTracks: readonly T[],
+  previousTracks: readonly T[],
+  repeatMode: RepeatModeType,
+  limit: number,
+  isAutoplay: (track: T) => boolean
+): T[] {
+  const ordered: T[] = [];
+  if (repeatMode === "queue") {
+    const manualQueue = queueTracks.filter((t) => !isAutoplay(t));
+    for (const t of manualQueue.slice(0, limit)) {
+      ordered.push(t);
+    }
+    if (ordered.length < limit && previousTracks.length > 0) {
+      // Queue Loop wraps to the oldest track in `previous` (last element)
+      const wrapTrack = previousTracks[previousTracks.length - 1];
+      if (wrapTrack && !ordered.includes(wrapTrack)) {
+        ordered.push(wrapTrack);
+      }
+    }
+  } else {
+    for (const t of queueTracks.slice(0, limit)) {
+      ordered.push(t);
+    }
+  }
+  return ordered;
 }
 
 /**
@@ -76,27 +114,49 @@ export function pickTracksToPreload<T extends PreloadableTrackLike>(
     return true;
   };
 
-  // Look at the next `limit` tracks that are actually scheduled to play next
-  const orderedCandidates: T[] = [];
-  if (repeatMode === "queue") {
-    const manualQueue = queueTracks.filter((t) => !isAutoplay(t));
-    for (const t of manualQueue.slice(0, limit)) {
-      orderedCandidates.push(t);
-    }
-    if (orderedCandidates.length < limit && previousTracks.length > 0) {
-      // Queue Loop wraps to the oldest track in `previous` (last element)
-      const wrapTrack = previousTracks[previousTracks.length - 1];
-      if (wrapTrack && !orderedCandidates.includes(wrapTrack)) {
-        orderedCandidates.push(wrapTrack);
-      }
-    }
-  } else {
-    for (const t of queueTracks.slice(0, limit)) {
-      orderedCandidates.push(t);
-    }
-  }
+  return getOrderedUpcomingTracks(queueTracks, previousTracks, repeatMode, limit, isAutoplay).filter(
+    isUnresolvedCandidate
+  );
+}
 
-  return orderedCandidates.filter(isUnresolvedCandidate);
+/**
+ * Selects up to `limit` upcoming resolved YouTube/YTM tracks in playback order
+ * eligible for background audio pre-caching.
+ */
+export function pickTracksForAudioPreload<T extends AudioPreloadableTrackLike>(
+  queueTracks: readonly T[],
+  previousTracks: readonly T[],
+  options?: {
+    repeatMode?: RepeatModeType;
+    limit?: number;
+    maxDurationMs?: number;
+    isAutoplay?: (track: T) => boolean;
+    alreadyAttempted?: WeakSet<object>;
+  }
+): T[] {
+  const limit = Math.max(1, options?.limit ?? PRELOAD_AHEAD_COUNT);
+  const repeatMode = options?.repeatMode ?? "off";
+  const maxDurationMs = options?.maxDurationMs ?? config.audioPrecache.maxTrackDurationMs;
+  const isAutoplay = options?.isAutoplay ?? (() => false);
+  const attempted = options?.alreadyAttempted;
+
+  const isEligible = (t: T | undefined | null): t is T => {
+    if (!t || typeof t !== "object") return false;
+    if (typeof t.encoded !== "string" || t.encoded.length === 0) return false;
+    if (attempted?.has(t as object)) return false;
+    const userData = t.userData as Record<string, unknown> | undefined;
+    if (typeof userData?.audioCacheKey === "string" && userData.audioCacheKey.length > 0) {
+      return false;
+    }
+    if (t.info?.isStream) return false;
+    const duration = typeof t.info?.duration === "number" ? t.info.duration : 0;
+    if (duration <= 0 || duration > maxDurationMs) return false;
+    return extractYouTubeVideoId(t.info?.identifier, t.info?.uri) !== null;
+  };
+
+  return getOrderedUpcomingTracks(queueTracks, previousTracks, repeatMode, limit, isAutoplay).filter(
+    isEligible
+  );
 }
 
 /**
@@ -1696,8 +1756,13 @@ export function trackToDTO(track: Track | UnresolvedTrack): TrackDTO {
   const rawArtwork = info.artworkUrl ?? track.pluginInfo?.artworkUrl ?? null;
   const userData = track.userData as Record<string, unknown> | undefined;
 
+  const rawEncoded =
+    typeof userData?.originalEncoded === "string" && userData.originalEncoded.length > 0
+      ? userData.originalEncoded
+      : track.encoded || "";
+
   return {
-    encoded: track.encoded || "",
+    encoded: rawEncoded,
     identifier,
     title: info.title || "Unknown Title",
     author: info.author || "Unknown Artist",
@@ -1715,6 +1780,7 @@ export type ControllerEventType = "trackStart" | "queueEnd" | "playerDestroy" | 
 
 export class MusicService {
   readonly manager: LavalinkManager;
+  readonly audioCache = new NextTrackAudioCache();
   private activeFilters = new Map<string, FilterPreset>();
   private timescales = new Map<string, { speed: number; pitch: number }>();
   private repeatModes = new Map<string, RepeatModeType>();
@@ -1767,6 +1833,7 @@ export class MusicService {
   private preloadInFlight = new Set<string>();
   private preloadPending = new Set<string>();
   private preloadAttempted = new WeakSet<object>();
+  private audioPreloadAttempted = new WeakSet<object>();
   private onStateChange: (guildId: string) => void;
   private onPositionSync: (
     guildId: string,
@@ -1872,6 +1939,129 @@ export class MusicService {
     if (deleteEntry) {
       this.stuckRecoveries.delete(guildId);
     }
+  }
+
+  private scheduleTrackRecovery(
+    player: Player,
+    track: Track | UnresolvedTrack,
+    resumePos: number,
+    options?: {
+      attempts?: number;
+      suppressNextHistory?: boolean;
+      delayWhenQueuedMs?: number;
+      delayWhenEmptyMs?: number;
+    }
+  ): void {
+    this.clearStuckRecovery(player.guildId, false);
+    const title = track.info?.title || "Unknown Track";
+    const trackKey = track.encoded || track.info?.identifier || title;
+    const prevPreviousLen = player.queue.previous.length;
+    const hadUpcomingTracks = player.queue.tracks.length > 0;
+    const now = Date.now();
+
+    const entry: {
+      trackKey: string;
+      attempts: number;
+      lastAttemptAt: number;
+      recovering?: boolean;
+      suppressNextHistory?: boolean;
+      timer?: ReturnType<typeof setTimeout>;
+      execute?: () => Promise<void>;
+    } = {
+      trackKey,
+      attempts: options?.attempts ?? 1,
+      lastAttemptAt: now,
+      recovering: true,
+      suppressNextHistory: options?.suppressNextHistory ?? true,
+      timer: undefined,
+      execute: async () => {
+        if (entry.timer) {
+          clearTimeout(entry.timer);
+          entry.timer = undefined;
+        }
+        if (!entry.recovering) return;
+        entry.recovering = false;
+        entry.execute = undefined;
+
+        try {
+          if (this.getPlayer(player.guildId) !== player || !player.connected) return;
+
+          // When upcoming tracks existed, lavalink-client runs async queueTrackEnd(player)
+          // right after trackStuck/loadFailed. Wait briefly if it is still resolving nextTrack.
+          if (hadUpcomingTracks) {
+            const waitDeadline = Date.now() + 1500;
+            while (
+              player.queue.current === track &&
+              player.queue.previous[0] === track &&
+              Date.now() < waitDeadline
+            ) {
+              await new Promise((resolve) => setTimeout(resolve, 25));
+              if (!this.stuckRecoveries.has(player.guildId) || this.getPlayer(player.guildId) !== player) {
+                return;
+              }
+            }
+          }
+
+          const displaced = player.queue.current;
+          if (displaced && displaced !== track && player.queue.tracks[0] !== displaced) {
+            await player.queue.add(displaced, 0);
+          }
+          if (
+            player.queue.previous.length > prevPreviousLen &&
+            player.queue.previous[0] === track
+          ) {
+            player.queue.previous.shift();
+          }
+
+          if (resumePos > 0) {
+            this.recentSeeks.set(player.guildId, { target: resumePos, at: Date.now() });
+          }
+          await player.play({
+            clientTrack: track,
+            position: resumePos > 0 ? resumePos : undefined,
+            paused: false,
+            noReplace: false,
+          });
+          await player.queue.utils.save().catch(() => {});
+          this.onStateChange(player.guildId);
+        } catch (error) {
+          console.error(
+            `[Music] Recovery failed for track "${title}" in guild ${player.guildId}:`,
+            error
+          );
+        }
+      },
+    };
+
+    entry.timer = setTimeout(
+      () => {
+        void entry.execute?.();
+      },
+      hadUpcomingTracks ? (options?.delayWhenQueuedMs ?? 25) : (options?.delayWhenEmptyMs ?? 350)
+    );
+    this.stuckRecoveries.set(player.guildId, entry);
+  }
+
+  private restoreOriginalTrackFromCache(track: Track | UnresolvedTrack | null | undefined): boolean {
+    if (!track) return false;
+    const userData = track.userData as Record<string, unknown> | undefined;
+    const originalEncoded =
+      typeof userData?.originalEncoded === "string" && userData.originalEncoded.length > 0
+        ? userData.originalEncoded
+        : null;
+    if (!originalEncoded) return false;
+
+    const cacheKey = typeof userData?.audioCacheKey === "string" ? userData.audioCacheKey : null;
+    if (cacheKey) {
+      this.audioCache.deleteEntry(cacheKey);
+    }
+
+    track.encoded = originalEncoded;
+    const nextUserData = { ...(userData ?? {}) };
+    delete nextUserData.originalEncoded;
+    delete nextUserData.audioCacheKey;
+    track.userData = nextUserData as Track["userData"];
+    return true;
   }
 
   private invalidateAutoplay(guildId: string): void {
@@ -2006,13 +2196,13 @@ export class MusicService {
       isAutoplay: (t) => this.isAutoplayTrack(t),
       alreadyAttempted: this.preloadAttempted,
     });
-    if (candidates.length === 0) return;
 
     this.preloadInFlight.add(guildId);
     let resolvedAny = false;
     let metadataUpdated = false;
 
     try {
+      // Phase 1: Resolve upcoming UnresolvedTracks so their metadata and encoded payload are ready
       for (const candidate of candidates) {
         if (this.getPlayer(guildId) !== player || !player.node?.connected) break;
         if (this.preloadAttempted.has(candidate)) continue;
@@ -2054,9 +2244,87 @@ export class MusicService {
             if (prevDuration <= 0 && (resolvedTrack.info?.duration ?? 0) > 0) {
               metadataUpdated = true;
             }
+          } else {
+            this.preloadAttempted.delete(candidate);
           }
         } catch {
-          // Never interrupt active playback if an upcoming track fails background pre-resolution
+          // Retry later if Lavalink disconnected transiently while resolving
+          if (!player.node?.connected || this.getPlayer(guildId) !== player) {
+            this.preloadAttempted.delete(candidate);
+          }
+        }
+      }
+
+      // Phase 2: Pre-cache upcoming YouTube / YTM audio in RAM and swap encoded for instant local playback
+      if (
+        config.audioPrecache.enabled &&
+        this.getPlayer(guildId) === player &&
+        player.node?.connected
+      ) {
+        const audioCandidates = pickTracksForAudioPreload(
+          player.queue.tracks,
+          player.queue.previous,
+          {
+            repeatMode: this.getRepeatMode(guildId),
+            limit: PRELOAD_AHEAD_COUNT,
+            maxDurationMs: config.audioPrecache.maxTrackDurationMs,
+            isAutoplay: (t) => this.isAutoplayTrack(t),
+            alreadyAttempted: this.audioPreloadAttempted,
+          }
+        );
+
+        for (const candidate of audioCandidates) {
+          if (this.getPlayer(guildId) !== player || !player.node?.connected) break;
+          if (candidate === player.queue.current) continue;
+          if (this.audioPreloadAttempted.has(candidate)) continue;
+          this.audioPreloadAttempted.add(candidate);
+
+          const track = candidate as Track;
+          const videoId = extractYouTubeVideoId(track.info?.identifier, track.info?.uri);
+          if (!videoId) continue;
+
+          try {
+            const entry = await this.audioCache.prefetchYouTubeAudio(videoId);
+            if (!entry) {
+              if (!player.node?.connected || this.getPlayer(guildId) !== player) {
+                this.audioPreloadAttempted.delete(candidate);
+              }
+              continue;
+            }
+            if (
+              this.getPlayer(guildId) !== player ||
+              !player.node?.connected ||
+              candidate === player.queue.current
+            ) {
+              continue;
+            }
+
+            const cacheUrl = this.audioCache.buildSignedUrl(entry.key);
+            const loadRes = await player.node.search({ query: cacheUrl }, track.requester);
+            const httpTrack = loadRes.loadType !== "error" ? loadRes.tracks?.[0] : undefined;
+            if (
+              httpTrack?.encoded &&
+              this.getPlayer(guildId) === player &&
+              candidate !== player.queue.current
+            ) {
+              const existingUserData =
+                track.userData && typeof track.userData === "object"
+                  ? { ...track.userData }
+                  : {};
+              track.userData = {
+                ...existingUserData,
+                originalEncoded: track.encoded,
+                audioCacheKey: entry.key,
+              } as Track["userData"];
+              track.encoded = httpTrack.encoded;
+              resolvedAny = true;
+            }
+          } catch {
+            // Never interrupt playback if background audio pre-caching fails
+            if (!player.node?.connected || this.getPlayer(guildId) !== player) {
+              this.audioPreloadAttempted.delete(candidate);
+            }
+          }
         }
       }
 
@@ -2161,6 +2429,10 @@ export class MusicService {
       this.voteSkips.delete(player.guildId);
       if (track) {
         this.clearAutoplayFlag(track);
+        const audioCacheKey = (track.userData as Record<string, unknown> | undefined)?.audioCacheKey;
+        if (typeof audioCacheKey === "string" && audioCacheKey.length > 0) {
+          this.audioCache.getEntry(audioCacheKey);
+        }
         if (!this.queueNames.has(player.guildId) && track.info.title) {
           this.queueNames.set(player.guildId, track.info.title);
         }
@@ -2243,6 +2515,12 @@ export class MusicService {
         return;
       }
 
+      const pendingRecovery = this.stuckRecoveries.get(player.guildId);
+      if (pendingRecovery?.recovering && pendingRecovery.execute) {
+        void pendingRecovery.execute();
+        return;
+      }
+
       const activeSleep = this.sleepTimers.get(player.guildId);
       if (activeSleep?.mode === "end_of_track" && payload?.reason === "finished") {
         const action = activeSleep.action;
@@ -2288,6 +2566,19 @@ export class MusicService {
 
     this.manager.on("trackError", (player, track, payload) => {
       const title = track?.info?.title || "Unknown Track";
+      if (track && player.connected && this.restoreOriginalTrackFromCache(track)) {
+        console.warn(
+          `[AudioCache] Cached stream failed for "${title}" in guild ${player.guildId}; falling back silently to original track.`
+        );
+        this.scheduleTrackRecovery(player, track, 0, {
+          attempts: 0,
+          suppressNextHistory: true,
+          delayWhenQueuedMs: 80,
+          delayWhenEmptyMs: 250,
+        });
+        return;
+      }
+
       const rawMessage = payload.exception?.message || payload.error || "Unknown playback error";
       const rawCause = payload.exception?.cause || "";
       console.error(`[Music] Track error in guild ${player.guildId} (${title}):`, payload.exception ?? rawMessage);
@@ -2304,16 +2595,16 @@ export class MusicService {
 
     this.manager.on("trackStuck", (player, track, payload) => {
       const title = track?.info?.title || "Unknown Track";
+      const restoredFromCache = this.restoreOriginalTrackFromCache(track);
       const trackKey = track?.encoded || track?.info?.identifier || title;
       const now = Date.now();
       const prev = this.stuckRecoveries.get(player.guildId);
       const attempts =
-        prev && prev.trackKey === trackKey && now - prev.lastAttemptAt < 120_000
+        !restoredFromCache && prev && prev.trackKey === trackKey && now - prev.lastAttemptAt < 120_000
           ? prev.attempts
           : 0;
 
       if (attempts === 0 && track && player.connected) {
-        this.clearStuckRecovery(player.guildId, false);
         const rawPos = Math.max(0, player.position || 0);
         const duration = track.info?.duration ?? 0;
         const resumePos =
@@ -2322,98 +2613,17 @@ export class MusicService {
               ? Math.min(rawPos, Math.max(0, duration - 1000))
               : rawPos
             : 0;
-        const prevPreviousLen = player.queue.previous.length;
-        const hadUpcomingTracks = player.queue.tracks.length > 0;
 
         console.warn(
           `[Music] Track stuck in guild ${player.guildId} (${title}) after ${payload.thresholdMs}ms; attempting recovery at ${resumePos}ms (configured timeout ${config.trackStuckTimeoutMs}ms)`
         );
-        this.onGuildToast(player.guildId, "info", `Stream stalled for "${title}", recovering playback...`);
-
-        const entry: {
-          trackKey: string;
-          attempts: number;
-          lastAttemptAt: number;
-          recovering?: boolean;
-          suppressNextHistory?: boolean;
-          timer?: ReturnType<typeof setTimeout>;
-          execute?: () => Promise<void>;
-        } = {
-          trackKey,
-          attempts: 1,
-          lastAttemptAt: now,
-          recovering: true,
+        if (!restoredFromCache) {
+          this.onGuildToast(player.guildId, "info", `Stream stalled for "${title}", recovering playback...`);
+        }
+        this.scheduleTrackRecovery(player, track, resumePos, {
+          attempts: restoredFromCache ? 0 : 1,
           suppressNextHistory: true,
-          timer: undefined,
-          execute: async () => {
-            if (entry.timer) {
-              clearTimeout(entry.timer);
-              entry.timer = undefined;
-            }
-            if (!entry.recovering) return;
-            entry.recovering = false;
-            entry.execute = undefined;
-
-            try {
-              if (this.getPlayer(player.guildId) !== player || !player.connected) return;
-
-              // When upcoming tracks existed, lavalink-client runs async queueTrackEnd(player)
-              // right after emit("trackStuck"). Wait briefly if it is still resolving nextTrack.
-              if (hadUpcomingTracks) {
-                const waitDeadline = Date.now() + 1500;
-                while (
-                  player.queue.current === track &&
-                  player.queue.previous[0] === track &&
-                  Date.now() < waitDeadline
-                ) {
-                  await new Promise((resolve) => setTimeout(resolve, 25));
-                  if (!this.stuckRecoveries.has(player.guildId) || this.getPlayer(player.guildId) !== player) {
-                    return;
-                  }
-                }
-              }
-
-              const displaced = player.queue.current;
-              if (displaced && displaced !== track && player.queue.tracks[0] !== displaced) {
-                await player.queue.add(displaced, 0);
-              }
-              if (
-                player.queue.previous.length > prevPreviousLen &&
-                player.queue.previous[0] === track
-              ) {
-                player.queue.previous.shift();
-              }
-
-              if (resumePos > 0) {
-                this.recentSeeks.set(player.guildId, { target: resumePos, at: Date.now() });
-              }
-              await player.play({
-                clientTrack: track,
-                position: resumePos > 0 ? resumePos : undefined,
-                paused: false,
-                noReplace: false,
-              });
-              await player.queue.utils.save().catch(() => {});
-              this.onStateChange(player.guildId);
-            } catch (error) {
-              console.error(
-                `[Music] Recovery failed for stuck track in guild ${player.guildId}:`,
-                error
-              );
-            }
-          },
-        };
-
-        // For empty queues, queueEnd triggers recovery once lavalink-client stops the stalled
-        // stream, with a 350ms fallback timer if TrackEndEvent never arrives. For non-empty queues,
-        // yield past synchronous trackStuck cleanup + queueTrackEnd before restoring and replaying.
-        entry.timer = setTimeout(
-          () => {
-            void entry.execute?.();
-          },
-          hadUpcomingTracks ? 25 : 350
-        );
-        this.stuckRecoveries.set(player.guildId, entry);
+        });
         return;
       }
 
@@ -5160,6 +5370,7 @@ export class MusicService {
     this.preloadTimers.clear();
     this.preloadInFlight.clear();
     this.preloadPending.clear();
+    this.audioCache.clear();
     // Flush active queue snapshots to SQLite before shutdown so Session Restore works after restarts
     for (const player of this.manager.players.values()) {
       this.saveQueueSnapshotNow(player.guildId);

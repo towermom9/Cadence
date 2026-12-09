@@ -3,6 +3,9 @@ node_modules
 .gitignore
 data
 web/dist
+dist
+windows/tray/bin
+windows/tray/obj
 lavalink/logs
 lavalink/plugins
 *.sqlite*

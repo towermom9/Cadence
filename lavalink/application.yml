@@ -19,6 +19,9 @@ plugins:
             - TV
             - WEBEMBEDDED
             - TVHTML5_SIMPLY
+        clientOptions:
+            MUSIC:
+                playback: false
         oauth:
             enabled: ${YT_OAUTH_ENABLED:false}
             refreshToken: "${YT_OAUTH_REFRESH_TOKEN:}"
@@ -107,8 +110,8 @@ lavalink:
             channelMix: true
             lowPass: true
         nonAllocatingFrameBuffer: false
-        bufferDurationMs: 400
-        frameBufferDurationMs: 1000
+        bufferDurationMs: 250
+        frameBufferDurationMs: 600
         opusEncodingQuality: 10
         resamplingQuality: LOW
         trackStuckThresholdMs: ${TRACK_STUCK_THRESHOLD_MS:20000}

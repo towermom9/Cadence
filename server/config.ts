@@ -98,6 +98,12 @@ export interface RuntimeConfig {
   botPrefix: string;
   defaultSearchSource: SearchSource;
   trackStuckTimeoutMs: number;
+  audioPrecache: {
+    enabled: boolean;
+    maxMb: number;
+    maxTrackDurationMs: number;
+    internalCallbackUrl: string;
+  };
   lavalink: {
     host: string;
     port: number;
@@ -107,7 +113,7 @@ export interface RuntimeConfig {
   isSecureCookie: boolean;
 }
 
-function buildConfigState(stored: StoredAppConfig | null): Omit<RuntimeConfig, "host" | "port" | "dataDir" | "sessionSecret" | "setupToken" | "lavalink"> {
+function buildConfigState(stored: StoredAppConfig | null): Omit<RuntimeConfig, "host" | "port" | "dataDir" | "sessionSecret" | "setupToken" | "audioPrecache" | "lavalink"> {
   const useStored = Boolean(stored?.setupCompleted);
 
   const discordToken =
@@ -165,14 +171,37 @@ function buildConfigState(stored: StoredAppConfig | null): Omit<RuntimeConfig, "
   };
 }
 
+const lavalinkHost = process.env.LAVALINK_HOST?.trim() || "localhost";
+const isLocalLavalinkHost =
+  lavalinkHost.toLowerCase() === "localhost" ||
+  lavalinkHost === "127.0.0.1" ||
+  lavalinkHost === "::1";
+const envInternalCallbackUrl = process.env.INTERNAL_CALLBACK_URL?.trim().replace(/\/+$/, "") || "";
+const precacheMaxMb = Math.max(
+  16,
+  Math.min(512, parsePositiveInt(process.env.AUDIO_PRECACHE_MAX_MB, 64))
+);
+const precacheMaxMinutes = Math.max(
+  1,
+  Math.min(60, parsePositiveInt(process.env.AUDIO_PRECACHE_MAX_MINUTES, 15))
+);
+
 export const config: RuntimeConfig = {
   host,
   port,
   dataDir,
   sessionSecret: resolveSessionSecret(dataDir),
   setupToken: envSetupToken,
+  audioPrecache: {
+    enabled: parseBoolean(process.env.AUDIO_PRECACHE_ENABLED, true),
+    maxMb: precacheMaxMb,
+    maxTrackDurationMs: precacheMaxMinutes * 60_000,
+    internalCallbackUrl:
+      envInternalCallbackUrl ||
+      (isLocalLavalinkHost ? `http://127.0.0.1:${port}` : `http://cadence:${port}`),
+  },
   lavalink: {
-    host: process.env.LAVALINK_HOST?.trim() || "localhost",
+    host: lavalinkHost,
     port: parsePositiveInt(process.env.LAVALINK_PORT, 2333),
     password: process.env.LAVALINK_PASSWORD?.trim() || "youshallnotpass",
     secure: parseBoolean(process.env.LAVALINK_SECURE, false),

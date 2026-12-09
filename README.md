@@ -43,7 +43,7 @@ A free and open-source Discord music bot and real-time web dashboard inspired by
 - `Unified Single-Process Architecture` running the Discord bot (`discord.js`), HTTP/OAuth2 + WebSocket server (`Hono` on `Bun`), React 19 web dashboard, and `bun:sqlite` storage in one lightweight container - no MongoDB or IPC bridge required.
 - `Pre-Bundled Self-Contained Lavalink Image` that automatically resolves and bundles the latest `youtube-plugin` (beta/snapshot), `LavaSrc`, and `LavaLyrics` JARs from `maven.lavalink.dev` for ~7-second cold starts and zero host config file mounts.
 - `YouTube Music Inspired Web Dashboard` with real-time 60fps progress interpolation, instant logarithmic volume curve (`x^1.6`), live Up Next / Lyrics / Related tabs, right-click context menus, and mobile PWA bottom-bar navigation.
-- `True Timeline Queue with Full Drag & Drop` supporting past history, the active track, and upcoming queue items - drag the currently playing song anywhere in the timeline without interrupting playback, keep manual queue tracks strictly separated from Autoplay suggestions, and enjoy seamless transitions via background **next-track pre-resolution** (`preloadNextTracks`).
+- `True Timeline Queue with Full Drag & Drop` supporting past history, the active track, and upcoming queue items - drag the currently playing song anywhere in the timeline without interrupting playback, keep manual queue tracks strictly separated from Autoplay suggestions, and enjoy near-instant transitions via background **next-track pre-resolution** and **signed in-memory audio pre-caching**.
 - `Smart Autoplay with 7 Moods` (`All`, `Familiar`, `Discover`, `Popular`, `Deep Cuts`, `Chill`, `Upbeat`) powered by listener history, liked tracks, and YouTube Music radio mixes, with customizable click behavior (`Play now`, `Play next`, or `Add to end`).
 - `Synced ELRC & LRC Lyrics` via LavaLyrics and LRCLIB with word-tag stripping, click-any-line-to-seek, and smooth auto-scroll that automatically pauses when you scroll manually.
 - `Dynamic Theme Accents, Custom Colors & AMOLED Mode` with 9 preset accents, custom hex color swatches with live WCAG contrast validation, true `#000000` AMOLED surfaces, and artwork Ambience glow.
@@ -67,7 +67,7 @@ A free and open-source Discord music bot and real-time web dashboard inspired by
 - **Power-User Controls**:
   - Click artwork to Play/Pause with optional ±5s-30s floating seek buttons.
   - Server-level **Empty VC Automation** (under **Settings -> Server**): auto-pause when voice channel becomes empty with a configurable `0s-5m` continuation delay, auto-resume on join, optional extended auto-disconnect (`Off` / `5m-2h`), deafened listener filtering, and configurable **Max Play History** auto-pruning (`0` = Unlimited).
-  - **Stuck-Track Recovery Timeout** (`5s-60s`, default `20s`) under **Settings -> System** paired with tuned Lavalink audio buffers (`400ms` / `1000ms`) and automatic stalled-stream recovery.
+  - **Stuck-Track Recovery Timeout** (`5s-60s`, default `20s`) under **Settings -> System** paired with tuned Lavalink audio buffers (`250ms` / `600ms`) and automatic stalled-stream recovery.
   - Paginated play history with grouped playlist entries and automatic queue-loop deduplication.
   - Smooth throttled volume sliders paired with inline typeable numeric inputs on **every** slider (`<NumericSlider />`, PlayerBar, and Mobile Now Playing).
   - Keyboard shortcuts modal (`?` or `Shift + /`) with Vim-style navigation (`g h`, `g e`, `g l`, `g ,`) and media keys.
@@ -138,6 +138,9 @@ services:
       - LAVALINK_PASSWORD=${LAVALINK_PASSWORD:-youshallnotpass}
       - DATA_DIR=/app/data
       - DASHBOARD_URL=${DASHBOARD_URL:-http://localhost:8686}
+      - INTERNAL_CALLBACK_URL=${INTERNAL_CALLBACK_URL:-http://cadence:8000}
+      - AUDIO_PRECACHE_ENABLED=${AUDIO_PRECACHE_ENABLED:-true}
+      - AUDIO_PRECACHE_MAX_MB=${AUDIO_PRECACHE_MAX_MB:-64}
     ports:
       - "${CADENCE_PORT:-8686}:8000"
     volumes:
@@ -214,6 +217,14 @@ docker compose up -d --build
 
 Then open **[http://localhost:8686](http://localhost:8686)** (or your configured `DASHBOARD_URL`) to complete the 4-step **Web Onboarding Wizard**.
 
+### Option 3: Windows Portable Edition (.zip)
+Run Cadence natively on Windows without Docker, WSL, or manual runtime setup:
+
+1. Download and extract `Cadence-v<version>-windows-portable.zip` from [GitHub Releases](https://github.com/towermom9/Cadence/releases) (or build locally with `bun run scripts/build-windows-portable.ts`).
+2. Double-click **`Cadence.exe`** to launch the native Windows System Tray icon and open the **Cadence Manager Dashboard** at **[http://127.0.0.1:8787](http://127.0.0.1:8787)**.
+3. If Java 17+ is not installed, click **Install Portable Java 21** inside the Manager Dashboard to download an isolated Temurin 21 JRE into `./jre/`.
+4. Toggle **Start with Windows** (per-user HKCU Autostart, no UAC prompt required), monitor live redacted logs, back up `data/cadence.sqlite`, and open the web app at `http://localhost:8000`.
+
 <details>
   <summary><strong>Discord Developer Portal Setup Checklist</strong></summary>
 
@@ -246,6 +257,10 @@ Copy [.env.example](./.env.example) to `.env` if you want to pre-configure crede
 | `DISCORD_CLIENT_SECRET` | *(empty)* | Discord OAuth2 Application Client Secret |
 | `OWNER_USER_ID` | *(empty)* | Optional Discord User ID override for Bot Owner tier |
 | `TRACK_STUCK_THRESHOLD_MS` | `20000` | Stuck-track recovery threshold in ms (`5000-60000`, shared with Lavalink) |
+| `AUDIO_PRECACHE_ENABLED` | `true` | Enable signed in-memory next-track audio pre-caching for near-instant song transitions |
+| `AUDIO_PRECACHE_MAX_MB` | `64` | Maximum memory budget in MB (`16-512`) for pre-cached upcoming audio tracks |
+| `AUDIO_PRECACHE_MAX_MINUTES` | `15` | Maximum duration in minutes (`1-60`) eligible for next-track audio pre-caching |
+| `INTERNAL_CALLBACK_URL` | *(auto)* | Internal URL Lavalink uses to fetch pre-cached tracks (`http://127.0.0.1:${PORT}` locally, `http://cadence:${PORT}` in Docker) |
 | `YT_OAUTH_ENABLED` | `false` | Enable YouTube OAuth2 refresh token in Lavalink |
 | `YT_OAUTH_REFRESH_TOKEN` | *(empty)* | YouTube OAuth2 refresh token |
 | `YT_CIPHER_PASSWORD` | *(empty)* | Optional password for `yt-cipher` remote cipher server |
