@@ -4,6 +4,7 @@ import { Trash2 } from "lucide-react";
 interface Props {
   swipeEnabled: boolean;
   longPressMs?: number;
+  resetKey?: string | number;
   onSwipeRemove?: () => void;
   onLongPress?: (x: number, y: number) => void;
   children: ReactNode;
@@ -13,6 +14,7 @@ interface Props {
 export function SwipeableQueueRow({
   swipeEnabled,
   longPressMs = 450,
+  resetKey,
   onSwipeRemove,
   onLongPress,
   children,
@@ -82,6 +84,17 @@ export function SwipeableQueueRow({
       trashRight.style.opacity = dx <= -32 ? "1" : "0";
     }
   };
+
+  useEffect(() => {
+    clearTimers();
+    if (resetTimerRef.current) {
+      clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
+    removingRef.current = false;
+    modeRef.current = "idle";
+    applySwipeVisual(0, false);
+  }, [resetKey]);
 
   useEffect(() => {
     return () => {

@@ -34,7 +34,7 @@ import { useGlobalLongPress } from "./hooks/useGlobalLongPress";
 import { I18nProvider, useI18n } from "./i18n";
 import {
   computeBackDepth,
-  pushViewHistory,
+  reconcilePopState,
   resolveBackAction,
   type BackStackSnapshot,
   type MobileSheetState,
@@ -139,6 +139,35 @@ interface MeResponse {
   preferences?: UserPreferencesDTO;
 }
 
+interface NavRouteEntry {
+  view: MainView;
+  playlistId: string | null;
+  artist: string;
+  artistTrack: TrackDTO | null;
+  artistBrowseId: string | null;
+}
+
+interface NavState {
+  current: NavRouteEntry;
+  history: NavRouteEntry[];
+}
+
+const INITIAL_NAV_STATE: NavState = {
+  current: {
+    view: "home",
+    playlistId: null,
+    artist: "",
+    artistTrack: null,
+    artistBrowseId: null,
+  },
+  history: [],
+};
+
+function appendNavHistory(history: NavRouteEntry[], entry: NavRouteEntry): NavRouteEntry[] {
+  const appended = [...history, entry];
+  return appended.length > 20 ? appended.slice(appended.length - 20) : appended;
+}
+
 export function App() {
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<UserProfileDTO | null>(null);
@@ -148,14 +177,17 @@ export function App() {
   const [guilds, setGuilds] = useState<GuildSummaryDTO[]>([]);
   const [initialPreferences, setInitialPreferences] = useState<UserPreferencesDTO | null>(null);
 
-  const [activeView, setActiveView] = useState<MainView>("home");
-  const [viewHistory, setViewHistory] = useState<MainView[]>([]);
-  const prevViewRef = useRef<MainView>("home");
+  const [navState, setNavState] = useState<NavState>(INITIAL_NAV_STATE);
+  const activeView = navState.current.view;
+  const selectedPlaylistId = navState.current.playlistId;
+  const selectedArtist = navState.current.artist;
+  const selectedArtistTrack = navState.current.artistTrack;
+  const selectedArtistBrowseId = navState.current.artistBrowseId;
+  const viewHistory = useMemo(
+    () => navState.history.map((entry) => entry.view),
+    [navState.history]
+  );
   const [libraryTab, setLibraryTab] = useState<"playlists" | "community" | "wrapped" | "history">("playlists");
-  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
-  const [selectedArtist, setSelectedArtist] = useState("");
-  const [selectedArtistTrack, setSelectedArtistTrack] = useState<TrackDTO | null>(null);
-  const [selectedArtistBrowseId, setSelectedArtistBrowseId] = useState<string | null>(null);
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [mobileSheetState, setMobileSheetState] = useState<MobileSheetState>("collapsed");
   const [nowPlayingMounted, setNowPlayingMounted] = useState(false);
@@ -178,6 +210,8 @@ export function App() {
     }
 
     setMobileSheetState("collapsed");
+    setLyricsSubjectTrack(null);
+    setRelatedSubjectTrack(null);
     setNowPlayingVisible(false);
     const timer = setTimeout(() => {
       setNowPlayingMounted(false);
@@ -232,23 +266,69 @@ export function App() {
   useGlobalLongPress(socket.preferences.longPressMs, Boolean(user));
 
   // Refresh /api/me automatically after a server restart / WS reconnect or when the bot finishes booting
+  const hasConnectedOnceRef = useRef(false);
   const prevSocketConnectedRef = useRef(false);
+  const retriedMissingMutualRef = useRef(false);
   const lastGuildRefreshRef = useRef(0);
+  const deferredGuildRefreshRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
+    if (!user) {
+      hasConnectedOnceRef.current = false;
+      prevSocketConnectedRef.current = false;
+      retriedMissingMutualRef.current = false;
+      if (deferredGuildRefreshRef.current) {
+        clearTimeout(deferredGuildRefreshRef.current);
+        deferredGuildRefreshRef.current = null;
+      }
+      return;
+    }
+
     const wasConnected = prevSocketConnectedRef.current;
     prevSocketConnectedRef.current = socket.connected;
-    if (!user || !socket.connected) return;
+    if (!socket.connected) return;
+
+    const isRealReconnect = hasConnectedOnceRef.current && !wasConnected;
+    hasConnectedOnceRef.current = true;
+
+    const hasMutual = guilds.some((g) => g.botPresent);
+    if (hasMutual || !socket.meta?.botReady) {
+      retriedMissingMutualRef.current = false;
+    }
+    const missingMutual = Boolean(socket.meta?.botReady) && !hasMutual;
+    const shouldRefreshForMissing = missingMutual && !retriedMissingMutualRef.current;
+
+    if (!isRealReconnect && !shouldRefreshForMissing) return;
+    if (shouldRefreshForMissing) {
+      retriedMissingMutualRef.current = true;
+    }
 
     const now = Date.now();
-    const reconnected = !wasConnected;
-    const missingMutual =
-      Boolean(socket.meta?.botReady) && !guilds.some((g) => g.botPresent);
-
-    if ((reconnected || missingMutual) && now - lastGuildRefreshRef.current > 4000) {
+    const elapsed = now - lastGuildRefreshRef.current;
+    if (elapsed > 4000) {
+      if (deferredGuildRefreshRef.current) {
+        clearTimeout(deferredGuildRefreshRef.current);
+        deferredGuildRefreshRef.current = null;
+      }
       lastGuildRefreshRef.current = now;
       void loadSession();
+    } else if (!deferredGuildRefreshRef.current) {
+      deferredGuildRefreshRef.current = setTimeout(() => {
+        deferredGuildRefreshRef.current = null;
+        lastGuildRefreshRef.current = Date.now();
+        void loadSession();
+      }, 4000 - elapsed + 20);
     }
   }, [guilds, loadSession, socket.connected, socket.meta?.botReady, user]);
+
+  useEffect(() => {
+    return () => {
+      if (deferredGuildRefreshRef.current) {
+        clearTimeout(deferredGuildRefreshRef.current);
+        deferredGuildRefreshRef.current = null;
+      }
+    };
+  }, []);
 
   // Auto-select saved/mutual guild with the bot if server didn't preselect one
   useEffect(() => {
@@ -265,20 +345,37 @@ export function App() {
   const navigateTo = useCallback((view: MainView) => {
     setNowPlayingOpen(false);
     setMobileSheetState("collapsed");
-    setActiveView((current) => {
-      if (view !== "artist") {
-        prevViewRef.current = view;
+    setNavState((prev) => {
+      if (view === "home") {
+        if (prev.current.view === "home" && prev.history.length === 0) return prev;
+        return {
+          current: { ...prev.current, view: "home" },
+          history: [],
+        };
       }
-      setViewHistory((hist) => pushViewHistory(hist, current, view));
-      return view;
+      if (prev.current.view === view) {
+        return prev;
+      }
+      return {
+        current: { ...prev.current, view },
+        history: appendNavHistory(prev.history, prev.current),
+      };
     });
   }, []);
 
   const goBackView = useCallback(() => {
-    setViewHistory((hist) => {
-      const target = hist[hist.length - 1] ?? "home";
-      setActiveView(target);
-      return hist.slice(0, -1);
+    setNavState((prev) => {
+      const target = prev.history[prev.history.length - 1];
+      if (!target) {
+        return {
+          current: { ...prev.current, view: "home" },
+          history: [],
+        };
+      }
+      return {
+        current: target,
+        history: prev.history.slice(0, -1),
+      };
     });
   }, []);
 
@@ -382,18 +479,32 @@ export function App() {
     (artistName: string, seedTrack?: TrackDTO | null, browseId?: string | null) => {
       const clean = artistName.trim();
       if (!clean) return;
-      if (activeView !== "artist") {
-        prevViewRef.current = activeView;
-      }
-      setViewHistory((hist) => pushViewHistory(hist, activeView, "artist"));
-      setSelectedArtist(clean);
-      setSelectedArtistTrack(seedTrack ?? null);
-      setSelectedArtistBrowseId(browseId ?? null);
       setNowPlayingOpen(false);
       setMobileSheetState("collapsed");
-      setActiveView("artist");
+      setNavState((prev) => {
+        const nextBrowseId = browseId ?? null;
+        const nextSeed = seedTrack ?? null;
+        if (
+          prev.current.view === "artist" &&
+          prev.current.artist.toLowerCase() === clean.toLowerCase() &&
+          (prev.current.artistBrowseId ?? null) === nextBrowseId &&
+          (prev.current.artistTrack?.identifier ?? null) === (nextSeed?.identifier ?? null)
+        ) {
+          return prev;
+        }
+        return {
+          current: {
+            ...prev.current,
+            view: "artist",
+            artist: clean,
+            artistTrack: nextSeed,
+            artistBrowseId: nextBrowseId,
+          },
+          history: appendNavHistory(prev.history, prev.current),
+        };
+      });
     },
-    [activeView]
+    []
   );
 
   const handleOpenSaveModal = useCallback((tracks: TrackDTO[]) => {
@@ -480,13 +591,19 @@ export function App() {
     setShortcutsOpen(true);
   }, []);
 
-  const handleSelectPlaylist = useCallback(
-    (id: string) => {
-      setSelectedPlaylistId(id);
-      navigateTo("playlist");
-    },
-    [navigateTo]
-  );
+  const handleSelectPlaylist = useCallback((id: string) => {
+    setNowPlayingOpen(false);
+    setMobileSheetState("collapsed");
+    setNavState((prev) => {
+      if (prev.current.view === "playlist" && prev.current.playlistId === id) {
+        return prev;
+      }
+      return {
+        current: { ...prev.current, view: "playlist", playlistId: id },
+        history: appendNavHistory(prev.history, prev.current),
+      };
+    });
+  }, []);
 
   const handlePlayPlaylistDefault = useCallback(
     (id: string) => {
@@ -553,15 +670,17 @@ export function App() {
   const backSnapshotRef = useRef<BackStackSnapshot>(backSnapshot);
   backSnapshotRef.current = backSnapshot;
   const targetDepth = computeBackDepth(backSnapshot);
+  const targetDepthRef = useRef(targetDepth);
+  targetDepthRef.current = targetDepth;
   const historyDepthRef = useRef(0);
-  const suppressPopDepthRef = useRef<number | null>(null);
+  const suppressCountRef = useRef(0);
   const historyInitRef = useRef(false);
 
   useEffect(() => {
     if (!user) {
       historyInitRef.current = false;
       historyDepthRef.current = 0;
-      suppressPopDepthRef.current = null;
+      suppressCountRef.current = 0;
       return;
     }
     if (!historyInitRef.current) {
@@ -581,7 +700,7 @@ export function App() {
       historyDepthRef.current = targetDepth;
     } else if (targetDepth < currentDepth) {
       const delta = targetDepth - currentDepth;
-      suppressPopDepthRef.current = targetDepth;
+      suppressCountRef.current += 1;
       historyDepthRef.current = targetDepth;
       window.history.go(delta);
     }
@@ -596,16 +715,30 @@ export function App() {
           ? Math.max(0, Math.round(rawState.cadenceDepth))
           : 0;
 
-      if (suppressPopDepthRef.current !== null && poppedDepth === suppressPopDepthRef.current) {
-        suppressPopDepthRef.current = null;
+      const reconciled = reconcilePopState({
+        poppedDepth,
+        historyDepth: historyDepthRef.current,
+        targetDepth: targetDepthRef.current,
+        suppressCount: suppressCountRef.current,
+      });
+      suppressCountRef.current = reconciled.nextSuppressCount;
+      historyDepthRef.current = reconciled.nextHistoryDepth;
+
+      if (reconciled.pushToDepth !== null) {
+        for (let d = poppedDepth + 1; d <= reconciled.pushToDepth; d++) {
+          window.history.pushState({ cadenceDepth: d }, "");
+        }
         return;
       }
-      suppressPopDepthRef.current = null;
+      if (reconciled.goDelta !== null) {
+        window.history.go(reconciled.goDelta);
+        return;
+      }
 
-      if (poppedDepth < historyDepthRef.current) {
-        let steps = historyDepthRef.current - poppedDepth;
-        historyDepthRef.current = poppedDepth;
+      if (reconciled.unwindSteps > 0) {
+        let steps = reconciled.unwindSteps;
         const working: BackStackSnapshot = { ...backSnapshotRef.current };
+        let popViewCount = 0;
 
         while (steps > 0) {
           steps -= 1;
@@ -643,15 +776,35 @@ export function App() {
               working.mobileSheetState = "collapsed";
               break;
             case "pop_view": {
+              popViewCount += 1;
               const target = working.viewHistory[working.viewHistory.length - 1] ?? "home";
               const nextHist = working.viewHistory.slice(0, -1);
-              setActiveView(target);
-              setViewHistory(nextHist);
               working.activeView = target;
               working.viewHistory = nextHist;
               break;
             }
           }
+        }
+
+        if (popViewCount > 0) {
+          setNavState((prev) => {
+            let next = prev;
+            for (let i = 0; i < popViewCount; i++) {
+              const last = next.history[next.history.length - 1];
+              if (!last) {
+                next = {
+                  current: { ...next.current, view: "home" },
+                  history: [],
+                };
+              } else {
+                next = {
+                  current: last,
+                  history: next.history.slice(0, -1),
+                };
+              }
+            }
+            return next;
+          });
         }
       }
     };
@@ -978,8 +1131,12 @@ export function App() {
             onClose={() => setSaveModalTracks(null)}
             onSaveToPlaylist={socket.addTracksToPlaylist}
             onCreatePlaylistWithTracks={socket.createPlaylistWithTracks}
-            onSaveToCommunityPlaylist={socket.addTracksToCommunityPlaylist}
-            onCreateCommunityPlaylistWithTracks={socket.createCommunityPlaylist}
+            onSaveToCommunityPlaylist={
+              socket.selectedGuildId ? socket.addTracksToCommunityPlaylist : undefined
+            }
+            onCreateCommunityPlaylistWithTracks={
+              socket.selectedGuildId ? socket.createCommunityPlaylist : undefined
+            }
           />
         </Suspense>
       )}
@@ -1093,10 +1250,7 @@ export function App() {
                     onEnqueue={handleEnqueue}
                     onTogglePinTrack={socket.togglePinTrack}
                     onReorderPinnedTracks={socket.reorderPinnedTracks}
-                    onSelectPlaylist={(id) => {
-                      setSelectedPlaylistId(id);
-                      navigateTo("playlist");
-                    }}
+                    onSelectPlaylist={handleSelectPlaylist}
                     onPlayPlaylist={(id) => handlePlayPlaylist(id, false)}
                     onTogglePinPlaylist={socket.togglePinPlaylist}
                     onCreatePlaylistWithTracks={socket.createPlaylistWithTracks}
@@ -1141,15 +1295,14 @@ export function App() {
                     loadingMoreHistory={socket.loadingMoreHistory}
                     initialTab={libraryTab}
                     onCreatePlaylist={socket.createPlaylist}
-                    onCreateCommunityPlaylist={socket.createCommunityPlaylist}
+                    onCreateCommunityPlaylist={
+                      socket.selectedGuildId ? socket.createCommunityPlaylist : undefined
+                    }
                     onImportPlaylist={socket.importPlaylist}
                     onSetPlaylistSort={socket.setPlaylistSort}
                     onReorderPlaylists={socket.reorderPlaylists}
                     onTogglePinPlaylist={socket.togglePinPlaylist}
-                    onSelectPlaylist={(id) => {
-                      setSelectedPlaylistId(id);
-                      navigateTo("playlist");
-                    }}
+                    onSelectPlaylist={handleSelectPlaylist}
                     onPlayPlaylist={(id) => handlePlayPlaylist(id, false)}
                     onPlayCommunityPlaylist={(id) => handlePlayPlaylist(id, false)}
                     onEnqueue={handleEnqueue}

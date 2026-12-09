@@ -37,3 +37,15 @@ export function shouldIgnoreLongPressTarget(
   }
   return Boolean(target.closest(LONG_PRESS_IGNORE_SELECTOR));
 }
+
+export const LONG_PRESS_CLICK_EXEMPT_SELECTOR =
+  "[data-context-menu='true'], [data-context-menu-backdrop='true']";
+
+export function shouldBypassLongPressClickSuppression(
+  target: { closest?: (selector: string) => unknown } | null | undefined
+): boolean {
+  if (!target || typeof target.closest !== "function") {
+    return false;
+  }
+  return Boolean(target.closest(LONG_PRESS_CLICK_EXEMPT_SELECTOR));
+}

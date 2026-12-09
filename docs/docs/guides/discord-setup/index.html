@@ -85,8 +85,9 @@
           <li>Copy your <strong>Client ID</strong> and <strong>Client Secret</strong>.</li>
           <li>Under <strong>Redirects</strong>, add your exact callback URL:
             <ul>
-              <li>Local dev: <code>http://localhost:8000/api/auth/callback</code></li>
-              <li>Docker / custom domain: <code>https://your-domain.example/api/auth/callback</code></li>
+              <li>Local dev (<code>bun run dev</code>): <code>http://localhost:8000/api/auth/callback</code></li>
+              <li>Docker Compose: <code>http://localhost:8686/api/auth/callback</code></li>
+              <li>Custom domain: <code>https://your-domain.example/api/auth/callback</code></li>
             </ul>
           </li>
         </ol>

@@ -64,7 +64,8 @@ interface Props {
   onLoadSettings: (guildId: string) => void;
   onSaveSettings: (
     patch: Partial<Omit<GuildSettingsDTO, "guildId" | "roles">>,
-    silent?: boolean
+    silent?: boolean,
+    guildIdOverride?: string
   ) => void;
 }
 
@@ -172,10 +173,12 @@ function ThemeSwitch({
   checked,
   onChange,
   label,
+  disabled = false,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
   label: string;
+  disabled?: boolean;
 }) {
   return (
     <button
@@ -183,9 +186,14 @@ function ThemeSwitch({
       role="switch"
       aria-checked={checked}
       aria-label={label}
-      onClick={() => onChange(!checked)}
+      disabled={disabled}
+      aria-disabled={disabled || undefined}
+      onClick={() => {
+        if (disabled) return;
+        onChange(!checked);
+      }}
       style={checked ? { backgroundColor: "var(--cadence-accent)" } : undefined}
-      className={`relative inline-flex h-6 w-10 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+      className={`relative inline-flex h-6 w-10 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
         checked ? "" : "bg-zinc-700"
       }`}
     >
@@ -384,7 +392,12 @@ export function SettingsView({
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">("idle");
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savedStatusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingPatchRef = useRef<Partial<Omit<GuildSettingsDTO, "guildId" | "roles">> | null>(null);
+  const pendingPatchRef = useRef<{
+    guildId: string;
+    patch: Partial<Omit<GuildSettingsDTO, "guildId" | "roles">>;
+  } | null>(null);
+  const onSaveSettingsRef = useRef(onSaveSettings);
+  onSaveSettingsRef.current = onSaveSettings;
 
   // Reset tab if permissions change (e.g. switched to a server where user is not admin/owner)
   useEffect(() => {
@@ -657,6 +670,11 @@ export function SettingsView({
     setSaveStatus("idle");
     return () => {
       clearAutoSaveTimers();
+      const pending = pendingPatchRef.current;
+      pendingPatchRef.current = null;
+      if (pending) {
+        onSaveSettingsRef.current(pending.patch, true, pending.guildId);
+      }
     };
   }, [guildId, clearAutoSaveTimers]);
 
@@ -677,18 +695,20 @@ export function SettingsView({
       options?: { debounce?: boolean }
     ) => {
       if (!guildId) return;
+      const existing =
+        pendingPatchRef.current?.guildId === guildId ? pendingPatchRef.current.patch : {};
       if (options?.debounce) {
-        pendingPatchRef.current = { ...(pendingPatchRef.current ?? {}), ...patch };
+        pendingPatchRef.current = { guildId, patch: { ...existing, ...patch } };
         setSaveStatus("saving");
         if (autoSaveTimerRef.current) {
           clearTimeout(autoSaveTimerRef.current);
         }
         autoSaveTimerRef.current = setTimeout(() => {
           autoSaveTimerRef.current = null;
-          const merged = pendingPatchRef.current;
+          const pending = pendingPatchRef.current;
           pendingPatchRef.current = null;
-          if (merged) {
-            onSaveSettings(merged, true);
+          if (pending) {
+            onSaveSettingsRef.current(pending.patch, true, pending.guildId);
             markSaved();
           }
         }, 350);
@@ -699,12 +719,12 @@ export function SettingsView({
         clearTimeout(autoSaveTimerRef.current);
         autoSaveTimerRef.current = null;
       }
-      const merged = { ...(pendingPatchRef.current ?? {}), ...patch };
+      const merged = { ...existing, ...patch };
       pendingPatchRef.current = null;
-      onSaveSettings(merged, true);
+      onSaveSettingsRef.current(merged, true, guildId);
       markSaved();
     },
-    [guildId, markSaved, onSaveSettings]
+    [guildId, markSaved]
   );
 
   const toggleAccessRole = (roleId: string) => {
@@ -2701,16 +2721,15 @@ export function SettingsView({
                         </p>
                       </div>
                     </div>
-                    <div className={invitesSaving || !isBotOwner ? "pointer-events-none opacity-50" : ""}>
-                      <ThemeSwitch
-                        checked={ownerOnlyInvites}
-                        onChange={(next) => {
-                          if (!isBotOwner || invitesSaving) return;
-                          void handleToggleOwnerOnlyInvites(next);
-                        }}
-                        label="Restrict inviting Cadence to other Discord servers to Bot Owner only"
-                      />
-                    </div>
+                    <ThemeSwitch
+                      checked={ownerOnlyInvites}
+                      disabled={!isBotOwner || invitesSaving}
+                      onChange={(next) => {
+                        if (!isBotOwner || invitesSaving) return;
+                        void handleToggleOwnerOnlyInvites(next);
+                      }}
+                      label="Restrict inviting Cadence to other Discord servers to Bot Owner only"
+                    />
                   </div>
 
                   <p className="text-[11px] text-zinc-500">

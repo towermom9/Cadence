@@ -76,12 +76,15 @@ describe("server/db (isolated SQLite)", () => {
     expect(page2[1].playlistName).toBe("Roadtrip Mix");
   });
 
-  test("updates stored dashboard domain cleanly", () => {
+  test("updates stored dashboard domain without flipping setupCompleted or snapshotting secrets", () => {
     const updated = db.updateDashboardUrl("https://cadence.example.com/");
     expect(updated.dashboardUrl).toBe("https://cadence.example.com");
-    expect(updated.setupCompleted).toBe(true);
+    expect(updated.setupCompleted).toBe(false);
+    expect(updated.discordToken).toBe("");
+    expect(updated.discordClientSecret).toBe("");
     const loaded = db.getAppConfig();
     expect(loaded?.dashboardUrl).toBe("https://cadence.example.com");
+    expect(loaded?.setupCompleted).toBe(false);
   });
 
   test("prunes oldest play history rows when maxHistory is enforced and stores stuck timeout", () => {
@@ -443,5 +446,26 @@ describe("server/db (isolated SQLite)", () => {
     expect(db.getOwnerOnlyInvites()).toBe(true);
     db.updateOwnerOnlyInvites(false);
     expect(db.getOwnerOnlyInvites()).toBe(false);
+  });
+
+  test("preserves explicit UTC guild timezone even when systemTimezone is non-UTC and deduplicates monthly Wrapped DMs", () => {
+    db.updateSystemTimezone("Asia/Tokyo");
+
+    // New guild without explicit timezone inherits systemTimezone
+    expect(db.getGuildSettings("guild-tz-inherit").timezone).toBe("Asia/Tokyo");
+
+    // Guild explicitly set to UTC keeps UTC across cache clears
+    const utcSaved = db.updateGuildSettings("guild-tz-utc", { timezone: "UTC" });
+    expect(utcSaved.timezone).toBe("UTC");
+    db.updateSystemTimezone("America/New_York"); // also clears guildSettingsCache
+    expect(db.getGuildSettings("guild-tz-utc").timezone).toBe("UTC");
+    expect(db.getGuildSettings("guild-tz-inherit").timezone).toBe("America/New_York");
+
+    // Monthly Wrapped DM opt-in deduplication
+    db.updateUserPreferences("dm-user-1", { monthlyWrappedDm: true });
+    expect(db.getPendingMonthlyWrappedDmUsers("2026-11")).toContain("dm-user-1");
+    db.markUserWrappedDmSent("dm-user-1", "2026-11");
+    expect(db.getPendingMonthlyWrappedDmUsers("2026-11")).not.toContain("dm-user-1");
+    expect(db.getPendingMonthlyWrappedDmUsers("2026-12")).toContain("dm-user-1");
   });
 });

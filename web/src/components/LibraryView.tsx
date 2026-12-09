@@ -585,12 +585,28 @@ export function LibraryView({
             <span className="inline-flex items-center gap-2">
               <Users className="h-4 w-4 text-zinc-400" />
               <span>
-                Shared playlists for <strong className="text-white">{guildName || "this server"}</strong> - everyone in this server can contribute songs and see who added each track.
+                {guildId ? (
+                  <>
+                    Shared playlists for{" "}
+                    <strong className="text-white">{guildName || "this server"}</strong> - everyone
+                    in this server can contribute songs and see who added each track.
+                  </>
+                ) : (
+                  "Select a Discord server in the top right to view or create Community playlists."
+                )}
               </span>
             </span>
           </div>
 
-          {communityPlaylists.length === 0 ? (
+          {!guildId ? (
+            <div className="rounded-xl border border-dashed border-white/10 bg-[#121212] p-12 text-center">
+              <Users className="mx-auto h-10 w-10 text-zinc-600" />
+              <p className="mt-3 text-sm font-medium text-white">No server selected</p>
+              <p className="mt-1 text-xs text-zinc-400">
+                Choose a Discord server from the server menu in the top bar to browse and create shared playlists.
+              </p>
+            </div>
+          ) : communityPlaylists.length === 0 ? (
             <div className="rounded-xl border border-dashed border-white/10 bg-[#121212] p-12 text-center">
               <Users className="mx-auto h-10 w-10 text-zinc-600" />
               <p className="mt-3 text-sm font-medium text-white">No community playlists yet</p>

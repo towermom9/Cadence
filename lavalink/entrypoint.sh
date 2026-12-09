@@ -3,18 +3,6 @@ set -e
 
 mkdir -p /opt/Lavalink/plugins /opt/Lavalink/logs
 
-# Seed pre-bundled plugin JARs into /opt/Lavalink/plugins (handles fresh bind-mounts too)
-if [ -d /opt/Lavalink/bundled-plugins ]; then
-  for jar in /opt/Lavalink/bundled-plugins/*.jar; do
-    if [ -f "$jar" ]; then
-      base=$(basename "$jar")
-      if [ ! -f "/opt/Lavalink/plugins/$base" ]; then
-        cp -f "$jar" "/opt/Lavalink/plugins/$base" 2>/dev/null || true
-      fi
-    fi
-  done
-fi
-
 if [ -f /opt/Lavalink/plugin-defaults.env ]; then
   # shellcheck disable=SC1091
   . /opt/Lavalink/plugin-defaults.env
@@ -51,6 +39,29 @@ if [ -z "$LAVALYRICS_PLUGIN_VERSION" ]; then
     "${BAKED_LAVALYRICS_PLUGIN_VERSION:-1.1.0}")
   export LAVALYRICS_PLUGIN_VERSION
 fi
+
+# Clean up older/mismatched plugin JARs and seed a baked JAR only when its version matches
+sync_plugin_jar() {
+  prefix="$1"
+  version="$2"
+  target_name="${prefix}-${version}.jar"
+  target_path="/opt/Lavalink/plugins/${target_name}"
+  bundled_path="/opt/Lavalink/bundled-plugins/${target_name}"
+
+  for existing in /opt/Lavalink/plugins/"${prefix}"-*.jar; do
+    if [ -f "$existing" ] && [ "$(basename "$existing")" != "$target_name" ]; then
+      rm -f "$existing" 2>/dev/null || true
+    fi
+  done
+
+  if [ ! -f "$target_path" ] && [ -f "$bundled_path" ]; then
+    cp -f "$bundled_path" "$target_path" 2>/dev/null || true
+  fi
+}
+
+sync_plugin_jar "youtube-plugin" "$YT_PLUGIN_VERSION"
+sync_plugin_jar "lavasrc-plugin" "$LAVASRC_PLUGIN_VERSION"
+sync_plugin_jar "lavalyrics-plugin" "$LAVALYRICS_PLUGIN_VERSION"
 
 echo "[Cadence-Lavalink] Plugin versions: youtube-plugin=${YT_PLUGIN_VERSION} (beta/snapshot), lavasrc-plugin=${LAVASRC_PLUGIN_VERSION}, lavalyrics-plugin=${LAVALYRICS_PLUGIN_VERSION}"
 

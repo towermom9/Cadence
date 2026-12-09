@@ -183,11 +183,14 @@ export class CadenceBot {
       editing: boolean;
     }
   >();
+  private liveLyricsGenerations = new Map<string, number>();
   private wrappedSchedulerTimer: ReturnType<typeof setInterval> | null = null;
   private lastNonZeroVolume = new Map<string, number>();
   private buttonCooldowns = new Map<string, number>();
   private onGuildStateChange: (guildId: string) => void;
   private onGuildToast: (guildId: string, level: ToastLevel, message: string) => void;
+  private onPositionSync?: (guildId: string, position: number, playing: boolean, paused: boolean) => void;
+  private onLavalinkStatusChange?: () => void;
   private onUserPlaylistsChange: (userId: string) => void = () => {};
   private onGuildCommunityPlaylistsChange: (guildId: string) => void = () => {};
   private onUserVoiceGuildChange: (userId: string, guildId: string) => void = () => {};
@@ -223,6 +226,13 @@ export class CadenceBot {
         this.onGuildToast(guildId, level, message);
       }
     );
+    this.music.setBotOwnerChecker((userId) => this.isBotOwner(userId));
+    if (this.onPositionSync) {
+      this.music.setPositionSyncHandler(this.onPositionSync);
+    }
+    if (this.onLavalinkStatusChange) {
+      this.music.setLavalinkStatusChangeHandler(this.onLavalinkStatusChange);
+    }
 
     this.music.setControllerEventHandler((event, guildId) => {
       if (event === "trackStart") {
@@ -264,9 +274,13 @@ export class CadenceBot {
         if (item.timer) clearTimeout(item.timer);
       }
     }
-    for (const session of this.liveLyricsSessions.values()) {
+    for (const [guildId, session] of this.liveLyricsSessions.entries()) {
+      this.liveLyricsGenerations.set(guildId, (this.liveLyricsGenerations.get(guildId) ?? 0) + 1);
       session.stopped = true;
       if (session.timer) clearInterval(session.timer);
+    }
+    for (const guildId of [...this.liveLyricsGenerations.keys()]) {
+      this.liveLyricsGenerations.set(guildId, (this.liveLyricsGenerations.get(guildId) ?? 0) + 1);
     }
     if (this.wrappedSchedulerTimer) {
       clearInterval(this.wrappedSchedulerTimer);
@@ -309,6 +323,18 @@ export class CadenceBot {
   setToastHandler(handler: (guildId: string, level: ToastLevel, message: string) => void): void {
     this.onGuildToast = handler;
     this.music.setToastHandler(handler);
+  }
+
+  setPositionSyncHandler(
+    handler: (guildId: string, position: number, playing: boolean, paused: boolean) => void
+  ): void {
+    this.onPositionSync = handler;
+    this.music.setPositionSyncHandler(handler);
+  }
+
+  setLavalinkStatusChangeHandler(handler: () => void): void {
+    this.onLavalinkStatusChange = handler;
+    this.music.setLavalinkStatusChangeHandler(handler);
   }
 
   isReady(): boolean {
@@ -359,21 +385,45 @@ export class CadenceBot {
   }
 
   hasGuildAccess(guildId: string, userId: string): boolean {
-    if (this.isGuildAdmin(guildId, userId)) {
+    if (!guildId || !userId) return false;
+    const guild = this.client.guilds.cache.get(guildId);
+    if (!guild) return false;
+    if (this.isBotOwner(userId) || guild.ownerId === userId) {
+      return true;
+    }
+    const member = guild.members.cache.get(userId);
+    if (!member) return false;
+    if (
+      member.permissions.has(PermissionsBitField.Flags.Administrator) ||
+      member.permissions.has(PermissionsBitField.Flags.ManageGuild)
+    ) {
       return true;
     }
     const settings = this.db.getGuildSettings(guildId);
+    if ((settings.adminRoleIds ?? []).some((roleId) => member.roles.cache.has(roleId))) {
+      return true;
+    }
     const allowedRoles = settings.accessRoleIds ?? [];
     if (allowedRoles.length === 0) {
       return true;
     }
-    const guild = this.client.guilds.cache.get(guildId);
-    const member = guild?.members.cache.get(userId);
-    if (!member) return false;
     if (settings.djRoleId && member.roles.cache.has(settings.djRoleId)) {
       return true;
     }
     return allowedRoles.some((roleId) => member.roles.cache.has(roleId));
+  }
+
+  async ensureGuildAccess(guildId: string, userId: string): Promise<boolean> {
+    if (!guildId || !userId) return false;
+    const guild = this.client.guilds.cache.get(guildId);
+    if (!guild) return false;
+    if (this.isBotOwner(userId) || guild.ownerId === userId) {
+      return true;
+    }
+    if (!guild.members.cache.has(userId)) {
+      await guild.members.fetch(userId).catch(() => null);
+    }
+    return this.hasGuildAccess(guildId, userId);
   }
 
   getUserAccessTier(guildId: string, userId: string): import("@shared/types").AccessTier {
@@ -538,7 +588,7 @@ export class CadenceBot {
     }
   }
 
-  private async stopLiveLyricsSession(guildId: string): Promise<void> {
+  private async cleanupLiveLyricsSession(guildId: string): Promise<void> {
     const existing = this.liveLyricsSessions.get(guildId);
     if (!existing) return;
     existing.stopped = true;
@@ -553,6 +603,11 @@ export class CadenceBot {
         messageId: existing.messageId,
       });
     }
+  }
+
+  private async stopLiveLyricsSession(guildId: string): Promise<void> {
+    this.liveLyricsGenerations.set(guildId, (this.liveLyricsGenerations.get(guildId) ?? 0) + 1);
+    await this.cleanupLiveLyricsSession(guildId);
   }
 
   private buildLiveLyricsEmbed(
@@ -581,7 +636,11 @@ export class CadenceBot {
   }
 
   private async startLiveLyricsSession(guildId: string): Promise<void> {
-    await this.stopLiveLyricsSession(guildId);
+    const gen = (this.liveLyricsGenerations.get(guildId) ?? 0) + 1;
+    this.liveLyricsGenerations.set(guildId, gen);
+    await this.cleanupLiveLyricsSession(guildId);
+    if (this.liveLyricsGenerations.get(guildId) !== gen) return;
+
     const state = this.music.serializePlayer(guildId);
     const track = state.current;
     if (!track || track.isStream) return;
@@ -594,6 +653,8 @@ export class CadenceBot {
     const lyrics = await fetchLyrics(track.title, track.author, track.duration, player).catch(
       () => null
     );
+    if (this.liveLyricsGenerations.get(guildId) !== gen) return;
+
     const lines = parseSyncedLyrics(lyrics?.syncedLyrics);
     if (lines.length === 0) return;
 
@@ -605,6 +666,7 @@ export class CadenceBot {
     const ch =
       this.client.channels.cache.get(channelId) ??
       (await this.client.channels.fetch(channelId).catch(() => null));
+    if (this.liveLyricsGenerations.get(guildId) !== gen) return;
     if (!ch || !ch.isTextBased() || !("send" in ch) || !("messages" in ch)) return;
 
     const findLineIndex = (posMs: number): number => {
@@ -635,6 +697,10 @@ export class CadenceBot {
       })
       .catch(() => null);
     if (!currentSent) return;
+    if (this.liveLyricsGenerations.get(guildId) !== gen) {
+      await this.deleteMessageRef({ channelId: ch.id, messageId: currentSent.id });
+      return;
+    }
 
     const session = {
       channelId: ch.id,
@@ -651,7 +717,9 @@ export class CadenceBot {
     };
 
     session.timer = setInterval(() => {
-      if (session.stopped || session.editing) return;
+      if (session.stopped || session.editing || this.liveLyricsGenerations.get(guildId) !== gen) {
+        return;
+      }
       const curState = this.music.serializePlayer(guildId);
       const guildSettings = this.db.getGuildSettings(guildId);
       if (
@@ -687,6 +755,9 @@ export class CadenceBot {
             if (oldId) {
               await this.deleteMessageRef({ channelId: session.channelId, messageId: oldId });
             }
+            if (session.stopped || this.liveLyricsGenerations.get(guildId) !== gen) {
+              return;
+            }
             const freshMsg = await ch
               .send({
                 embeds: [updatedEmbed],
@@ -694,8 +765,8 @@ export class CadenceBot {
                 allowedMentions: { parse: [] },
               })
               .catch(() => null);
-            if (!freshMsg || session.stopped) {
-              if (freshMsg && session.stopped) {
+            if (!freshMsg || session.stopped || this.liveLyricsGenerations.get(guildId) !== gen) {
+              if (freshMsg) {
                 await this.deleteMessageRef({ channelId: ch.id, messageId: freshMsg.id });
               } else {
                 await this.stopLiveLyricsSession(guildId);
@@ -810,25 +881,29 @@ export class CadenceBot {
         }
       }
 
-      // Also DM opted-in listeners in this guild
-      const optedInUsers = this.db.getMonthlyWrappedDmUserIds();
-      for (const uid of optedInUsers) {
-        if (!guild.members.cache.has(uid)) continue;
-        const member = guild.members.cache.get(uid);
+      this.db.markGuildWrappedSent(g.guildId, zoned.prevMonthKey);
+    }
+
+    // Send personal Monthly Wrapped DMs at most once per opted-in user per month
+    const sysTz = this.db.getSystemTimezone();
+    const sysZoned = getZonedDateTime(now, sysTz);
+    if (sysZoned.day === 1 && sysZoned.hour >= 9) {
+      const pendingDmUsers = this.db.getPendingMonthlyWrappedDmUsers(sysZoned.prevMonthKey);
+      for (const uid of pendingDmUsers) {
+        const cachedUser = this.client.users.cache.get(uid);
         const userStats = this.db.getListeningStats({
           scope: "user",
           period: "month",
           userId: uid,
-          title: `${member?.displayName || member?.user.username || "Your"} Monthly Wrapped`,
-          timezone: g.timezone,
-          targetMonthKey: zoned.prevMonthKey,
+          title: `${cachedUser?.globalName || cachedUser?.username || "Your"} Monthly Wrapped`,
+          timezone: sysTz,
+          targetMonthKey: sysZoned.prevMonthKey,
         });
         if (userStats.totalPlays > 0) {
           await this.sendWrappedDm(uid, userStats).catch(() => {});
         }
+        this.db.markUserWrappedDmSent(uid, sysZoned.prevMonthKey);
       }
-
-      this.db.markGuildWrappedSent(g.guildId, zoned.prevMonthKey);
     }
   }
 
@@ -836,10 +911,24 @@ export class CadenceBot {
     userId: string,
     oauthGuilds: DiscordOAuthGuild[]
   ): Promise<GuildSummaryDTO[]> {
-    // When OAuth /users/@me/guilds fails (e.g. expired access token after restart or Discord 429),
-    // verify membership directly against the bot's active guilds so mutual servers never disappear.
-    if (oauthGuilds.length === 0 && this.client.guilds.cache.size > 0) {
-      const lookups: Promise<unknown>[] = [];
+    const lookups: Promise<unknown>[] = [];
+    if (oauthGuilds.length > 0) {
+      for (const og of oauthGuilds) {
+        const botGuild = this.client.guilds.cache.get(og.id);
+        if (!botGuild || botGuild.ownerId === userId || botGuild.members.cache.has(userId)) {
+          continue;
+        }
+        lookups.push(
+          Promise.race([
+            botGuild.members.fetch(userId).catch(() => null),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+          ])
+        );
+        if (lookups.length >= 25) break;
+      }
+    } else if (this.client.guilds.cache.size > 0) {
+      // When OAuth /users/@me/guilds fails (e.g. expired access token after restart or Discord 429),
+      // verify membership directly against the bot's active guilds so mutual servers never disappear.
       for (const guild of this.client.guilds.cache.values()) {
         if (guild.ownerId === userId || guild.members.cache.has(userId)) continue;
         lookups.push(
@@ -850,9 +939,9 @@ export class CadenceBot {
         );
         if (lookups.length >= 25) break;
       }
-      if (lookups.length > 0) {
-        await Promise.allSettled(lookups);
-      }
+    }
+    if (lookups.length > 0) {
+      await Promise.allSettled(lookups);
     }
     return this.getUserGuildContext(userId, oauthGuilds);
   }
@@ -871,16 +960,31 @@ export class CadenceBot {
         (perms & PermissionsBitField.Flags.ManageGuild) !== 0n;
 
       const member = botGuild?.members.cache.get(userId);
-      const inVoice = Boolean(member?.voice.channelId);
+      const inVoice = Boolean(
+        botGuild?.voiceStates.cache.get(userId)?.channelId ?? member?.voice.channelId
+      );
       const player = botGuild ? this.music.getPlayer(og.id) : undefined;
       const hasActivePlayer = Boolean(player && (player.playing || player.paused || player.queue.current));
       const isOwner = Boolean(og.owner) || botGuild?.ownerId === userId;
       const effectiveCanManage = botGuild
-        ? this.isGuildAdmin(og.id, userId)
+        ? member
+          ? this.isGuildAdmin(og.id, userId)
+          : canManage || this.isBotOwner(userId) || isOwner
         : canManage || this.isBotOwner(userId);
-      const hasAccess = botGuild ? this.hasGuildAccess(og.id, userId) : true;
+      const allowedRoles = botGuild ? this.db.getGuildSettings(og.id).accessRoleIds ?? [] : [];
+      const hasAccess = botGuild
+        ? member || this.isBotOwner(userId) || isOwner
+          ? this.hasGuildAccess(og.id, userId)
+          : canManage || allowedRoles.length === 0
+        : true;
       const accessTier = botGuild
-        ? this.getUserAccessTier(og.id, userId)
+        ? member || this.isBotOwner(userId) || isOwner
+          ? this.getUserAccessTier(og.id, userId)
+          : canManage
+            ? "admin"
+            : allowedRoles.length === 0
+              ? "user"
+              : "none"
         : this.isBotOwner(userId)
           ? "bot_owner"
           : isOwner
@@ -1033,6 +1137,24 @@ export class CadenceBot {
     this.client.destroy();
   }
 
+  private async hydrateBotOwnerIds(): Promise<void> {
+    try {
+      const app = await this.client.application?.fetch();
+      const owner = app?.owner;
+      if (owner) {
+        if ("members" in owner && owner.members) {
+          for (const memberId of owner.members.keys()) {
+            this.botOwnerIds.add(memberId);
+          }
+        } else if ("id" in owner && owner.id) {
+          this.botOwnerIds.add(owner.id);
+        }
+      }
+    } catch {
+      // Non-fatal: falls back to config.ownerUserId
+    }
+  }
+
   private registerDiscordListeners(): void {
     this.client.on("raw", (data) => {
       this.music.manager.sendRawData(data).catch(() => {});
@@ -1042,21 +1164,7 @@ export class CadenceBot {
       this.ready = true;
       console.log(`[Bot] Logged in as ${readyClient.user.tag} (${readyClient.user.id})`);
 
-      try {
-        const app = await readyClient.application?.fetch();
-        const owner = app?.owner;
-        if (owner) {
-          if ("members" in owner && owner.members) {
-            for (const memberId of owner.members.keys()) {
-              this.botOwnerIds.add(memberId);
-            }
-          } else if ("id" in owner && owner.id) {
-            this.botOwnerIds.add(owner.id);
-          }
-        }
-      } catch {
-        // Non-fatal: falls back to config.ownerUserId
-      }
+      await this.hydrateBotOwnerIds();
 
       readyClient.user.setPresence({
         activities: [{ name: "/play | Cadence Dashboard", type: ActivityType.Listening }],
@@ -1083,6 +1191,9 @@ export class CadenceBot {
 
     this.client.on(Events.GuildCreate, async (guild) => {
       if (!this.db.getOwnerOnlyInvites()) return;
+      if (this.getBotOwnerIds().length === 0) {
+        await this.hydrateBotOwnerIds();
+      }
       const botOwnerIds = this.getBotOwnerIds();
       if (botOwnerIds.length === 0) return;
 
@@ -2522,7 +2633,10 @@ export class CadenceBot {
     }
     if (!interaction.isChatInputCommand()) return;
     if (!interaction.guild || !interaction.member) {
-      await interaction.reply({ content: "Commands can only be used inside a server.", flags: MessageFlags.Ephemeral });
+      await interaction.reply({
+        embeds: [this.buildBotEmbed("Commands can only be used inside a server.", { tone: "error" })],
+        flags: MessageFlags.Ephemeral,
+      });
       return;
     }
 
@@ -2724,6 +2838,7 @@ export class CadenceBot {
 
         case "seek": {
           this.requireSameVoice(guildId, member);
+          this.requirePrivileged(guildId, member.id);
           const seconds = interaction.options.getInteger("seconds", true);
           await this.music.seek(guildId, seconds * 1000);
           await this.editAndTrackReply(
@@ -2836,6 +2951,7 @@ export class CadenceBot {
 
         case "replay": {
           this.requireSameVoice(guildId, member);
+          this.requirePrivileged(guildId, member.id);
           await this.music.seek(guildId, 0);
           await this.editAndTrackReply(guildId, interaction, "Restarted the current track.");
           return;
@@ -2856,6 +2972,7 @@ export class CadenceBot {
 
         case "forward": {
           this.requireSameVoice(guildId, member);
+          this.requirePrivileged(guildId, member.id);
           const sec = interaction.options.getInteger("seconds") ?? 10;
           const state = this.music.serializePlayer(guildId);
           if (!state.current || state.current.isStream) {
@@ -2873,6 +2990,7 @@ export class CadenceBot {
 
         case "rewind": {
           this.requireSameVoice(guildId, member);
+          this.requirePrivileged(guildId, member.id);
           const sec = interaction.options.getInteger("seconds") ?? 10;
           const state = this.music.serializePlayer(guildId);
           if (!state.current || state.current.isStream) {
@@ -2996,8 +3114,10 @@ export class CadenceBot {
 
         case "remove": {
           this.requireSameVoice(guildId, member);
-          this.requirePrivileged(guildId, member.id);
           const pos = interaction.options.getInteger("position", true);
+          if (!this.music.canRemoveTrack(guildId, member.id, pos - 1)) {
+            throw new Error("Requires DJ role, admin permissions, or being the track requester.");
+          }
           const removed = await this.music.removeTrack(guildId, pos - 1);
           await this.editAndTrackReply(
             guildId,
@@ -3216,6 +3336,7 @@ export class CadenceBot {
 
         case "restore": {
           const vcId = this.requireSameVoice(guildId, member);
+          this.requirePrivileged(guildId, member.id);
           const res = await this.music.restoreSession(
             guildId,
             vcId,
@@ -4074,7 +4195,12 @@ export class CadenceBot {
         if (!interaction.replied && !interaction.deferred) {
           await interaction
             .reply({
-              content: error instanceof Error ? error.message : "Failed to jump to track.",
+              embeds: [
+                this.buildBotEmbed(
+                  error instanceof Error ? error.message : "Failed to jump to track.",
+                  { guildId, tone: "error" }
+                ),
+              ],
               flags: MessageFlags.Ephemeral,
             })
             .catch(() => {});
@@ -4094,7 +4220,12 @@ export class CadenceBot {
         if (!interaction.replied && !interaction.deferred) {
           await interaction
             .reply({
-              content: error instanceof Error ? error.message : "Failed to apply audio effect.",
+              embeds: [
+                this.buildBotEmbed(
+                  error instanceof Error ? error.message : "Failed to apply audio effect.",
+                  { guildId, tone: "error" }
+                ),
+              ],
               flags: MessageFlags.Ephemeral,
             })
             .catch(() => {});
@@ -4111,7 +4242,15 @@ export class CadenceBot {
     const tracks = this.pendingSearchCache.get(cacheKey);
     const index = Number.parseInt(interaction.values[0] || "", 10);
     if (!tracks || Number.isNaN(index) || !tracks[index]) {
-      await interaction.reply({ content: "Search session expired. Run `/search` again.", flags: MessageFlags.Ephemeral });
+      await interaction.reply({
+        embeds: [
+          this.buildBotEmbed("Search session expired. Run `/search` again.", {
+            guildId: interaction.guild.id,
+            tone: "muted",
+          }),
+        ],
+        flags: MessageFlags.Ephemeral,
+      });
       return;
     }
 
@@ -4249,7 +4388,12 @@ export class CadenceBot {
     const member = interaction.member as GuildMember;
     if (!this.hasGuildAccess(guildId, member.id)) {
       await interaction.reply({
-        content: "You do not have permission to control Cadence in this server.",
+        embeds: [
+          this.buildBotEmbed("You do not have permission to control Cadence in this server.", {
+            guildId,
+            tone: "error",
+          }),
+        ],
         flags: MessageFlags.Ephemeral,
       });
       return;
@@ -4260,7 +4404,12 @@ export class CadenceBot {
     const index = Number.parseInt(interaction.values[0] || "", 10);
     if (!session || Number.isNaN(index) || !session.tracks[index]) {
       await interaction.reply({
-        content: "Related tracks session expired. Run `/related` again.",
+        embeds: [
+          this.buildBotEmbed("Related tracks session expired. Run `/related` again.", {
+            guildId,
+            tone: "muted",
+          }),
+        ],
         flags: MessageFlags.Ephemeral,
       });
       return;
@@ -4324,7 +4473,12 @@ export class CadenceBot {
       if (!this.hasGuildAccess(guildId, member.id)) {
         await interaction
           .reply({
-            content: "You do not have permission to control Cadence in this server.",
+            embeds: [
+              this.buildBotEmbed("You do not have permission to control Cadence in this server.", {
+                guildId,
+                tone: "error",
+              }),
+            ],
             flags: MessageFlags.Ephemeral,
           })
           .catch(() => {});
@@ -4338,7 +4492,12 @@ export class CadenceBot {
       if (!session || (nextMode !== "next" && nextMode !== "end")) {
         await interaction
           .reply({
-            content: "Related tracks session expired. Run `/related` again.",
+            embeds: [
+              this.buildBotEmbed("Related tracks session expired. Run `/related` again.", {
+                guildId,
+                tone: "muted",
+              }),
+            ],
             flags: MessageFlags.Ephemeral,
           })
           .catch(() => {});
@@ -4355,7 +4514,12 @@ export class CadenceBot {
     if (now - lastPressed < 1000) {
       await interaction
         .reply({
-          content: "Slow down a bit - try again in a second.",
+          embeds: [
+            this.buildBotEmbed("Slow down a bit - try again in a second.", {
+              guildId,
+              tone: "warn",
+            }),
+          ],
           flags: MessageFlags.Ephemeral,
         })
         .catch(() => {});
@@ -4363,16 +4527,11 @@ export class CadenceBot {
     }
     this.buttonCooldowns.set(cooldownKey, now);
 
-    // Track message ID so external edits know the controller message
-    if (interaction.message?.id) {
-      this.controllerMessages.set(guildId, {
-        channelId: interaction.channelId,
-        messageId: interaction.message.id,
-      });
-    }
-
     try {
       if (interaction.customId === "cadence:fav") {
+        if (!this.hasGuildAccess(guildId, member.id)) {
+          throw new Error("You don't have a Discord role with access to Cadence in this server.");
+        }
         const state = this.music.serializePlayer(guildId);
         if (!state.current) {
           throw new Error("Nothing is playing right now.");
@@ -4394,6 +4553,9 @@ export class CadenceBot {
       }
 
       if (interaction.customId === "cadence:queue") {
+        if (!this.hasGuildAccess(guildId, member.id)) {
+          throw new Error("You don't have a Discord role with access to Cadence in this server.");
+        }
         const state = this.music.serializePlayer(guildId);
         if (!state.current && state.queue.length === 0) {
           await interaction.reply({
@@ -4423,6 +4585,9 @@ export class CadenceBot {
       }
 
       if (interaction.customId === "cadence:lyrics") {
+        if (!this.hasGuildAccess(guildId, member.id)) {
+          throw new Error("You don't have a Discord role with access to Cadence in this server.");
+        }
         const state = this.music.serializePlayer(guildId);
         if (!state.current) {
           throw new Error("Nothing is playing right now.");
@@ -4566,11 +4731,18 @@ export class CadenceBot {
             })
             .catch(() => {});
           this.controllerMessages.delete(guildId);
+          await this.music.stop(guildId);
           if (interaction.message?.id) {
             this.trackBotReply(guildId, interaction.channelId, interaction.message.id, 15_000);
           }
-          await this.music.stop(guildId);
           return;
+      }
+
+      if (interaction.message?.id && !this.controllerMessages.has(guildId)) {
+        this.controllerMessages.set(guildId, {
+          channelId: interaction.channelId,
+          messageId: interaction.message.id,
+        });
       }
 
       await interaction.update(this.buildNowPlayingPayload(guildId)).catch(() => {});
@@ -4765,10 +4937,12 @@ export class CadenceBot {
         await replyTracked(outcome === "restarted" ? "Restarted current track." : "Playing previous track.");
       } else if (cmd === "replay") {
         this.requireSameVoice(guildId, member);
+        this.requirePrivileged(guildId, member.id);
         await this.music.seek(guildId, 0);
         await replyTracked("Restarted the current track.");
       } else if (cmd === "forward" || cmd === "ff") {
         this.requireSameVoice(guildId, member);
+        this.requirePrivileged(guildId, member.id);
         const sec = rest[0] ? Math.max(1, Math.min(600, Number.parseInt(rest[0], 10) || 10)) : 10;
         const state = this.music.serializePlayer(guildId);
         if (!state.current || state.current.isStream) {
@@ -4780,6 +4954,7 @@ export class CadenceBot {
         await replyTracked(`Fast-forwarded **${sec}s** to **${formatDuration(target)}**.`);
       } else if (cmd === "rewind" || cmd === "rw") {
         this.requireSameVoice(guildId, member);
+        this.requirePrivileged(guildId, member.id);
         const sec = rest[0] ? Math.max(1, Math.min(600, Number.parseInt(rest[0], 10) || 10)) : 10;
         const state = this.music.serializePlayer(guildId);
         if (!state.current || state.current.isStream) {
@@ -4913,10 +5088,17 @@ export class CadenceBot {
           return;
         }
         const t = state.current;
-        try {
-          await member.user.send(
-            `**${t.title}** by *${t.author}* (\`${t.isStream ? "LIVE" : formatDuration(t.duration)}\`)\n${t.uri || config.dashboardUrl}`
+        const grabEmbed = new EmbedBuilder()
+          .setColor(getSourceColor(t.sourceName))
+          .setTitle(t.title)
+          .setDescription(
+            `**Artist:** ${t.author}\n**Duration:** \`${t.isStream ? "LIVE" : formatDuration(t.duration)}\`\n**Server:** ${state.guildName}\n**Link:** [Open Track](${t.uri || config.dashboardUrl})`
           );
+        if (t.artworkUrl) {
+          grabEmbed.setThumbnail(t.artworkUrl);
+        }
+        try {
+          await member.user.send({ embeds: [grabEmbed] });
           await replyTracked(`Sent **${t.title}** to your DMs.`);
         } catch {
           await replyTracked("Could not send you a DM. Please check your privacy settings.");
@@ -4951,14 +5133,18 @@ export class CadenceBot {
         }
         const cacheKey = this.createRelatedSession(guildId, member.id, state.current, related);
         const session = this.pendingRelatedCache.get(cacheKey)!;
-        const sentRelated = await message
-          .reply(this.buildRelatedMenuPayload(cacheKey, session))
-          .catch(() => null);
+        const payload = this.buildRelatedMenuPayload(cacheKey, session);
+        const ch = message.channel;
+        const sentRelated =
+          isRequestChannel && ch.isTextBased() && "send" in ch
+            ? await ch.send(payload).catch(() => null)
+            : await message.reply(payload).catch(() => null);
         if (sentRelated) {
           this.trackBotReply(guildId, sentRelated.channelId, sentRelated.id, 120_000);
         }
       } else if (cmd === "restore") {
         const vcId = this.requireSameVoice(guildId, member);
+        this.requirePrivileged(guildId, member.id);
         const res = await this.music.restoreSession(
           guildId,
           vcId,

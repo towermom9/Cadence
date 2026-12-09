@@ -12,7 +12,15 @@ COPY web ./web
 
 RUN bun run build:web
 
-# Stage 2: Minimal runtime image
+# Stage 2: Install production-only dependencies for runtime
+FROM oven/bun:1-slim AS prod-deps
+
+WORKDIR /app
+
+COPY package.json bun.lock* ./
+RUN bun install --production --frozen-lockfile || bun install --production
+
+# Stage 3: Minimal runtime image
 FROM oven/bun:1-slim AS runtime
 
 WORKDIR /app
@@ -22,8 +30,8 @@ ENV DATA_DIR=/app/data
 ENV PORT=8000
 ENV HOST=0.0.0.0
 
-COPY --from=builder /app/package.json ./
-COPY --from=builder /app/node_modules ./node_modules
+COPY --from=prod-deps /app/package.json ./
+COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=builder /app/web/dist ./web/dist
 COPY tsconfig.json tsconfig.server.json ./
 COPY shared ./shared

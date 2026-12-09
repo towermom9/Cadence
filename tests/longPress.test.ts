@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
+  LONG_PRESS_CLICK_EXEMPT_SELECTOR,
   LONG_PRESS_IGNORE_SELECTOR,
   clampLongPressMs,
   exceededLongPressMoveThreshold,
+  shouldBypassLongPressClickSuppression,
   shouldIgnoreLongPressTarget,
 } from "../web/src/utils/longPress";
 
@@ -38,5 +40,21 @@ describe("web/src/utils/longPress", () => {
     expect(LONG_PRESS_IGNORE_SELECTOR).toContain("[data-context-menu='true']");
     expect(LONG_PRESS_IGNORE_SELECTOR).toContain("input");
     expect(LONG_PRESS_IGNORE_SELECTOR).toContain("[role='slider']");
+  });
+
+  test("exempts ContextMenu items and backdrop from post-long-press click suppression", () => {
+    expect(shouldBypassLongPressClickSuppression(null)).toBe(false);
+    expect(
+      shouldBypassLongPressClickSuppression({
+        closest: () => null,
+      })
+    ).toBe(false);
+    expect(
+      shouldBypassLongPressClickSuppression({
+        closest: (selector) => (selector === LONG_PRESS_CLICK_EXEMPT_SELECTOR ? {} : null),
+      })
+    ).toBe(true);
+    expect(LONG_PRESS_CLICK_EXEMPT_SELECTOR).toContain("[data-context-menu='true']");
+    expect(LONG_PRESS_CLICK_EXEMPT_SELECTOR).toContain("[data-context-menu-backdrop='true']");
   });
 });

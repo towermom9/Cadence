@@ -101,14 +101,18 @@ export class CadenceWsHub {
       const vcId =
         guild.voiceStates.cache.get(userId)?.channelId ??
         guild.members.cache.get(userId)?.voice.channelId;
-      if (vcId) {
+      if (vcId && this.bot.hasGuildAccess(guild.id, userId)) {
         return guild.id;
       }
     }
 
     // 2. Mutual guild that currently has an active player
     for (const guild of guilds) {
-      if (guild.members.cache.has(userId) && this.bot.music.getPlayer(guild.id)) {
+      if (
+        (guild.members.cache.has(userId) || guild.ownerId === userId) &&
+        this.bot.hasGuildAccess(guild.id, userId) &&
+        this.bot.music.getPlayer(guild.id)
+      ) {
         return guild.id;
       }
     }
@@ -116,19 +120,38 @@ export class CadenceWsHub {
     // 3. Previously selected guild stored in cadence_ui cookie
     if (preferredGuildId) {
       const preferred = this.bot.client.guilds.cache.get(preferredGuildId);
-      if (preferred && preferred.members.cache.has(userId)) {
+      if (
+        preferred &&
+        (preferred.members.cache.has(userId) || preferred.ownerId === userId) &&
+        this.bot.hasGuildAccess(preferred.id, userId)
+      ) {
         return preferred.id;
       }
     }
 
     // 4. Any mutual guild
     for (const guild of guilds) {
-      if (guild.members.cache.has(userId)) {
+      if (
+        (guild.members.cache.has(userId) || guild.ownerId === userId) &&
+        this.bot.hasGuildAccess(guild.id, userId)
+      ) {
         return guild.id;
       }
     }
 
     return null;
+  }
+
+  disconnectSession(sessionId: string): void {
+    for (const [rawWs, meta] of [...this.clients.entries()]) {
+      if (meta.session.id !== sessionId) continue;
+      this.clients.delete(rawWs);
+      try {
+        rawWs.close(4001, "Logged out");
+      } catch {
+        // Ignore already-closed sockets
+      }
+    }
   }
 
   private send(rawWs: RawSocket, payload: WsServerMessage): void {
@@ -195,33 +218,39 @@ export class CadenceWsHub {
     });
     if (selectedGuildId) {
       const guild = this.bot.client.guilds.cache.get(selectedGuildId);
+      const sendGuildSnapshot = () => {
+        if (!this.bot.hasGuildAccess(selectedGuildId, session.user.id)) return;
+        this.send(rawWs, {
+          type: "playerState",
+          state: this.bot.music.serializePlayer(selectedGuildId, session.user.id),
+        });
+        this.send(rawWs, {
+          type: "communityPlaylists",
+          guildId: selectedGuildId,
+          playlists: this.db.getGuildPlaylists(selectedGuildId),
+        });
+        if (this.bot.isGuildAdmin(selectedGuildId, session.user.id)) {
+          const settings = this.db.getGuildSettings(selectedGuildId);
+          this.send(rawWs, {
+            type: "settings",
+            settings: {
+              ...settings,
+              roles: this.bot.getGuildRoles(selectedGuildId),
+              textChannels: this.bot.getGuildTextChannels(selectedGuildId),
+            },
+          });
+        }
+      };
+
       if (guild && !guild.members.cache.has(session.user.id)) {
         void guild.members
           .fetch(session.user.id)
           .then(() => {
-            this.send(rawWs, {
-              type: "playerState",
-              state: this.bot.music.serializePlayer(selectedGuildId, session.user.id),
-            });
+            sendGuildSnapshot();
           })
           .catch(() => {});
       }
-      this.send(rawWs, {
-        type: "playerState",
-        state: this.bot.music.serializePlayer(selectedGuildId, session.user.id),
-      });
-      this.send(rawWs, {
-        type: "communityPlaylists",
-        guildId: selectedGuildId,
-        playlists: this.db.getGuildPlaylists(selectedGuildId),
-      });
-      if (this.bot.isGuildAdmin(selectedGuildId, session.user.id)) {
-        const settings = this.db.getGuildSettings(selectedGuildId);
-        this.send(rawWs, {
-          type: "settings",
-          settings: { ...settings, roles: this.bot.getGuildRoles(selectedGuildId) },
-        });
-      }
+      sendGuildSnapshot();
     }
     this.sendPlaylists(rawWs, session.user.id);
     this.send(rawWs, {
@@ -512,6 +541,7 @@ export class CadenceWsHub {
 
         case "playTrack": {
           await this.requireSameVoice(msg.guildId, user.id);
+          this.requirePrivileged(msg.guildId, user.id);
           const prefs = this.db.getUserPreferences(user.id);
           const action = await this.bot.music.playTrack(
             msg.guildId,
@@ -528,6 +558,7 @@ export class CadenceWsHub {
 
         case "playPrevious": {
           await this.requireSameVoice(msg.guildId, user.id);
+          this.requirePrivileged(msg.guildId, user.id);
           await this.bot.music.playPrevious(msg.guildId, msg.index);
           return;
         }
@@ -577,6 +608,7 @@ export class CadenceWsHub {
 
         case "seek": {
           await this.requireSameVoice(msg.guildId, user.id);
+          this.requirePrivileged(msg.guildId, user.id);
           await this.bot.music.seek(msg.guildId, msg.position);
           return;
         }
@@ -720,6 +752,7 @@ export class CadenceWsHub {
 
         case "restoreSession": {
           const vcId = await this.requireSameVoice(msg.guildId, user.id);
+          this.requirePrivileged(msg.guildId, user.id);
           const res = await this.bot.music.restoreSession(msg.guildId, vcId, requester);
           this.sendToast(
             ws,
@@ -770,6 +803,7 @@ export class CadenceWsHub {
         }
 
         case "getLyrics": {
+          await this.ensureMemberInGuild(msg.guildId, user.id);
           const state = this.bot.music.serializePlayer(msg.guildId, user.id);
           const title = msg.title || state.current?.title;
           const artist = msg.artist || state.current?.author || "";
@@ -1278,31 +1312,6 @@ export class CadenceWsHub {
         case "updatePreferences": {
           const prefs = this.db.updateUserPreferences(user.id, msg.preferences);
           this.send(ws, { type: "preferences", preferences: prefs });
-          if (
-            meta.selectedGuildId &&
-            (msg.preferences.pauseOnEmpty !== undefined ||
-              msg.preferences.pauseOnEmptySeconds !== undefined) &&
-            (this.bot.isGuildAdmin(meta.selectedGuildId, user.id) ||
-              this.bot.music.isPrivileged(meta.selectedGuildId, user.id))
-          ) {
-            const updatedSettings = this.db.updateGuildSettings(meta.selectedGuildId, {
-              ...(msg.preferences.pauseOnEmpty !== undefined
-                ? { pauseOnEmpty: prefs.pauseOnEmpty }
-                : {}),
-              ...(msg.preferences.pauseOnEmptySeconds !== undefined
-                ? { pauseOnEmptySeconds: prefs.pauseOnEmptySeconds }
-                : {}),
-            });
-            this.bot.music.onGuildSettingsUpdated(meta.selectedGuildId);
-            this.send(ws, {
-              type: "settings",
-              settings: {
-                ...updatedSettings,
-                roles: this.bot.getGuildRoles(meta.selectedGuildId),
-              },
-            });
-            this.broadcastGuild(meta.selectedGuildId);
-          }
           if (msg.preferences.playlistSort) {
             this.sendPlaylists(ws, user.id);
           }

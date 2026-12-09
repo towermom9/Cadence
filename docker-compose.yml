@@ -4,6 +4,9 @@ services:
   cadence:
     container_name: cadence
     image: ghcr.io/towermom9/cadence:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
     restart: unless-stopped
     env_file:
       - path: .env
@@ -13,24 +16,29 @@ services:
       - LAVALINK_PORT=2333
       - LAVALINK_PASSWORD=${LAVALINK_PASSWORD:-youshallnotpass}
       - DATA_DIR=/app/data
+      - DASHBOARD_URL=${DASHBOARD_URL:-http://localhost:8686}
     ports:
-      - "8686:8000"
+      - "${CADENCE_PORT:-8686}:8000"
     volumes:
-      - /DATA/AppData/cadence/data:/app/data
+      - ${CADENCE_DATA_DIR:-./data}:/app/data
     networks:
       - cadence
     depends_on:
       lavalink:
-        condition: service_started
+        condition: service_healthy
 
   lavalink:
     container_name: cadence-lavalink
     image: ghcr.io/towermom9/cadence-lavalink:latest
+    build:
+      context: ./lavalink
+      dockerfile: Dockerfile
     restart: unless-stopped
     environment:
       - _JAVA_OPTIONS=-Xmx1G
       - SERVER_PORT=2333
       - LAVALINK_SERVER_PASSWORD=${LAVALINK_PASSWORD:-youshallnotpass}
+      - TRACK_STUCK_THRESHOLD_MS=${TRACK_STUCK_THRESHOLD_MS:-20000}
       - SPOTIFY_CLIENT_ID=${SPOTIFY_CLIENT_ID:-}
       - SPOTIFY_CLIENT_SECRET=${SPOTIFY_CLIENT_SECRET:-}
       - DEEZER_ENABLED=${DEEZER_ENABLED:-false}
@@ -41,6 +49,7 @@ services:
       - YT_OAUTH_ENABLED=${YT_OAUTH_ENABLED:-false}
       - YT_OAUTH_REFRESH_TOKEN=${YT_OAUTH_REFRESH_TOKEN:-}
       - YT_CIPHER_URL=http://yt-cipher:8001
+      - YT_CIPHER_PASSWORD=${YT_CIPHER_PASSWORD:-}
       - SPOTIFY_TOKEN_ENDPOINT=http://spotify-tokener:49152/api/token
     expose:
       - "2333"

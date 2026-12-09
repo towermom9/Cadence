@@ -99,6 +99,31 @@ export function pickTracksToPreload<T extends PreloadableTrackLike>(
   return orderedCandidates.filter(isUnresolvedCandidate);
 }
 
+/**
+ * Fisher-Yates shuffles only manual queue tracks while leaving Autoplay
+ * recommendations untouched at the tail of the queue.
+ */
+export function shuffleManualQueue<T>(
+  tracks: readonly T[],
+  isAutoplay: (track: T) => boolean,
+  rng: () => number = Math.random
+): { manual: T[]; autoplay: T[]; combined: T[] } {
+  const manual: T[] = [];
+  const autoplay: T[] = [];
+  for (const track of tracks) {
+    if (isAutoplay(track)) {
+      autoplay.push(track);
+    } else {
+      manual.push(track);
+    }
+  }
+  for (let i = manual.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [manual[i], manual[j]] = [manual[j], manual[i]];
+  }
+  return { manual, autoplay, combined: [...manual, ...autoplay] };
+}
+
 function formatEmptyDelayLabel(seconds: number): string {
   if (seconds <= 0) return "0s";
   const mins = Math.floor(seconds / 60);
@@ -1696,7 +1721,7 @@ export class MusicService {
   private autoplayOverrides = new Map<string, boolean>();
   private autoplayMoods = new Map<string, AutoplayMood>();
   private autoplayGeneration = new Map<string, number>();
-  private autoplayInFlight = new Set<string>();
+  private autoplayInFlight = new Map<string, number>();
   private queueNames = new Map<string, string>();
   private activePlaylistNames = new Map<string, string>();
   private queueLoopWrapped = new Set<string>();
@@ -1705,7 +1730,19 @@ export class MusicService {
   private pendingVolumeUpdates = new Map<string, { target: number; inFlight: boolean }>();
   private lastVolumeRpcAt = new Map<string, number>();
   private lastSentLavalinkVolume = new Map<string, number>();
-  private stuckRecoveries = new Map<string, { trackKey: string; attempts: number; lastAttemptAt: number }>();
+  private stuckRecoveries = new Map<
+    string,
+    {
+      trackKey: string;
+      attempts: number;
+      lastAttemptAt: number;
+      recovering?: boolean;
+      suppressNextHistory?: boolean;
+      timer?: ReturnType<typeof setTimeout>;
+      execute?: () => Promise<void>;
+    }
+  >();
+  private botOwnerChecker?: (userId: string) => boolean;
   private dismissedGuilds = new Map<string, number>();
   private inactivityTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private emptyVcPauseTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -1817,6 +1854,29 @@ export class MusicService {
 
   setLavalinkStatusChangeHandler(handler: () => void): void {
     this.onLavalinkStatusChange = handler;
+  }
+
+  setBotOwnerChecker(fn: (userId: string) => boolean): void {
+    this.botOwnerChecker = fn;
+  }
+
+  private clearStuckRecovery(guildId: string, deleteEntry = true): void {
+    const entry = this.stuckRecoveries.get(guildId);
+    if (!entry) return;
+    if (entry.timer) {
+      clearTimeout(entry.timer);
+      entry.timer = undefined;
+    }
+    entry.recovering = false;
+    entry.execute = undefined;
+    if (deleteEntry) {
+      this.stuckRecoveries.delete(guildId);
+    }
+  }
+
+  private invalidateAutoplay(guildId: string): void {
+    this.autoplayGeneration.set(guildId, (this.autoplayGeneration.get(guildId) ?? 0) + 1);
+    this.autoplayInFlight.delete(guildId);
   }
 
   getUiVolume(guildId: string): number {
@@ -2067,8 +2127,14 @@ export class MusicService {
       this.pendingVolumeUpdates.delete(player.guildId);
       this.lastVolumeRpcAt.delete(player.guildId);
       this.lastSentLavalinkVolume.delete(player.guildId);
-      this.stuckRecoveries.delete(player.guildId);
+      this.clearStuckRecovery(player.guildId, true);
       this.dismissedGuilds.delete(player.guildId);
+      this.voteSkips.delete(player.guildId);
+      const snapshotTimer = this.snapshotTimers.get(player.guildId);
+      if (snapshotTimer) {
+        clearTimeout(snapshotTimer);
+        this.snapshotTimers.delete(player.guildId);
+      }
       this.lastPositionBroadcast.delete(player.guildId);
       this.clearSleepTimer(player.guildId);
       this.clearPreloadTimer(player.guildId);
@@ -2080,25 +2146,14 @@ export class MusicService {
     });
 
     this.manager.on("trackStart", (player, track) => {
-      if (this.pendingSleepPause.has(player.guildId)) {
-        this.pendingSleepPause.delete(player.guildId);
-        void player
-          .pause()
-          .then(() => {
-            this.onGuildToast(player.guildId, "info", "Sleep timer ended - playback paused.");
-            this.onVoiceStatus(player.guildId, "Sleep timer ended - playback paused.");
-            this.emitStateChange(player.guildId);
-          })
-          .catch(() => {});
-        return;
-      }
+      const sleepPausedNow = this.pendingSleepPause.delete(player.guildId);
 
       this.clearInactivityTimer(player.guildId);
       if (this.getHumanListenerCount(player.guildId) > 0) {
         this.clearEmptyVcTimer(player.guildId);
         this.clearEmptyVcDisconnectTimer(player.guildId);
         this.autoPausedByEmptyVc.delete(player.guildId);
-      } else if (!this.emptyVcPauseTimers.has(player.guildId)) {
+      } else if (!sleepPausedNow && !this.emptyVcPauseTimers.has(player.guildId)) {
         this.handleVoiceChannelEmpty(player.guildId);
       }
       this.recentSeeks.delete(player.guildId);
@@ -2109,7 +2164,33 @@ export class MusicService {
         if (!this.queueNames.has(player.guildId) && track.info.title) {
           this.queueNames.set(player.guildId, track.info.title);
         }
-        if (!this.queueLoopWrapped.has(player.guildId)) {
+      }
+
+      if (sleepPausedNow) {
+        void player
+          .pause()
+          .then(() => {
+            this.onGuildToast(player.guildId, "info", "Sleep timer ended - playback paused.");
+            this.onVoiceStatus(player.guildId, "Sleep timer ended - playback paused.");
+            this.onControllerEvent("trackStart", player.guildId);
+            this.emitStateChange(player.guildId);
+          })
+          .catch(() => {});
+        return;
+      }
+
+      if (track) {
+        const stuckEntry = this.stuckRecoveries.get(player.guildId);
+        const trackKey = track.encoded || track.info.identifier || track.info.title;
+        const suppressForStuck = Boolean(
+          stuckEntry?.suppressNextHistory &&
+            stuckEntry.trackKey === trackKey &&
+            Date.now() - stuckEntry.lastAttemptAt < 15_000
+        );
+        if (suppressForStuck && stuckEntry) {
+          stuckEntry.suppressNextHistory = false;
+        }
+        if (!this.queueLoopWrapped.has(player.guildId) && !suppressForStuck) {
           const guildSettings = this.db.getGuildSettings(player.guildId);
           const dto = trackToDTO(track);
           const playlistName = this.activePlaylistNames.get(player.guildId) ?? null;
@@ -2232,24 +2313,107 @@ export class MusicService {
           : 0;
 
       if (attempts === 0 && track && player.connected) {
-        this.stuckRecoveries.set(player.guildId, { trackKey, attempts: 1, lastAttemptAt: now });
-        const resumePos = Math.max(0, player.position || 0);
+        this.clearStuckRecovery(player.guildId, false);
+        const rawPos = Math.max(0, player.position || 0);
+        const duration = track.info?.duration ?? 0;
+        const resumePos =
+          track.info?.isSeekable && !track.info?.isStream
+            ? duration > 0
+              ? Math.min(rawPos, Math.max(0, duration - 1000))
+              : rawPos
+            : 0;
+        const prevPreviousLen = player.queue.previous.length;
+        const hadUpcomingTracks = player.queue.tracks.length > 0;
+
         console.warn(
           `[Music] Track stuck in guild ${player.guildId} (${title}) after ${payload.thresholdMs}ms; attempting recovery at ${resumePos}ms (configured timeout ${config.trackStuckTimeoutMs}ms)`
         );
         this.onGuildToast(player.guildId, "info", `Stream stalled for "${title}", recovering playback...`);
-        void (async () => {
-          try {
-            if (resumePos > 0) {
-              await player.seek(resumePos);
-            } else {
-              await player.play({ clientTrack: track, paused: false });
+
+        const entry: {
+          trackKey: string;
+          attempts: number;
+          lastAttemptAt: number;
+          recovering?: boolean;
+          suppressNextHistory?: boolean;
+          timer?: ReturnType<typeof setTimeout>;
+          execute?: () => Promise<void>;
+        } = {
+          trackKey,
+          attempts: 1,
+          lastAttemptAt: now,
+          recovering: true,
+          suppressNextHistory: true,
+          timer: undefined,
+          execute: async () => {
+            if (entry.timer) {
+              clearTimeout(entry.timer);
+              entry.timer = undefined;
             }
-            this.onStateChange(player.guildId);
-          } catch (error) {
-            console.error(`[Music] Recovery failed for stuck track in guild ${player.guildId}:`, error);
-          }
-        })();
+            if (!entry.recovering) return;
+            entry.recovering = false;
+            entry.execute = undefined;
+
+            try {
+              if (this.getPlayer(player.guildId) !== player || !player.connected) return;
+
+              // When upcoming tracks existed, lavalink-client runs async queueTrackEnd(player)
+              // right after emit("trackStuck"). Wait briefly if it is still resolving nextTrack.
+              if (hadUpcomingTracks) {
+                const waitDeadline = Date.now() + 1500;
+                while (
+                  player.queue.current === track &&
+                  player.queue.previous[0] === track &&
+                  Date.now() < waitDeadline
+                ) {
+                  await new Promise((resolve) => setTimeout(resolve, 25));
+                  if (!this.stuckRecoveries.has(player.guildId) || this.getPlayer(player.guildId) !== player) {
+                    return;
+                  }
+                }
+              }
+
+              const displaced = player.queue.current;
+              if (displaced && displaced !== track && player.queue.tracks[0] !== displaced) {
+                await player.queue.add(displaced, 0);
+              }
+              if (
+                player.queue.previous.length > prevPreviousLen &&
+                player.queue.previous[0] === track
+              ) {
+                player.queue.previous.shift();
+              }
+
+              if (resumePos > 0) {
+                this.recentSeeks.set(player.guildId, { target: resumePos, at: Date.now() });
+              }
+              await player.play({
+                clientTrack: track,
+                position: resumePos > 0 ? resumePos : undefined,
+                paused: false,
+                noReplace: false,
+              });
+              await player.queue.utils.save().catch(() => {});
+              this.onStateChange(player.guildId);
+            } catch (error) {
+              console.error(
+                `[Music] Recovery failed for stuck track in guild ${player.guildId}:`,
+                error
+              );
+            }
+          },
+        };
+
+        // For empty queues, queueEnd triggers recovery once lavalink-client stops the stalled
+        // stream, with a 350ms fallback timer if TrackEndEvent never arrives. For non-empty queues,
+        // yield past synchronous trackStuck cleanup + queueTrackEnd before restoring and replaying.
+        entry.timer = setTimeout(
+          () => {
+            void entry.execute?.();
+          },
+          hadUpcomingTracks ? 25 : 350
+        );
+        this.stuckRecoveries.set(player.guildId, entry);
         return;
       }
 
@@ -2260,9 +2424,11 @@ export class MusicService {
       this.onStateChange(player.guildId);
     });
 
-    this.manager.on("queueEnd", (player, track) => {
+    this.manager.on("queueEnd", (player, track, payload) => {
       const dismissedAt = this.dismissedGuilds.get(player.guildId);
       if (dismissedAt && Date.now() - dismissedAt < 2500) {
+        this.clearStuckRecovery(player.guildId, true);
+        this.pendingSleepPause.delete(player.guildId);
         player.queue.previous.splice(0, player.queue.previous.length);
         player.queue.current = null;
         player.playing = false;
@@ -2278,6 +2444,37 @@ export class MusicService {
         this.onStateChange(player.guildId);
         this.onControllerEvent("queueEnd", player.guildId);
         return;
+      }
+
+      const stuckRecovery = this.stuckRecoveries.get(player.guildId);
+      if (stuckRecovery?.recovering && stuckRecovery.execute) {
+        void stuckRecovery.execute();
+        return;
+      }
+
+      const activeSleep = this.sleepTimers.get(player.guildId);
+      const finishedNaturally = Boolean(
+        payload && "reason" in payload && payload.reason === "finished"
+      );
+      let sleepPauseOnWrap = false;
+      if (activeSleep?.mode === "end_of_track") {
+        const action = activeSleep.action;
+        this.clearSleepTimer(player.guildId);
+        if (finishedNaturally && action === "disconnect") {
+          this.pendingSleepPause.delete(player.guildId);
+          this.onGuildToast(player.guildId, "info", "Sleep timer ended - disconnected from voice.");
+          this.onVoiceStatus(player.guildId, "Sleep timer ended - disconnected from voice channel.");
+          void player.destroy("Sleep timer ended").catch(() => {});
+          return;
+        }
+        if (finishedNaturally && action === "pause") {
+          if (this.getRepeatMode(player.guildId) === "queue") {
+            sleepPauseOnWrap = true;
+          } else {
+            this.onGuildToast(player.guildId, "info", "Sleep timer ended - playback paused.");
+            this.onVoiceStatus(player.guildId, "Sleep timer ended - playback paused.");
+          }
+        }
       }
 
       if (this.getRepeatMode(player.guildId) === "queue") {
@@ -2298,6 +2495,9 @@ export class MusicService {
           if (restManual.length > 0) {
             player.queue.tracks.unshift(...restManual);
           }
+          if (sleepPauseOnWrap) {
+            this.pendingSleepPause.add(player.guildId);
+          }
           this.queueLoopWrapped.add(player.guildId);
           void player.play({ clientTrack: firstTrack, paused: false }).catch(() => {});
           void player.queue.utils.save().catch(() => {});
@@ -2306,6 +2506,7 @@ export class MusicService {
         }
       }
 
+      this.pendingSleepPause.delete(player.guildId);
       this.queueNames.delete(player.guildId);
       this.activePlaylistNames.delete(player.guildId);
       this.queueLoopWrapped.delete(player.guildId);
@@ -2724,7 +2925,14 @@ export class MusicService {
 
       if (!targetChannelUrl && ytmPage?.inlineVideos[0]?.identifier) {
         const discovered = await resolveYouTubeVideoChannel(ytmPage.inlineVideos[0].identifier);
-        if (discovered?.channelUrl) {
+        if (
+          discovered?.channelUrl &&
+          shouldUseTrackChannelForArtist({
+            requestedArtist: cleanName,
+            channelAuthorName: discovered.authorName,
+            channelUrl: discovered.channelUrl,
+          })
+        ) {
           targetChannelUrl = discovered.channelUrl;
         }
       }
@@ -3024,7 +3232,7 @@ export class MusicService {
           existingIds.add(item.info.identifier);
         }
       }
-      filtered = dtos.filter((t) => {
+      filtered = filtered.filter((t) => {
         if (existingIds.has(t.identifier)) return false;
         existingIds.add(t.identifier);
         return true;
@@ -3082,6 +3290,7 @@ export class MusicService {
     }
 
     if (mode === "replace") {
+      this.clearStuckRecovery(guildId, true);
       if (player.queue.tracks.length > 0) {
         await player.queue.splice(0, player.queue.tracks.length);
       }
@@ -3098,6 +3307,7 @@ export class MusicService {
       await player.play({ clientTrack: tracks[0], paused: false });
       await player.queue.utils.save();
     } else if (mode === "now") {
+      this.clearStuckRecovery(guildId, true);
       if (player.queue.current) {
         this.pushPrevious(player, player.queue.current);
       }
@@ -3159,7 +3369,7 @@ export class MusicService {
   ): Promise<{ added: number }> {
     this.autoplayOverrides.set(guildId, true);
     this.autoplayMoods.set(guildId, "all");
-    this.autoplayGeneration.set(guildId, (this.autoplayGeneration.get(guildId) ?? 0) + 1);
+    this.invalidateAutoplay(guildId);
     await this.enqueue(guildId, voiceChannelId, [seedTrack], "replace", requester, textChannelId, {
       skipAutoplayPopulate: true,
       queueName: `${seedTrack.title} Mix`,
@@ -3184,13 +3394,14 @@ export class MusicService {
       10,
       listeners
     );
-    if (related.length > 0) {
-      await player.queue.add(related);
+    const filteredRelated = this.filterAutoplayCandidates(guildId, related);
+    if (filteredRelated.length > 0) {
+      await player.queue.add(filteredRelated);
       await player.queue.utils.save();
     }
 
     this.emitStateChange(guildId);
-    return { added: related.length };
+    return { added: filteredRelated.length };
   }
 
   async playTrack(
@@ -3486,6 +3697,9 @@ export class MusicService {
     const player = this.getPlayer(guildId);
     if (!player) throw new Error("No active player in this server.");
     this.repeatModes.set(guildId, mode);
+    if (mode !== "queue") {
+      this.queueLoopWrapped.delete(guildId);
+    }
     // Keep lavalink-client's internal repeatMode off for "queue" so it doesn't push duplicate
     // tracks after Autoplay; we handle timeline queue wrap-around ourselves.
     await player.setRepeatMode(mode === "track" ? "track" : "off");
@@ -3496,12 +3710,16 @@ export class MusicService {
   async shuffle(guildId: string): Promise<number> {
     const player = this.getPlayer(guildId);
     if (!player) throw new Error("No active player in this server.");
-    if (player.queue.tracks.length < 2) {
+    const { manual, combined } = shuffleManualQueue(player.queue.tracks, (t) =>
+      this.isAutoplayTrack(t)
+    );
+    if (manual.length < 2) {
       throw new Error("Need at least 2 queued tracks to shuffle.");
     }
-    const count = await player.queue.shuffle();
+    player.queue.tracks.splice(0, player.queue.tracks.length, ...combined);
+    await player.queue.utils.save();
     this.emitStateChange(guildId);
-    return count;
+    return manual.length;
   }
 
   async moveTrack(guildId: string, from: number, to: number): Promise<void> {
@@ -3739,7 +3957,9 @@ export class MusicService {
     const player = this.getPlayer(guildId);
     if (!player) throw new Error("No active player in this server.");
     this.dismissedGuilds.set(guildId, Date.now());
-    this.autoplayGeneration.set(guildId, (this.autoplayGeneration.get(guildId) ?? 0) + 1);
+    this.clearStuckRecovery(guildId, true);
+    this.pendingSleepPause.delete(guildId);
+    this.invalidateAutoplay(guildId);
     this.queueNames.delete(guildId);
     this.recentSeeks.delete(guildId);
 
@@ -3768,6 +3988,7 @@ export class MusicService {
   async stop(guildId: string): Promise<void> {
     const player = this.getPlayer(guildId);
     if (!player) return;
+    this.clearStuckRecovery(guildId, true);
     this.clearInactivityTimer(guildId);
     this.clearEmptyVcTimer(guildId);
     this.clearEmptyVcDisconnectTimer(guildId);
@@ -4045,6 +4266,31 @@ export class MusicService {
     return picked;
   }
 
+  private filterAutoplayCandidates(
+    guildId: string,
+    candidates: (Track | UnresolvedTrack)[]
+  ): (Track | UnresolvedTrack)[] {
+    const settings = this.db.getGuildSettings(guildId);
+    const blacklist = settings.blacklistedTerms ?? [];
+    const maxDurMs =
+      settings.maxTrackDurationMinutes > 0 ? settings.maxTrackDurationMinutes * 60_000 : 0;
+
+    return candidates.filter((cand) => {
+      const dto = trackToDTO(cand);
+      if (matchesTrackBlacklist(dto, blacklist)) return false;
+      if (maxDurMs > 0 && !dto.isStream && dto.duration > maxDurMs) return false;
+      if (
+        settings.ytmHideMusicVideos &&
+        (dto.sourceName.toLowerCase() === "youtubemusic" ||
+          dto.sourceName.toLowerCase() === "youtube") &&
+        isOfficialMusicVideoTitle(dto.title)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }
+
   async populateAutoplayQueue(
     guildId: string,
     replaceExisting = false,
@@ -4058,7 +4304,7 @@ export class MusicService {
 
     const gen = (this.autoplayGeneration.get(guildId) ?? 0) + 1;
     this.autoplayGeneration.set(guildId, gen);
-    this.autoplayInFlight.add(guildId);
+    this.autoplayInFlight.set(guildId, gen);
 
     try {
       const manualTracks = player.queue.tracks.filter((t) => !this.isAutoplayTrack(t));
@@ -4104,24 +4350,7 @@ export class MusicService {
         return 0;
       }
 
-      const settings = this.db.getGuildSettings(guildId);
-      const maxDurMs =
-        settings.maxTrackDurationMinutes > 0 ? settings.maxTrackDurationMinutes * 60_000 : 0;
-      const safeCandidates = candidates.filter((cand) => {
-        const dto = trackToDTO(cand);
-        if (matchesTrackBlacklist(dto, settings.blacklistedTerms ?? [])) return false;
-        if (maxDurMs > 0 && !dto.isStream && dto.duration > maxDurMs) return false;
-        if (
-          settings.ytmHideMusicVideos &&
-          (dto.sourceName.toLowerCase() === "youtubemusic" ||
-            dto.sourceName.toLowerCase() === "youtube") &&
-          isOfficialMusicVideoTitle(dto.title)
-        ) {
-          return false;
-        }
-        return true;
-      });
-      const finalCandidates = safeCandidates.length > 0 ? safeCandidates : candidates;
+      const finalCandidates = this.filterAutoplayCandidates(guildId, candidates);
 
       if (finalCandidates.length > 0) {
         await player.queue.add(finalCandidates);
@@ -4133,7 +4362,7 @@ export class MusicService {
       console.warn(`[Autoplay] Failed to populate queue for guild ${guildId}:`, error);
       return 0;
     } finally {
-      if (this.autoplayGeneration.get(guildId) === gen) {
+      if (this.autoplayInFlight.get(guildId) === gen) {
         this.autoplayInFlight.delete(guildId);
       }
     }
@@ -4160,8 +4389,7 @@ export class MusicService {
       if (enabled) {
         await this.populateAutoplayQueue(guildId, false, preferredUserId);
       } else {
-        this.autoplayGeneration.set(guildId, (this.autoplayGeneration.get(guildId) ?? 0) + 1);
-        this.autoplayInFlight.delete(guildId);
+        this.invalidateAutoplay(guildId);
         await this.clearAutoplayTracksFromQueue(player);
         this.emitStateChange(guildId);
       }
@@ -4367,6 +4595,7 @@ export class MusicService {
   private async handleAutoplay(player: Player, lastPlayedTrack: Track): Promise<void> {
     if (!this.isAutoplayEnabled(player.guildId)) return;
     if (this.getRepeatMode(player.guildId) === "queue") return;
+    if (this.stuckRecoveries.get(player.guildId)?.recovering) return;
     if (!lastPlayedTrack?.info?.title) return;
 
     try {
@@ -4389,8 +4618,9 @@ export class MusicService {
         8,
         listeners
       );
-      if (candidates.length > 0) {
-        await player.queue.add(candidates);
+      const finalCandidates = this.filterAutoplayCandidates(player.guildId, candidates);
+      if (finalCandidates.length > 0) {
+        await player.queue.add(finalCandidates);
         await player.queue.utils.save();
       }
     } catch (error) {
@@ -4453,7 +4683,7 @@ export class MusicService {
       const currentPlayer = this.getPlayer(guildId);
       if (!currentPlayer) return;
       if (this.getHumanListenerCount(guildId) > 0) return;
-      if (!this.autoPausedByEmptyVc.has(guildId) && currentPlayer.queue.current) return;
+      if (!currentPlayer.paused && currentPlayer.queue.current) return;
 
       this.onVoiceStatus(
         guildId,
@@ -4520,7 +4750,6 @@ export class MusicService {
       this.clearInactivityTimer(guildId);
 
       if (player.paused) {
-        this.autoPausedByEmptyVc.add(guildId);
         this.scheduleEmptyVcDisconnect(guildId);
         this.emitStateChange(guildId);
         return;
@@ -4622,7 +4851,6 @@ export class MusicService {
           this.clearEmptyVcTimer(guildId);
           this.handleVoiceChannelEmpty(guildId);
         } else {
-          this.autoPausedByEmptyVc.add(guildId);
           this.scheduleEmptyVcDisconnect(guildId);
           this.emitStateChange(guildId);
         }
@@ -4685,7 +4913,7 @@ export class MusicService {
   }
 
   isPrivileged(guildId: string, userId: string): boolean {
-    if (config.ownerUserId && config.ownerUserId === userId) {
+    if ((config.ownerUserId && config.ownerUserId === userId) || this.botOwnerChecker?.(userId)) {
       return true;
     }
     const guild = this.client.guilds.cache.get(guildId);
@@ -4774,9 +5002,14 @@ export class MusicService {
       throw new Error("Vote-skip is not enabled on this server (DJ role required).");
     }
     const listeners = this.getActiveListeners(guildId);
-    const inVc = listeners.some((l) => l.id === userId);
-    if (!inVc) {
+    const listener = listeners.find((l) => l.id === userId);
+    if (!listener) {
       throw new Error("You must be in the bot's voice channel to vote to skip.");
+    }
+    if (settings.ignoreDeafenedListeners && listener.deafened) {
+      throw new Error(
+        "Deafened listeners cannot vote to skip while Ignore Deafened Listeners is enabled."
+      );
     }
     let set = this.voteSkips.get(guildId);
     if (!set) {

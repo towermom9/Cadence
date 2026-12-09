@@ -589,25 +589,36 @@ export const PlayerBar = memo(function PlayerBar({
               if (!track) return;
               onTrackContextMenu(e, track, { isCurrent: true });
             }}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                onToggleDrawer();
-              }
-            }}
             className="flex min-w-0 cursor-pointer items-center gap-3 rounded-lg px-2 py-1 text-left transition hover:bg-white/[0.06]"
           >
-            <TrackArtwork
-              track={track}
-              className="h-10 w-10 shrink-0 rounded"
-              iconClassName="h-5 w-5"
-            />
+            <button
+              type="button"
+              data-inline-btn="true"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleDrawer();
+              }}
+              aria-label={drawerOpen ? "Close Now Playing" : "Open Now Playing"}
+              className="shrink-0 rounded focus:outline-none"
+            >
+              <TrackArtwork
+                track={track}
+                className="h-10 w-10 shrink-0 rounded"
+                iconClassName="h-5 w-5"
+              />
+            </button>
             <div className="min-w-0">
-              <p className="truncate text-sm font-medium text-white">
+              <button
+                type="button"
+                data-inline-btn="true"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleDrawer();
+                }}
+                className="block max-w-full truncate text-left text-sm font-medium text-white hover:underline"
+              >
                 {track ? track.title : "Nothing playing"}
-              </p>
+              </button>
               <p className="truncate text-xs text-zinc-400">
                 {track ? (
                   <>

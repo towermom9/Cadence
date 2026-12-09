@@ -29,6 +29,7 @@ export function useVolumeControl({
 
   const localVolumeRef = useRef(safeServer);
   const isDraggingRef = useRef(false);
+  const cancelledRef = useRef(false);
   const lastNonZeroRef = useRef(safeServer > 0 ? safeServer : 100);
   const lastSentRef = useRef(safeServer);
   const pendingRef = useRef<number | null>(null);
@@ -145,6 +146,7 @@ export function useVolumeControl({
   );
 
   const startEditing = useCallback(() => {
+    cancelledRef.current = false;
     setIsEditing(true);
     setDraft(String(localVolumeRef.current));
   }, []);
@@ -154,6 +156,12 @@ export function useVolumeControl({
   }, []);
 
   const commitDraft = useCallback(() => {
+    if (cancelledRef.current) {
+      cancelledRef.current = false;
+      setIsEditing(false);
+      setDraft(String(localVolumeRef.current));
+      return;
+    }
     setIsEditing(false);
     const parsed = Number.parseInt(draft.replace(/[^0-9]/g, ""), 10);
     if (!Number.isFinite(parsed)) {
@@ -168,6 +176,7 @@ export function useVolumeControl({
   }, [draft, flushCommit]);
 
   const cancelEditing = useCallback(() => {
+    cancelledRef.current = true;
     setDraft(String(localVolumeRef.current));
     setIsEditing(false);
   }, []);

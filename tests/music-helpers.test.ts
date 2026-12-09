@@ -13,6 +13,7 @@ import {
   parseYouTubeViewCount,
   pickTracksToPreload,
   shouldUseTrackChannelForArtist,
+  shuffleManualQueue,
 } from "../server/music";
 
 function makeTrack(overrides: Partial<TrackDTO>): TrackDTO {
@@ -547,5 +548,43 @@ describe("server/music artist page, YTM video filter & blacklist helpers", () =>
       isAutoplay: (t) => (t.userData as { isAutoplay?: number } | undefined)?.isAutoplay === 1,
     });
     expect(loopCandidates).toEqual([u1, prevOldest]);
+  });
+
+  test("shuffleManualQueue shuffles only manual tracks and preserves autoplay tail", () => {
+    const m1 = { id: "m1", isAuto: false };
+    const m2 = { id: "m2", isAuto: false };
+    const m3 = { id: "m3", isAuto: false };
+    const a1 = { id: "a1", isAuto: true };
+    const a2 = { id: "a2", isAuto: true };
+
+    const result = shuffleManualQueue([m1, m2, m3, a1, a2], (t) => t.isAuto, () => 0);
+    expect(result.manual.length).toBe(3);
+    expect(result.autoplay).toEqual([a1, a2]);
+    expect(result.combined.slice(-2)).toEqual([a1, a2]);
+    expect(result.combined.slice(0, 3).map((t) => t.id).sort()).toEqual(["m1", "m2", "m3"]);
+  });
+
+  test("shouldUseTrackChannelForArtist rejects label channels when trackAuthor is omitted", () => {
+    expect(
+      shouldUseTrackChannelForArtist({
+        requestedArtist: "IU",
+        channelAuthorName: "1theK",
+        channelUrl: "https://www.youtube.com/@1theK",
+      })
+    ).toBe(false);
+    expect(
+      shouldUseTrackChannelForArtist({
+        requestedArtist: "IU",
+        channelAuthorName: "IU Official",
+        channelUrl: "https://www.youtube.com/@dlwlrma",
+      })
+    ).toBe(false);
+    expect(
+      shouldUseTrackChannelForArtist({
+        requestedArtist: "IU",
+        channelAuthorName: "IU - Topic",
+        channelUrl: "https://www.youtube.com/channel/UC3SyT4_WLHzN7JmHQwKQZww",
+      })
+    ).toBe(true);
   });
 });

@@ -5,6 +5,7 @@ import pkg from "../package.json";
 import {
   parseChangelogMarkdown,
   renderChangelogDocsHtml,
+  renderInlineMarkdown,
 } from "../scripts/sync-changelog-docs";
 
 describe("CHANGELOG.md & docs/docs/reference/changelog sync", () => {
@@ -27,5 +28,14 @@ describe("CHANGELOG.md & docs/docs/reference/changelog sync", () => {
     const expectedHtml = renderChangelogDocsHtml(markdown).replace(/\r\n/g, "\n");
     const actualHtml = docsHtml.replace(/\r\n/g, "\n");
     expect(actualHtml).toBe(expectedHtml);
+  });
+
+  test("renders bold spans wrapping inline code without breaking code escaping", () => {
+    expect(renderInlineMarkdown("Added **Discord `/community` Slash Commands**")).toBe(
+      "Added <strong>Discord <code>/community</code> Slash Commands</strong>"
+    );
+    expect(renderInlineMarkdown("Preserves `**literal** <tag>` inside code")).toBe(
+      "Preserves <code>**literal** &lt;tag&gt;</code> inside code"
+    );
   });
 });

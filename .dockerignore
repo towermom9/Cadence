@@ -1,0 +1,11 @@
+node_modules
+.git
+.gitignore
+data
+web/dist
+lavalink/logs
+lavalink/plugins
+*.sqlite*
+.env
+.env.*
+!.env.example

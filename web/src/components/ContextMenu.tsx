@@ -793,6 +793,7 @@ export function ContextMenu({
   if (isMobileSheet) {
     return (
       <div
+        data-context-menu-backdrop="true"
         onClick={(e) => {
           if (e.target === e.currentTarget) onClose();
         }}

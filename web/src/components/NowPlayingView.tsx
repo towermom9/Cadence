@@ -183,6 +183,13 @@ function MobileSeekBar({
     onSeek(Math.round(target));
   };
 
+  const cancelScrub = () => {
+    if (scrubMsRef.current === null) return;
+    scrubMsRef.current = null;
+    setScrubMs(null);
+    applyVisual(computeLiveAnchorPosition(playbackAnchor, fallbackPosition, duration));
+  };
+
   const initialPos =
     scrubMs !== null
       ? scrubMs
@@ -206,7 +213,9 @@ function MobileSeekBar({
           applyVisual(val);
         }}
         onPointerUp={commitSeek}
+        onPointerCancel={cancelScrub}
         onTouchEnd={commitSeek}
+        onTouchCancel={cancelScrub}
         onMouseUp={commitSeek}
         onBlur={commitSeek}
         onKeyUp={(e) => {
@@ -626,6 +635,7 @@ export function NowPlayingView({
   const isSheetOpen = mobileSheetState !== "collapsed";
   const [mobileVolumeOpen, setMobileVolumeOpen] = useState(false);
   const [mobileSleepOpen, setMobileSleepOpen] = useState(false);
+  const [sleepNowMs, setSleepNowMs] = useState(() => Date.now());
   const [dragSource, setDragSource] = useState<DragTimelineItem | null>(null);
   const [dragTarget, setDragTarget] = useState<DragTimelineItem | null>(null);
   const [dragOverPosition, setDragOverPosition] = useState<"above" | "below" | null>(null);
@@ -662,6 +672,7 @@ export function NowPlayingView({
   const dragFrameRef = useRef<number | null>(null);
   const pendingDragYRef = useRef<number | null>(null);
   const prevSheetStateRef = useRef<MobileSheetState>(mobileSheetState);
+  const prevHasCurrentRef = useRef<boolean>(Boolean(playerState?.current));
   const dismissResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sheetDragStartRef = useRef<{
     startY: number;
@@ -723,6 +734,17 @@ export function NowPlayingView({
 
   const current = playerState?.current ?? null;
   const queue = playerState?.queue ?? [];
+  const sleepTimerEndsAt =
+    playerState?.sleepTimer?.mode === "duration" ? playerState.sleepTimer.endsAt : null;
+
+  useEffect(() => {
+    if (!sleepTimerEndsAt) return;
+    setSleepNowMs(Date.now());
+    const id = setInterval(() => {
+      setSleepNowMs(Date.now());
+    }, 15_000);
+    return () => clearInterval(id);
+  }, [sleepTimerEndsAt]);
   const autoplayEnabled = Boolean(playerState?.autoplay);
   const autoplayMood = playerState?.autoplayMood ?? "all";
   const stepSeconds = Math.max(5, Math.min(30, Math.round(artworkSeekSeconds || 10)));
@@ -1450,10 +1472,17 @@ export function NowPlayingView({
   useLayoutEffect(() => {
     const stateChanged = prevSheetStateRef.current !== mobileSheetState;
     prevSheetStateRef.current = mobileSheetState;
+    const hasCurrent = Boolean(currentTrackKey);
+    const hasCurrentChanged = prevHasCurrentRef.current !== hasCurrent;
+    prevHasCurrentRef.current = hasCurrent;
 
     if (sheetDragStartRef.current !== null) return;
 
     if (animFrameRef.current !== null && animTargetRef.current === restSheetY) {
+      if (hasCurrentChanged && hasCurrent) {
+        const y = currentSheetYRef.current > 0 ? currentSheetYRef.current : restSheetY;
+        writeSheetMetrics(computeMobileSheetMetrics(y, sheetBounds));
+      }
       return;
     }
 
@@ -1463,7 +1492,15 @@ export function NowPlayingView({
       cancelSheetAnim();
       writeSheetMetrics(computeMobileSheetMetrics(restSheetY, sheetBounds));
     }
-  }, [animateSheetTo, cancelSheetAnim, mobileSheetState, restSheetY, sheetBounds, writeSheetMetrics]);
+  }, [
+    animateSheetTo,
+    cancelSheetAnim,
+    currentTrackKey,
+    mobileSheetState,
+    restSheetY,
+    sheetBounds,
+    writeSheetMetrics,
+  ]);
 
   const applyLiveSheetOffset = useCallback(
     (y: number) => {
@@ -1724,6 +1761,7 @@ export function NowPlayingView({
       {current && (
         <div
           ref={miniBarBgRef}
+          style={{ opacity: 0 }}
           className="mobile-np-mini-bar-bg pointer-events-none absolute inset-x-0 top-0 z-20 h-[68px] border-b border-white/10 bg-[#111111] lg:hidden"
         />
       )}
@@ -1733,7 +1771,7 @@ export function NowPlayingView({
         <div
           ref={artRef}
           aria-hidden="true"
-          style={{ borderRadius: `${MOBILE_ART_BASE_RADIUS}px` }}
+          style={{ borderRadius: `${MOBILE_ART_BASE_RADIUS}px`, opacity: 0 }}
           className="mobile-np-art-morph pointer-events-none absolute left-0 top-0 z-[22] overflow-hidden bg-[#181818] lg:hidden"
         >
           <TrackArtwork track={current} className="h-full w-full" iconClassName="h-16 w-16" />
@@ -1744,6 +1782,7 @@ export function NowPlayingView({
         <div
           ref={scrimRef}
           aria-hidden="true"
+          style={{ opacity: 0 }}
           className="mobile-np-art-scrim pointer-events-none absolute inset-0 z-[23] lg:hidden"
         />
       )}
@@ -1752,6 +1791,9 @@ export function NowPlayingView({
       {current && (
         <div
           ref={miniBarRef}
+          aria-hidden={mobileSheetState !== "full"}
+          inert={mobileSheetState !== "full" ? true : undefined}
+          style={{ opacity: 0 }}
           onTouchStart={handleSheetHandleTouchStart}
           onTouchMove={handleSheetHandleTouchMove}
           onTouchEnd={handleSheetHandleTouchEnd}
@@ -1763,6 +1805,7 @@ export function NowPlayingView({
           <button
             type="button"
             data-inline-btn="true"
+            tabIndex={mobileSheetState === "full" ? 0 : -1}
             onClick={() => {
               if (sheetDraggedRef.current) {
                 sheetDraggedRef.current = false;
@@ -1776,6 +1819,7 @@ export function NowPlayingView({
             <span
               ref={miniArtRef}
               aria-hidden="true"
+              style={{ opacity: 0 }}
               className="h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-[#181818]"
             >
               <TrackArtwork track={current} className="h-full w-full" iconClassName="h-4 w-4" />
@@ -1791,6 +1835,7 @@ export function NowPlayingView({
             <button
               type="button"
               data-inline-btn="true"
+              tabIndex={mobileSheetState === "full" ? 0 : -1}
               onClick={onTogglePause}
               aria-label={playerState?.paused ? "Play" : "Pause"}
               className="inline-flex h-10 w-10 items-center justify-center rounded-full text-white transition hover:bg-white/10"
@@ -1804,6 +1849,7 @@ export function NowPlayingView({
             <button
               type="button"
               data-inline-btn="true"
+              tabIndex={mobileSheetState === "full" ? 0 : -1}
               onClick={onSkip}
               aria-label="Skip"
               className="inline-flex h-10 w-10 items-center justify-center rounded-full text-white transition hover:bg-white/10"
@@ -1818,6 +1864,8 @@ export function NowPlayingView({
       <div className="mobile-np-hero relative z-25 min-h-0 min-w-0 flex-1 overflow-hidden lg:col-span-7 lg:flex lg:flex-initial lg:flex-col lg:justify-center lg:overflow-visible">
         <div
           ref={heroUiRef}
+          aria-hidden={mobileSheetState === "full"}
+          inert={mobileSheetState === "full" ? true : undefined}
           className={`mobile-np-hero-ui max-lg:absolute max-lg:inset-0 max-lg:z-25 max-lg:flex max-lg:flex-col lg:hidden ${
             mobileSheetState === "full" && !isDraggingSheet
               ? "max-lg:pointer-events-none"
@@ -2114,7 +2162,7 @@ export function NowPlayingView({
                         {playerState?.sleepTimer?.mode === "end_of_track"
                           ? "Sleep: End"
                           : playerState?.sleepTimer?.endsAt
-                            ? `Sleep: ${Math.max(1, Math.ceil((playerState.sleepTimer.endsAt - Date.now()) / 60_000))}m`
+                            ? `Sleep: ${Math.max(1, Math.ceil((playerState.sleepTimer.endsAt - sleepNowMs) / 60_000))}m`
                             : "Sleep"}
                       </span>
                     </button>
@@ -2627,6 +2675,7 @@ export function NowPlayingView({
                     key={`prev-${track.identifier}-${prevIndex}`}
                     swipeEnabled={privileged}
                     longPressMs={longPressMs}
+                    resetKey={previousEntries.length}
                     onSwipeRemove={() => onRemovePreviousTrack(prevIndex)}
                     onLongPress={(x, y) => openTrackMenuAt(x, y, track, { previousIndex: prevIndex })}
                     className="rounded-lg"
@@ -3045,6 +3094,7 @@ export function NowPlayingView({
                     key={`q-${track.identifier}-${queueIndex}`}
                     swipeEnabled={privileged}
                     longPressMs={longPressMs}
+                    resetKey={queue.length}
                     onSwipeRemove={() => onRemoveTrack(queueIndex)}
                     onLongPress={(x, y) => openTrackMenuAt(x, y, track, { queueIndex })}
                     className="rounded-lg"
@@ -3374,6 +3424,7 @@ export function NowPlayingView({
                         key={`auto-${track.identifier}-${queueIndex}`}
                         swipeEnabled={privileged}
                         longPressMs={longPressMs}
+                        resetKey={queue.length}
                         onSwipeRemove={() => onRemoveTrack(queueIndex)}
                         onLongPress={(x, y) => openTrackMenuAt(x, y, track, { queueIndex })}
                         className="rounded-lg"

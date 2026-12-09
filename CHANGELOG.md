@@ -3,6 +3,32 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.3.0] - 2026-12-09
+
+- Fixed critical and high-severity RBAC, cross-guild IDOR, and Bot Owner privilege issues:
+  - Fixed cross-guild IDOR in `CadenceBot.hasGuildAccess()` (`server/bot.ts`) and `/api/stats*` (`server/web.ts`) so non-members cannot read another server's Wrapped stats, PNG cards, or listener lists when `accessRoleIds` is empty.
+  - Enforced guild membership and `hasGuildAccess()` checks on WebSocket `getLyrics`, `findInitialGuildForUser`, and `sendInitialSnapshot` (`server/ws.ts`).
+  - Aligned Tier 2 DJ / Vote-Skip RBAC across WebSocket (`playTrack`, `playPrevious`, `restoreSession`, `seek`) and Discord (`/seek`, `/replay`, `/forward`, `/rewind`, `/restore`, `?replay`, `?ff`, `?rw`, `?restore`), and updated `/remove` (`server/bot.ts`) to use `canRemoveTrack()` so Tier 1 users can remove their own queued tracks.
+  - Removed server-wide `guild_settings` (`pauseOnEmpty`, `pauseOnEmptySeconds`) mutation from WebSocket `updatePreferences` (`server/ws.ts`), keeping Empty VC Auto-Pause restricted to Tier 3 Server Settings.
+  - Wired `MusicService.setBotOwnerChecker()` (`server/music.ts`, `server/bot.ts`) so Bot Owners configured via `.env` or Discord Teams pass `isPrivileged` checks.
+- Fixed audio playback, queue, Autoplay, Sleep Timer, and Empty VC state bugs (`server/music.ts`):
+  - Coordinated `trackStuck` one-shot stall recovery with `lavalink-client`'s `autoSkip` behavior so stalled recovery restores displaced upcoming tracks and avoids duplicate play history.
+  - Updated `MusicService.shuffle()` (`shuffleManualQueue`) to shuffle only manual queue tracks while keeping Autoplay recommendations separated at the tail of the queue.
+  - Fixed `allowDuplicates = false` in `enqueue()` so `blacklistedTerms` and `maxTrackDurationMinutes` guardrails are preserved instead of overwritten.
+  - Enforced `blacklistedTerms`, `maxTrackDurationMinutes`, and `ytmHideMusicVideos` across `handleAutoplay()`, `populateAutoplayQueue()`, and `startMix()` with no unfiltered fallback, and keyed `autoplayInFlight` by generation to eliminate deadlocks after `dismissQueue()`, `startMix()`, or `toggleAutoplay(false)`.
+  - Handled `end_of_track` Sleep Timers in `queueEnd`, preserved `trackStart` cleanup on `pendingSleepPause`, stopped marking manually paused players as `autoPausedByEmptyVc`, cleared `queueLoopWrapped` when leaving Queue Loop, validated `inlineVideos[0]` channel fallbacks in `getArtistProfile()`, and rejected deafened vote-skip attempts upfront when `ignoreDeafenedListeners` is enabled.
+- Fixed Discord bot, auth, database, and logging edge cases:
+  - Added `OWNER_USER_ID` env var support (`server/config.ts`) and stopped System Settings DB helpers (`server/db.ts`) from snapshotting `.env` credentials into `app_config` with `setup_completed = 1`; preserved explicit `"UTC"` server timezone (`timezone_explicit`) across restarts.
+  - Guarded `startLiveLyricsSession` (`server/bot.ts`) with monotonic `liveLyricsGenerations` to prevent orphaned messages and leaked intervals, preserved `positionSync` / `lavalinkStatusChange` handlers across `CadenceBot.resetClient()`, fixed `cadence:stop` confirmation timing and `handleButton` auth/controller tracking, fixed `?related` in Dedicated Request Channel mode, and deduplicated Monthly Wrapped personal DMs (`last_wrapped_dm_month`).
+  - Improved `resolveUserGuildContext()` uncached member fetching and OAuth admin fallback, hardened `server/logger.ts` secret redaction, standardized remaining plain-text bot replies and `?grab` DM onto `EmbedBuilder` cards, disconnected active WS sessions on `/api/auth/logout`, aligned `canAccessSystem` with `/api/system/*`, stripped `requester` from shared endpoint caches, bounded `dailyRecCache` with `TtlCache`, deduplicated concurrent OAuth2 token refreshes (`server/auth.ts`), and hydrated `botOwnerIds` on `Events.GuildCreate`.
+- Fixed Web & Mobile UI, gesture, navigation, and accessibility bugs:
+  - Fixed mobile Now Playing morph elements (`miniBarRef`, `miniBarBgRef`, `scrimRef`, `artRef`) flashing visible/unpositioned when opening from an idle `current === null` state (`web/src/components/NowPlayingView.tsx`).
+  - Fixed boot/reconnect `/api/me` refresh throttling (`web/src/App.tsx`), artist/playlist drill-down `viewHistory` + `reconcilePopState` Back stack handling (`web/src/utils/navigation.ts`), `Escape` revert handling in `useVolumeControl` and `NumericSlider`, cross-guild `useCadenceSocket` isolation, `useGlobalLongPress` ContextMenu click exemption & native `contextmenu` cancellation, and debounced Server Settings flushing on unmount/server switch (`web/src/components/SettingsView.tsx`).
+  - Improved accessibility (`aria-hidden` / `inert` on hidden mobile Now Playing layers, separated `<PlayerBar>` interactive buttons, disabled `ownerOnlyInvites` switch for non-bot-owners), added live mobile Sleep Timer countdown ticks and `MobileSeekBar` cancel handlers, gated Community Playlist creation when no server is selected, fixed `SwipeableQueueRow` swipe reset on duplicate tracks, and cleared stale subject tracks when closing Now Playing.
+- Fixed Docker, Lavalink, CI, changelog rendering, and documentation issues:
+  - Added `.dockerignore`, pruned `devDependencies` in `Dockerfile`, added `build:` keys, `./data` default mount, configurable port/env forwarding, and `service_healthy` in `docker-compose.yml`, added `HEALTHCHECK` to `lavalink/Dockerfile`, prevented duplicate plugin JARs in `lavalink/entrypoint.sh`, and restored `400ms`/`1000ms` Lavalink buffers in `lavalink/application.yml`.
+  - Added a `verify` CI gate to `.github/workflows/docker-publish.yml`, expanded `.githooks/pre-commit` to run `typecheck` and `bun test`, fixed `renderInlineMarkdown` in `scripts/sync-changelog-docs.ts` for bold inline code, and updated `README.md`, `.env.example`, and `docs/` pages.
+
 ## [0.2.25] - 2026-12-08
 
 - Fixed mutual Discord servers disappearing after a restart or once Discord's 7-day OAuth2 access token expires (forcing sign-out/sign-in while playback still worked):

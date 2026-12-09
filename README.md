@@ -43,12 +43,12 @@ A free and open-source Discord music bot and real-time web dashboard inspired by
 - `Unified Single-Process Architecture` running the Discord bot (`discord.js`), HTTP/OAuth2 + WebSocket server (`Hono` on `Bun`), React 19 web dashboard, and `bun:sqlite` storage in one lightweight container - no MongoDB or IPC bridge required.
 - `Pre-Bundled Self-Contained Lavalink Image` that automatically resolves and bundles the latest `youtube-plugin` (beta/snapshot), `LavaSrc`, and `LavaLyrics` JARs from `maven.lavalink.dev` for ~7-second cold starts and zero host config file mounts.
 - `YouTube Music Inspired Web Dashboard` with real-time 60fps progress interpolation, instant logarithmic volume curve (`x^1.6`), live Up Next / Lyrics / Related tabs, right-click context menus, and mobile PWA bottom-bar navigation.
-- `True Timeline Queue with Full Drag & Drop` supporting past history, the active track, and upcoming queue items - drag the currently playing song anywhere in the timeline without interrupting playback, and keep manual queue tracks strictly separated from Autoplay suggestions.
+- `True Timeline Queue with Full Drag & Drop` supporting past history, the active track, and upcoming queue items - drag the currently playing song anywhere in the timeline without interrupting playback, keep manual queue tracks strictly separated from Autoplay suggestions, and enjoy seamless transitions via background **next-track pre-resolution** (`preloadNextTracks`).
 - `Smart Autoplay with 7 Moods` (`All`, `Familiar`, `Discover`, `Popular`, `Deep Cuts`, `Chill`, `Upbeat`) powered by listener history, liked tracks, and YouTube Music radio mixes, with customizable click behavior (`Play now`, `Play next`, or `Add to end`).
 - `Synced ELRC & LRC Lyrics` via LavaLyrics and LRCLIB with word-tag stripping, click-any-line-to-seek, and smooth auto-scroll that automatically pauses when you scroll manually.
 - `Dynamic Theme Accents, Custom Colors & AMOLED Mode` with 9 preset accents, custom hex color swatches with live WCAG contrast validation, true `#000000` AMOLED surfaces, and artwork Ambience glow.
 - `Accessibility, Internationalization & Localization` designed around Material 3 adaptive clarity and W3C Web Accessibility Initiative / WCAG 2.2 principles (High Contrast, Reduce Motion, `90%-130%` Text Scale, Enhanced Keyboard Focus Rings, `>= 44px` Touch Targets, Skip Link, Screen Reader Track Announcements, typeable sliders, mobile touch queue drag, and multi-language support across English, Spanish, Japanese, Indonesian, German, and French). See [LOCALIZATION.md](LOCALIZATION.md).
-- `4-Tier Discord Role-Based Access Control` cascading cleanly from **Tier 1 (User)** -> **Tier 2 (DJ)** -> **Tier 3 (Admin / Server Settings)** -> **Tier 4 (Server Owner & Bot Owner / System Diagnostics)** using your logged-in Discord identity.
+- `4-Tier Discord Role-Based Access Control` cascading cleanly from **Tier 1 (User)** -> **Tier 2 (DJ)** -> **Tier 3 (Admin / Server Settings)** -> **Tier 4 (Server Owner & Bot Owner / System Diagnostics)** using your logged-in Discord identity with automatic OAuth2 token refresh, mutual server cache fallback, and optional **Bot Owner-Only Server Invites** (`ownerOnlyInvites`).
 - `Guided 4-Step Web Onboarding Wizard` that validates your Discord Bot Token and Gateway Intents live, generates your OAuth2 Redirect URI, and launches the bot without touching config files.
 - `Vocard-Style Discord VC Chat Controller` that automatically posts interactive Now Playing controls (`Back`, `Pause/Resume`, `Skip`, `Leave`, `❤️`, `Queue`, `Web`) into your voice channel's text chat - even when playback is started from the web dashboard.
 
@@ -105,7 +105,7 @@ A free and open-source Discord music bot and real-time web dashboard inspired by
 | **Tier 1 · User** | Everyone in the server by default, or members with configured **Basic Access Roles** | Search, play/enqueue tracks, view queue/lyrics/related, manage personal playlists/likes/pins, remove own queued tracks |
 | **Tier 2 · DJ** | Members with the configured **DJ Role** (or alone in voice channel) | All Tier 1 permissions + skip, back, seek, volume, loop, shuffle, autoplay, filters, drag/reorder/clear/dismiss queue, remove any track, disconnect |
 | **Tier 3 · Admin** | Members with configured **Admin Roles** or Discord `Manage Server` / `Administrator` | All Tier 2 permissions + **Server Settings** tab & `/settings` command |
-| **Tier 4 · Owner** | Discord **Server Owner** or **Bot Owner** | All Tier 3 permissions + **System Settings** tab (live domain/Redirect URI configuration, runtime & Lavalink plugin versions, one-click redacted debug log export) |
+| **Tier 4 · Owner** | Discord **Server Owner** or **Bot Owner** | All Tier 3 permissions + **System Settings** tab (live domain/Redirect URI configuration, Bot Owner-only server invite lock, runtime & Lavalink plugin versions, one-click redacted debug log export) |
 
 </details>
 
@@ -125,6 +125,9 @@ services:
   cadence:
     container_name: cadence
     image: ghcr.io/towermom9/cadence:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
     restart: unless-stopped
     env_file:
       - path: .env
@@ -134,24 +137,29 @@ services:
       - LAVALINK_PORT=2333
       - LAVALINK_PASSWORD=${LAVALINK_PASSWORD:-youshallnotpass}
       - DATA_DIR=/app/data
+      - DASHBOARD_URL=${DASHBOARD_URL:-http://localhost:8686}
     ports:
-      - "8686:8000"
+      - "${CADENCE_PORT:-8686}:8000"
     volumes:
-      - /DATA/AppData/cadence/data:/app/data
+      - ${CADENCE_DATA_DIR:-./data}:/app/data
     networks:
       - cadence
     depends_on:
       lavalink:
-        condition: service_started
+        condition: service_healthy
 
   lavalink:
     container_name: cadence-lavalink
     image: ghcr.io/towermom9/cadence-lavalink:latest
+    build:
+      context: ./lavalink
+      dockerfile: Dockerfile
     restart: unless-stopped
     environment:
       - _JAVA_OPTIONS=-Xmx1G
       - SERVER_PORT=2333
       - LAVALINK_SERVER_PASSWORD=${LAVALINK_PASSWORD:-youshallnotpass}
+      - TRACK_STUCK_THRESHOLD_MS=${TRACK_STUCK_THRESHOLD_MS:-20000}
       - SPOTIFY_CLIENT_ID=${SPOTIFY_CLIENT_ID:-}
       - SPOTIFY_CLIENT_SECRET=${SPOTIFY_CLIENT_SECRET:-}
       - DEEZER_ENABLED=${DEEZER_ENABLED:-false}
@@ -162,6 +170,7 @@ services:
       - YT_OAUTH_ENABLED=${YT_OAUTH_ENABLED:-false}
       - YT_OAUTH_REFRESH_TOKEN=${YT_OAUTH_REFRESH_TOKEN:-}
       - YT_CIPHER_URL=http://yt-cipher:8001
+      - YT_CIPHER_PASSWORD=${YT_CIPHER_PASSWORD:-}
       - SPOTIFY_TOKEN_ENDPOINT=http://spotify-tokener:49152/api/token
     expose:
       - "2333"
@@ -215,7 +224,7 @@ Then open **[http://localhost:8686](http://localhost:8686)** (or your configured
    - Enable **Message Content Intent** *(recommended for `?play` prefix commands)*.
 3. Under **OAuth2 → General**:
    - Copy your **Client ID** and **Client Secret**.
-   - Under **Redirects**, add `<YOUR_DASHBOARD_URL>/api/auth/callback` (e.g. `http://localhost:8000/api/auth/callback` or `https://cadence.example.com/api/auth/callback`).
+   - Under **Redirects**, add `<YOUR_DASHBOARD_URL>/api/auth/callback` (e.g. `http://localhost:8686/api/auth/callback` for Docker Compose, `http://localhost:8000/api/auth/callback` for local dev, or `https://cadence.example.com/api/auth/callback`).
 
 </details>
 
@@ -226,15 +235,20 @@ Copy [.env.example](./.env.example) to `.env` if you want to pre-configure crede
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `PORT` | *(empty)* | HTTP & WebSocket server port |
-| `DASHBOARD_URL` | *(empty)* | Public URL used for Discord OAuth2 callbacks & embeds |
+| `PORT` | `8000` | Internal HTTP & WebSocket server port |
+| `CADENCE_PORT` | `8686` | Host port mapped by Docker Compose (`${CADENCE_PORT}:8000`) |
+| `CADENCE_DATA_DIR` | `./data` | Host directory mounted to `/app/data` by Docker Compose |
+| `DASHBOARD_URL` | `http://localhost:8000` | Public URL used for Discord OAuth2 callbacks & embeds (`http://localhost:8686` in Docker Compose) |
+| `DISCORD_REDIRECT_URI` | *(auto)* | Optional OAuth2 callback override (defaults to `${DASHBOARD_URL}/api/auth/callback`) |
 | `SETUP_TOKEN` | *(empty)* | Optional passcode required by the onboarding wizard on public hosts |
 | `DISCORD_TOKEN` | *(empty)* | Discord Bot Token |
 | `DISCORD_CLIENT_ID` | *(empty)* | Discord OAuth2 Application Client ID |
 | `DISCORD_CLIENT_SECRET` | *(empty)* | Discord OAuth2 Application Client Secret |
 | `OWNER_USER_ID` | *(empty)* | Optional Discord User ID override for Bot Owner tier |
+| `TRACK_STUCK_THRESHOLD_MS` | `20000` | Stuck-track recovery threshold in ms (`5000-60000`, shared with Lavalink) |
 | `YT_OAUTH_ENABLED` | `false` | Enable YouTube OAuth2 refresh token in Lavalink |
 | `YT_OAUTH_REFRESH_TOKEN` | *(empty)* | YouTube OAuth2 refresh token |
+| `YT_CIPHER_PASSWORD` | *(empty)* | Optional password for `yt-cipher` remote cipher server |
 | `SPOTIFY_CLIENT_ID` / `SECRET` | *(empty)* | Optional Spotify API credentials (uses `spotify-tokener` by default) |
 
 </details>

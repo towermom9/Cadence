@@ -16,18 +16,24 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function renderInlineMarkdown(raw: string): string {
-  // Split on inline code spans first so code content is escaped verbatim without bold processing
-  const segments = raw.split(/(`[^`]+`)/g);
-  return segments
-    .map((seg) => {
-      if (seg.startsWith("`") && seg.endsWith("`") && seg.length >= 2) {
-        return `<code>${escapeHtml(seg.slice(1, -1))}</code>`;
-      }
-      const escaped = escapeHtml(seg);
-      return escaped.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-    })
-    .join("");
+export function renderInlineMarkdown(raw: string): string {
+  // Replace inline code spans with null-delimited placeholders first so **...**
+  // wrapping code spans still converts to <strong>...<code>...</code>...</strong>
+  const codeSpans: string[] = [];
+  const withPlaceholders = raw
+    .replace(/\u0000/g, "")
+    .replace(/`([^`]+)`/g, (_match, inner: string) => {
+      const idx = codeSpans.length;
+      codeSpans.push(`<code>${escapeHtml(inner)}</code>`);
+      return `\u0000CODE${idx}\u0000`;
+    });
+  const withBold = escapeHtml(withPlaceholders).replace(
+    /\*\*([^*]+)\*\*/g,
+    "<strong>$1</strong>"
+  );
+  return withBold.replace(/\u0000CODE(\d+)\u0000/g, (_match, idxStr: string) => {
+    return codeSpans[Number(idxStr)] ?? "";
+  });
 }
 
 function toVersionDisplay(rawVersion: string): string {

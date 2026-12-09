@@ -135,6 +135,12 @@ function parseAllowedArtworkUrl(raw: string, base?: URL): URL | null {
   }
 }
 
+function stripTrackRequester(track: TrackDTO): TrackDTO {
+  if (!track.requester) return track;
+  const { requester: _ignored, ...rest } = track;
+  return rest;
+}
+
 export function createWebApp(
   bot: CadenceBot,
   db: CadenceDatabase,
@@ -144,7 +150,7 @@ export function createWebApp(
   const startedAt = Date.now();
   const webDistDir = resolve(process.cwd(), "web/dist");
   const indexHtmlPath = join(webDistDir, "index.html");
-  const dailyRecCache = new Map<string, { at: number; data: DailyRecommendationsDTO }>();
+  const dailyRecCache = new TtlCache<DailyRecommendationsDTO>(DAILY_REC_TTL_MS, 200);
   const suggestCache = new TtlCache<SearchSuggestResponseDTO>(2 * 60_000, 200);
   const exploreCache = new TtlCache<TrackDTO[]>(10 * 60_000, 60);
   const artistCache = new TtlCache<ArtistProfileDTO>(10 * 60_000, 120);
@@ -273,6 +279,7 @@ export function createWebApp(
   app.post("/api/auth/logout", (c) => {
     const session = getSessionFromContext(c, db);
     if (session) {
+      wsHub.disconnectSession(session.id);
       db.deleteSession(session.id);
       clearGuildCacheForUser(session.user.id);
     }
@@ -299,8 +306,7 @@ export function createWebApp(
     const oauthGuilds = await fetchDiscordUserGuilds(session, db);
     const guilds = await bot.resolveUserGuildContext(session.user.id, oauthGuilds);
     const isBotOwner = bot.isBotOwner(session.user.id);
-    const canAccessSystem =
-      isBotOwner || bot.isAnyGuildOwner(session.user.id) || guilds.some((g) => g.isOwner);
+    const canAccessSystem = isBotOwner || bot.isAnyGuildOwner(session.user.id);
 
     return c.json({
       authenticated: true,
@@ -365,8 +371,8 @@ export function createWebApp(
 
     if (!forceRefresh) {
       const cached = dailyRecCache.get(cacheKey);
-      if (cached && Date.now() - cached.at < DAILY_REC_TTL_MS && cached.data.tracks.length > 0) {
-        return c.json(cached.data);
+      if (cached && cached.tracks.length > 0) {
+        return c.json(cached);
       }
     }
 
@@ -464,12 +470,12 @@ export function createWebApp(
     };
 
     if (picked.length > 0) {
-      dailyRecCache.set(cacheKey, { at: Date.now(), data: payload });
+      dailyRecCache.set(cacheKey, payload);
     }
     return c.json(payload);
   });
 
-  const buildStatsForRequest = (
+  const buildStatsForRequest = async (
     userId: string,
     username: string,
     rawScope?: string | null,
@@ -484,7 +490,7 @@ export function createWebApp(
     const timezone = guildSettings?.timezone || "UTC";
 
     if (scope === "guild") {
-      if (!guildId || !bot.hasGuildAccess(guildId, userId)) {
+      if (!guildId || !(await bot.ensureGuildAccess(guildId, userId))) {
         return { error: "Select a server you have access to for Server Wrapped.", status: 403 as const };
       }
       const guildName = bot.client.guilds.cache.get(guildId)?.name || "Server";
@@ -510,11 +516,11 @@ export function createWebApp(
     };
   };
 
-  app.get("/api/stats", (c) => {
+  app.get("/api/stats", async (c) => {
     const session = getSessionFromContext(c, db);
     if (!session) return c.json({ error: "Unauthorized" }, 401);
 
-    const res = buildStatsForRequest(
+    const res = await buildStatsForRequest(
       session.user.id,
       session.user.globalName || session.user.username,
       c.req.query("scope"),
@@ -527,11 +533,11 @@ export function createWebApp(
     return c.json(res.stats);
   });
 
-  app.get("/api/stats/card.png", (c) => {
+  app.get("/api/stats/card.png", async (c) => {
     const session = getSessionFromContext(c, db);
     if (!session) return c.json({ error: "Unauthorized" }, 401);
 
-    const res = buildStatsForRequest(
+    const res = await buildStatsForRequest(
       session.user.id,
       session.user.globalName || session.user.username,
       c.req.query("scope"),
@@ -561,7 +567,7 @@ export function createWebApp(
       period?: string;
       guildId?: string;
     };
-    const res = buildStatsForRequest(
+    const res = await buildStatsForRequest(
       session.user.id,
       session.user.globalName || session.user.username,
       body.scope,
@@ -667,11 +673,6 @@ export function createWebApp(
       requestedSource === "auto"
         ? db.getUserPreferences(session.user.id).defaultSearchSource
         : requestedSource;
-    const requester = {
-      id: session.user.id,
-      username: session.user.globalName || session.user.username,
-      avatarUrl: session.user.avatarUrl,
-    };
 
     const cacheKey = `${source}:${q.toLowerCase()}`;
     const payload = await suggestCache.getOrCompute(
@@ -693,12 +694,14 @@ export function createWebApp(
               .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
               .slice(0, 6);
           })(),
-          bot.music.search(q, source, requester),
+          bot.music.search(q, source, undefined),
         ]);
 
         const suggestions = suggestRes.status === "fulfilled" ? suggestRes.value : [];
         const tracks =
-          trackRes.status === "fulfilled" ? trackRes.value.tracks.slice(0, 4) : ([] as TrackDTO[]);
+          trackRes.status === "fulfilled"
+            ? trackRes.value.tracks.slice(0, 4).map(stripTrackRequester)
+            : ([] as TrackDTO[]);
 
         return { query: q, suggestions, tracks } satisfies SearchSuggestResponseDTO;
       },
@@ -732,18 +735,12 @@ export function createWebApp(
     const cacheKey = `${source}:${query.toLowerCase()}`;
     const forceRefresh = c.req.query("refresh") === "1";
 
-    const requester = {
-      id: session.user.id,
-      username: session.user.globalName || session.user.username,
-      avatarUrl: session.user.avatarUrl,
-    };
-
     try {
       const sliced = await exploreCache.getOrCompute(
         cacheKey,
         async () => {
-          const { tracks } = await bot.music.search(query, source, requester);
-          return tracks.slice(0, 12);
+          const { tracks } = await bot.music.search(query, source, undefined);
+          return tracks.slice(0, 12).map(stripTrackRequester);
         },
         {
           forceRefresh,
@@ -790,20 +787,14 @@ export function createWebApp(
     const rawBrowseId = (c.req.query("browseId") || "").trim();
     const browseId = /^UC[A-Za-z0-9_-]{18,32}$/.test(rawBrowseId) ? rawBrowseId : undefined;
 
-    const requester = {
-      id: session.user.id,
-      username: session.user.globalName || session.user.username,
-      avatarUrl: session.user.avatarUrl,
-    };
-
     const seedKey = (browseId || channelUrl || trackId || trackUri || "").toLowerCase();
     const cacheKey = `${name.toLowerCase()}:${seedKey}:${sort}:${source}`;
 
     try {
       const profile = await artistCache.getOrCompute(
         cacheKey,
-        () =>
-          bot.music.getArtistProfile(name, requester, {
+        async () => {
+          const rawProfile = await bot.music.getArtistProfile(name, undefined, {
             sort,
             source,
             trackId,
@@ -811,7 +802,12 @@ export function createWebApp(
             trackAuthor,
             channelUrl,
             browseId,
-          }),
+          });
+          return {
+            ...rawProfile,
+            topSongs: rawProfile.topSongs.map(stripTrackRequester),
+          };
+        },
         {
           forceRefresh,
           shouldCache: (p) => p.topSongs.length > 0,
@@ -841,23 +837,19 @@ export function createWebApp(
       return c.json({ tracks: [] });
     }
 
-    const requester = {
-      id: session.user.id,
-      username: session.user.globalName || session.user.username,
-      avatarUrl: session.user.avatarUrl,
-    };
-
     const cacheKey = `${sourceName.toLowerCase()}:${id || title.toLowerCase()}:${author.toLowerCase()}`;
 
     try {
       const tracks = await relatedCache.getOrCompute(
         cacheKey,
-        () =>
-          bot.music.getRelatedTracks(
+        async () => {
+          const list = await bot.music.getRelatedTracks(
             { identifier: id, title, author, sourceName, uri },
-            requester,
+            undefined,
             20
-          ),
+          );
+          return list.map(stripTrackRequester);
+        },
         {
           shouldCache: (list) => list.length > 0,
         }

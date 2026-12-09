@@ -28,7 +28,7 @@ import type {
 } from "@shared/types";
 import { splitArtists } from "@shared/artists";
 import { VALID_LOCALES } from "@shared/i18n";
-import { getZonedDateTime, normalizeTimeZone } from "@shared/timezone";
+import { getZonedDateTime, isValidTimeZone, normalizeTimeZone } from "@shared/timezone";
 import { config, VALID_SEARCH_SOURCES } from "./config";
 
 const VALID_PLAYLIST_SORTS = new Set<PlaylistSortMode>([
@@ -170,6 +170,7 @@ export interface StoredAppConfig {
   botPrefix: string;
   defaultSearchSource: SearchSource;
   trackStuckTimeoutMs?: number;
+  trackStuckTimeoutCustom?: boolean;
   systemTimezone?: string;
   ownerOnlyInvites?: boolean;
   ownerUserId: string | null;
@@ -185,6 +186,7 @@ interface AppConfigRow {
   bot_prefix: string;
   default_search_source: string;
   track_stuck_timeout_ms?: number;
+  track_stuck_timeout_custom?: number;
   system_timezone?: string | null;
   owner_only_invites?: number;
   owner_user_id: string | null;
@@ -229,6 +231,7 @@ interface GuildSettingsRow {
   blacklisted_terms_json?: string | null;
   request_channel_id?: string | null;
   timezone?: string | null;
+  timezone_explicit?: number;
   monthly_wrapped_enabled?: number;
   monthly_wrapped_channel_id?: string | null;
   last_wrapped_month?: string | null;
@@ -455,6 +458,9 @@ export class CadenceDatabase {
     if (!prefCols.includes("preferences_json")) {
       this.db.exec(`ALTER TABLE user_preferences ADD COLUMN preferences_json TEXT`);
     }
+    if (!prefCols.includes("last_wrapped_dm_month")) {
+      this.db.exec(`ALTER TABLE user_preferences ADD COLUMN last_wrapped_dm_month TEXT`);
+    }
 
     const pinnedCols = this.db
       .query<{ name: string }, []>(`PRAGMA table_info(pinned_tracks)`)
@@ -568,6 +574,11 @@ export class CadenceDatabase {
         `ALTER TABLE guild_settings ADD COLUMN timezone TEXT NOT NULL DEFAULT 'UTC'`
       );
     }
+    if (!guildCols.includes("timezone_explicit")) {
+      this.db.exec(
+        `ALTER TABLE guild_settings ADD COLUMN timezone_explicit INTEGER NOT NULL DEFAULT 0`
+      );
+    }
     if (!guildCols.includes("monthly_wrapped_enabled")) {
       this.db.exec(
         `ALTER TABLE guild_settings ADD COLUMN monthly_wrapped_enabled INTEGER NOT NULL DEFAULT 0`
@@ -591,6 +602,11 @@ export class CadenceDatabase {
     if (!appConfigCols.includes("track_stuck_timeout_ms")) {
       this.db.exec(
         `ALTER TABLE app_config ADD COLUMN track_stuck_timeout_ms INTEGER NOT NULL DEFAULT 20000`
+      );
+    }
+    if (!appConfigCols.includes("track_stuck_timeout_custom")) {
+      this.db.exec(
+        `ALTER TABLE app_config ADD COLUMN track_stuck_timeout_custom INTEGER NOT NULL DEFAULT 0`
       );
     }
     if (!appConfigCols.includes("system_timezone")) {
@@ -680,7 +696,7 @@ export class CadenceDatabase {
 
     const row = this.db
       .query<GuildSettingsRow, [string]>(
-        `SELECT guild_id, prefix, default_volume, dj_role_id, access_role_ids_json, admin_role_ids_json, stay_247, autoplay, allow_duplicates, pause_on_empty, pause_on_empty_seconds, empty_vc_disconnect_minutes, ignore_deafened_listeners, default_play_next, related_play_next, max_history, live_lyrics_in_chat, live_lyrics_repost_newest, ytm_hide_music_videos, vote_skip_enabled, vote_skip_percent, max_tracks_per_user, fair_queue, max_track_duration_minutes, blacklisted_terms_json, request_channel_id, timezone, monthly_wrapped_enabled, monthly_wrapped_channel_id
+        `SELECT guild_id, prefix, default_volume, dj_role_id, access_role_ids_json, admin_role_ids_json, stay_247, autoplay, allow_duplicates, pause_on_empty, pause_on_empty_seconds, empty_vc_disconnect_minutes, ignore_deafened_listeners, default_play_next, related_play_next, max_history, live_lyrics_in_chat, live_lyrics_repost_newest, ytm_hide_music_videos, vote_skip_enabled, vote_skip_percent, max_tracks_per_user, fair_queue, max_track_duration_minutes, blacklisted_terms_json, request_channel_id, timezone, timezone_explicit, monthly_wrapped_enabled, monthly_wrapped_channel_id
          FROM guild_settings WHERE guild_id = ?`
       )
       .get(guildId);
@@ -761,7 +777,12 @@ export class CadenceDatabase {
       maxTrackDurationMinutes: normalizeMaxTrackDurationMinutes(row.max_track_duration_minutes, 0),
       blacklistedTerms: parsedBlacklist,
       requestChannelId: row.request_channel_id ?? null,
-      timezone: normalizeTimeZone(row.timezone && row.timezone !== "UTC" ? row.timezone : sysTz, sysTz),
+      timezone:
+        row.timezone_explicit === 1
+          ? normalizeTimeZone(row.timezone, sysTz)
+          : row.timezone && row.timezone !== "UTC"
+            ? normalizeTimeZone(row.timezone, sysTz)
+            : sysTz,
       monthlyWrappedEnabled: row.monthly_wrapped_enabled === 1,
       monthlyWrappedChannelId: row.monthly_wrapped_channel_id ?? null,
     });
@@ -772,6 +793,27 @@ export class CadenceDatabase {
     patch: Partial<Omit<GuildSettingsDTO, "guildId" | "roles" | "textChannels">>
   ): GuildSettingsDTO {
     const current = this.getGuildSettings(guildId);
+    const existingTzRow = this.db
+      .query<{ timezone: string | null; timezone_explicit: number | null }, [string]>(
+        `SELECT timezone, timezone_explicit FROM guild_settings WHERE guild_id = ?`
+      )
+      .get(guildId);
+    const sysTz = this.getSystemTimezone();
+    let storedTimezone = existingTzRow?.timezone ?? "";
+    let timezoneExplicit = existingTzRow?.timezone_explicit === 1;
+    let resolvedTimezone = current.timezone;
+    if (typeof patch.timezone === "string") {
+      const trimmedTz = patch.timezone.trim();
+      if (!trimmedTz) {
+        storedTimezone = "";
+        timezoneExplicit = false;
+        resolvedTimezone = sysTz;
+      } else if (isValidTimeZone(trimmedTz)) {
+        storedTimezone = normalizeTimeZone(trimmedTz, current.timezone);
+        timezoneExplicit = true;
+        resolvedTimezone = storedTimezone;
+      }
+    }
     const sanitizeRoleList = (list: unknown, fallback: string[]) =>
       Array.isArray(list)
         ? Array.from(
@@ -857,10 +899,7 @@ export class CadenceDatabase {
         patch.requestChannelId === undefined
           ? current.requestChannelId
           : patch.requestChannelId?.trim() || null,
-      timezone:
-        typeof patch.timezone === "string"
-          ? normalizeTimeZone(patch.timezone, current.timezone)
-          : current.timezone,
+      timezone: resolvedTimezone,
       monthlyWrappedEnabled:
         typeof patch.monthlyWrappedEnabled === "boolean"
           ? patch.monthlyWrappedEnabled
@@ -873,8 +912,8 @@ export class CadenceDatabase {
 
     this.db
       .query(
-        `INSERT INTO guild_settings (guild_id, prefix, default_volume, dj_role_id, access_role_ids_json, admin_role_ids_json, stay_247, autoplay, allow_duplicates, pause_on_empty, pause_on_empty_seconds, empty_vc_disconnect_minutes, ignore_deafened_listeners, default_play_next, related_play_next, max_history, live_lyrics_in_chat, live_lyrics_repost_newest, ytm_hide_music_videos, vote_skip_enabled, vote_skip_percent, max_tracks_per_user, fair_queue, max_track_duration_minutes, blacklisted_terms_json, request_channel_id, timezone, monthly_wrapped_enabled, monthly_wrapped_channel_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO guild_settings (guild_id, prefix, default_volume, dj_role_id, access_role_ids_json, admin_role_ids_json, stay_247, autoplay, allow_duplicates, pause_on_empty, pause_on_empty_seconds, empty_vc_disconnect_minutes, ignore_deafened_listeners, default_play_next, related_play_next, max_history, live_lyrics_in_chat, live_lyrics_repost_newest, ytm_hide_music_videos, vote_skip_enabled, vote_skip_percent, max_tracks_per_user, fair_queue, max_track_duration_minutes, blacklisted_terms_json, request_channel_id, timezone, timezone_explicit, monthly_wrapped_enabled, monthly_wrapped_channel_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(guild_id) DO UPDATE SET
            prefix = excluded.prefix,
            default_volume = excluded.default_volume,
@@ -902,6 +941,7 @@ export class CadenceDatabase {
            blacklisted_terms_json = excluded.blacklisted_terms_json,
            request_channel_id = excluded.request_channel_id,
            timezone = excluded.timezone,
+           timezone_explicit = excluded.timezone_explicit,
            monthly_wrapped_enabled = excluded.monthly_wrapped_enabled,
            monthly_wrapped_channel_id = excluded.monthly_wrapped_channel_id`
       )
@@ -932,7 +972,8 @@ export class CadenceDatabase {
         next.maxTrackDurationMinutes,
         JSON.stringify(next.blacklistedTerms ?? []),
         next.requestChannelId,
-        next.timezone,
+        storedTimezone,
+        timezoneExplicit ? 1 : 0,
         next.monthlyWrappedEnabled ? 1 : 0,
         next.monthlyWrappedChannelId
       );
@@ -1974,7 +2015,7 @@ export class CadenceDatabase {
     const row = this.db
       .query<AppConfigRow, []>(
         `SELECT discord_token, discord_client_id, discord_client_secret, dashboard_url,
-                bot_prefix, default_search_source, track_stuck_timeout_ms, system_timezone, owner_only_invites, owner_user_id, setup_completed, updated_at
+                bot_prefix, default_search_source, track_stuck_timeout_ms, track_stuck_timeout_custom, system_timezone, owner_only_invites, owner_user_id, setup_completed, updated_at
          FROM app_config WHERE id = 1`
       )
       .get();
@@ -1989,6 +2030,7 @@ export class CadenceDatabase {
       botPrefix: row.bot_prefix || "?",
       defaultSearchSource: (row.default_search_source || "ytmsearch") as SearchSource,
       trackStuckTimeoutMs: normalizeTrackStuckTimeoutMs(row.track_stuck_timeout_ms, 20000),
+      trackStuckTimeoutCustom: row.track_stuck_timeout_custom === 1,
       systemTimezone: normalizeTimeZone(row.system_timezone, "UTC"),
       ownerOnlyInvites: row.owner_only_invites === 1,
       ownerUserId: row.owner_user_id,
@@ -2021,15 +2063,16 @@ export class CadenceDatabase {
       cfg.trackStuckTimeoutMs,
       config.trackStuckTimeoutMs
     );
+    const trackStuckTimeoutCustom = Boolean(cfg.trackStuckTimeoutCustom);
     const systemTimezone = normalizeTimeZone(cfg.systemTimezone, "UTC");
     const ownerOnlyInvites = Boolean(cfg.ownerOnlyInvites);
     this.db
       .query(
         `INSERT INTO app_config (
            id, discord_token, discord_client_id, discord_client_secret,
-           dashboard_url, bot_prefix, default_search_source, track_stuck_timeout_ms, system_timezone, owner_only_invites, owner_user_id,
+           dashboard_url, bot_prefix, default_search_source, track_stuck_timeout_ms, track_stuck_timeout_custom, system_timezone, owner_only_invites, owner_user_id,
            setup_completed, updated_at
-         ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            discord_token = excluded.discord_token,
            discord_client_id = excluded.discord_client_id,
@@ -2038,6 +2081,7 @@ export class CadenceDatabase {
            bot_prefix = excluded.bot_prefix,
            default_search_source = excluded.default_search_source,
            track_stuck_timeout_ms = excluded.track_stuck_timeout_ms,
+           track_stuck_timeout_custom = excluded.track_stuck_timeout_custom,
            system_timezone = excluded.system_timezone,
            owner_only_invites = excluded.owner_only_invites,
            owner_user_id = excluded.owner_user_id,
@@ -2052,6 +2096,7 @@ export class CadenceDatabase {
         cfg.botPrefix,
         cfg.defaultSearchSource,
         stuckTimeoutMs,
+        trackStuckTimeoutCustom ? 1 : 0,
         systemTimezone,
         ownerOnlyInvites ? 1 : 0,
         cfg.ownerUserId,
@@ -2062,82 +2107,61 @@ export class CadenceDatabase {
     return {
       ...cfg,
       trackStuckTimeoutMs: stuckTimeoutMs,
+      trackStuckTimeoutCustom,
       systemTimezone,
       ownerOnlyInvites,
       updatedAt,
     };
   }
 
-  updateDashboardUrl(dashboardUrl: string): StoredAppConfig {
-    const normalized = dashboardUrl.trim().replace(/\/+$/, "");
+  private updateSystemAppConfig(
+    patch: Partial<
+      Pick<
+        StoredAppConfig,
+        "dashboardUrl" | "trackStuckTimeoutMs" | "trackStuckTimeoutCustom" | "systemTimezone" | "ownerOnlyInvites"
+      >
+    >
+  ): StoredAppConfig {
     const existing = this.getAppConfig();
     return this.saveAppConfig({
-      discordToken: existing?.discordToken ?? config.discordToken,
-      discordClientId: existing?.discordClientId ?? config.discordClientId,
-      discordClientSecret: existing?.discordClientSecret ?? config.discordClientSecret,
-      dashboardUrl: normalized,
-      botPrefix: existing?.botPrefix || config.botPrefix,
-      defaultSearchSource: existing?.defaultSearchSource || config.defaultSearchSource,
-      trackStuckTimeoutMs: existing?.trackStuckTimeoutMs ?? config.trackStuckTimeoutMs,
-      systemTimezone: existing?.systemTimezone ?? "UTC",
-      ownerOnlyInvites: existing?.ownerOnlyInvites ?? false,
-      ownerUserId: existing?.ownerUserId ?? config.ownerUserId ?? null,
-      setupCompleted: existing?.setupCompleted ?? true,
+      discordToken: existing?.discordToken ?? "",
+      discordClientId: existing?.discordClientId ?? "",
+      discordClientSecret: existing?.discordClientSecret ?? "",
+      dashboardUrl: patch.dashboardUrl ?? existing?.dashboardUrl ?? "",
+      botPrefix: existing?.botPrefix || "?",
+      defaultSearchSource: existing?.defaultSearchSource || "ytmsearch",
+      trackStuckTimeoutMs:
+        patch.trackStuckTimeoutMs ?? existing?.trackStuckTimeoutMs ?? config.trackStuckTimeoutMs,
+      trackStuckTimeoutCustom:
+        patch.trackStuckTimeoutCustom ?? existing?.trackStuckTimeoutCustom ?? false,
+      systemTimezone: patch.systemTimezone ?? existing?.systemTimezone ?? "UTC",
+      ownerOnlyInvites: patch.ownerOnlyInvites ?? existing?.ownerOnlyInvites ?? false,
+      ownerUserId: existing?.ownerUserId ?? null,
+      setupCompleted: Boolean(existing?.setupCompleted),
     });
+  }
+
+  updateDashboardUrl(dashboardUrl: string): StoredAppConfig {
+    const normalized = dashboardUrl.trim().replace(/\/+$/, "");
+    return this.updateSystemAppConfig({ dashboardUrl: normalized });
   }
 
   updateTrackStuckTimeoutMs(timeoutMs: number): StoredAppConfig {
     const clamped = normalizeTrackStuckTimeoutMs(timeoutMs, 20000);
-    const existing = this.getAppConfig();
-    return this.saveAppConfig({
-      discordToken: existing?.discordToken ?? config.discordToken,
-      discordClientId: existing?.discordClientId ?? config.discordClientId,
-      discordClientSecret: existing?.discordClientSecret ?? config.discordClientSecret,
-      dashboardUrl: existing?.dashboardUrl || config.dashboardUrl,
-      botPrefix: existing?.botPrefix || config.botPrefix,
-      defaultSearchSource: existing?.defaultSearchSource || config.defaultSearchSource,
+    return this.updateSystemAppConfig({
       trackStuckTimeoutMs: clamped,
-      systemTimezone: existing?.systemTimezone ?? "UTC",
-      ownerOnlyInvites: existing?.ownerOnlyInvites ?? false,
-      ownerUserId: existing?.ownerUserId ?? config.ownerUserId ?? null,
-      setupCompleted: existing?.setupCompleted ?? true,
+      trackStuckTimeoutCustom: true,
     });
   }
 
   updateSystemTimezone(timezone: string): StoredAppConfig {
     const normalized = normalizeTimeZone(timezone, "UTC");
-    const existing = this.getAppConfig();
     this.guildSettingsCache.clear();
-    return this.saveAppConfig({
-      discordToken: existing?.discordToken ?? config.discordToken,
-      discordClientId: existing?.discordClientId ?? config.discordClientId,
-      discordClientSecret: existing?.discordClientSecret ?? config.discordClientSecret,
-      dashboardUrl: existing?.dashboardUrl || config.dashboardUrl,
-      botPrefix: existing?.botPrefix || config.botPrefix,
-      defaultSearchSource: existing?.defaultSearchSource || config.defaultSearchSource,
-      trackStuckTimeoutMs: existing?.trackStuckTimeoutMs ?? config.trackStuckTimeoutMs,
-      systemTimezone: normalized,
-      ownerOnlyInvites: existing?.ownerOnlyInvites ?? false,
-      ownerUserId: existing?.ownerUserId ?? config.ownerUserId ?? null,
-      setupCompleted: existing?.setupCompleted ?? true,
-    });
+    return this.updateSystemAppConfig({ systemTimezone: normalized });
   }
 
   updateOwnerOnlyInvites(enabled: boolean): StoredAppConfig {
-    const existing = this.getAppConfig();
-    return this.saveAppConfig({
-      discordToken: existing?.discordToken ?? config.discordToken,
-      discordClientId: existing?.discordClientId ?? config.discordClientId,
-      discordClientSecret: existing?.discordClientSecret ?? config.discordClientSecret,
-      dashboardUrl: existing?.dashboardUrl || config.dashboardUrl,
-      botPrefix: existing?.botPrefix || config.botPrefix,
-      defaultSearchSource: existing?.defaultSearchSource || config.defaultSearchSource,
-      trackStuckTimeoutMs: existing?.trackStuckTimeoutMs ?? config.trackStuckTimeoutMs,
-      systemTimezone: existing?.systemTimezone ?? "UTC",
-      ownerOnlyInvites: Boolean(enabled),
-      ownerUserId: existing?.ownerUserId ?? config.ownerUserId ?? null,
-      setupCompleted: existing?.setupCompleted ?? true,
-    });
+    return this.updateSystemAppConfig({ ownerOnlyInvites: Boolean(enabled) });
   }
 
   duplicatePlaylistAsLocal(userId: string, playlistId: string): PlaylistDTO {
@@ -2669,11 +2693,12 @@ export class CadenceDatabase {
           guild_id: string;
           monthly_wrapped_channel_id: string | null;
           timezone: string | null;
+          timezone_explicit: number | null;
           last_wrapped_month: string | null;
         },
         []
       >(
-        `SELECT guild_id, monthly_wrapped_channel_id, timezone, last_wrapped_month
+        `SELECT guild_id, monthly_wrapped_channel_id, timezone, timezone_explicit, last_wrapped_month
          FROM guild_settings
          WHERE monthly_wrapped_enabled = 1`
       )
@@ -2683,7 +2708,12 @@ export class CadenceDatabase {
     return rows.map((r) => ({
       guildId: r.guild_id,
       channelId: r.monthly_wrapped_channel_id ?? null,
-      timezone: normalizeTimeZone(r.timezone && r.timezone !== "UTC" ? r.timezone : sysTz, sysTz),
+      timezone:
+        r.timezone_explicit === 1
+          ? normalizeTimeZone(r.timezone, sysTz)
+          : r.timezone && r.timezone !== "UTC"
+            ? normalizeTimeZone(r.timezone, sysTz)
+            : sysTz,
       lastWrappedMonth: r.last_wrapped_month ?? null,
     }));
   }
@@ -2713,6 +2743,33 @@ export class CadenceDatabase {
       }
     }
     return ids;
+  }
+
+  getPendingMonthlyWrappedDmUsers(monthKey: string): string[] {
+    const rows = this.db
+      .query<{ user_id: string; preferences_json: string | null; last_wrapped_dm_month: string | null }, []>(
+        `SELECT user_id, preferences_json, last_wrapped_dm_month FROM user_preferences`
+      )
+      .all();
+    const ids: string[] = [];
+    for (const r of rows) {
+      if (!r.preferences_json || r.last_wrapped_dm_month === monthKey) continue;
+      try {
+        const parsed = JSON.parse(r.preferences_json) as Partial<UserPreferencesDTO>;
+        if (parsed.monthlyWrappedDm === true) {
+          ids.push(r.user_id);
+        }
+      } catch {
+        // Ignore malformed preference JSON
+      }
+    }
+    return ids;
+  }
+
+  markUserWrappedDmSent(userId: string, monthKey: string): void {
+    this.db
+      .query(`UPDATE user_preferences SET last_wrapped_dm_month = ? WHERE user_id = ?`)
+      .run(monthKey, userId);
   }
 
   close(): void {

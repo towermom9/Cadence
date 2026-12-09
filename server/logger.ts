@@ -9,14 +9,13 @@ export function redactSecrets(input: string): string {
   return input
     // Discord bot/user tokens (three dot-separated base64url segments)
     .replace(/\b[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{20,}\b/g, "[REDACTED_TOKEN]")
-    // Authorization / Bearer headers
-    .replace(/(Authorization\s*[:=]\s*Bearer\s+)[^\s"',;]+/gi, "$1[REDACTED]")
+    // Authorization / Bearer / Bot / Basic headers
+    .replace(/(Authorization\s*[:=]\s*(?:(?:Bearer|Bot|Basic)\s+)?)[^\s"',;\n]+/gi, "$1[REDACTED]")
     .replace(/(\bBearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, "$1[REDACTED]")
-    .replace(/(Authorization\s*[:=]\s*)[^\s"',;\n]+/gi, "$1[REDACTED]")
-    // Key/value secrets, OTP codes, and session cookies
+    // Key/value secrets, OTP codes, setup tokens, and session cookies (supports JSON keys and quoted values)
     .replace(
-      /\b(DISCORD_CLIENT_SECRET|DISCORD_TOKEN|SESSION_SECRET|LAVALINK_PASSWORD|client_secret|access_token|refresh_token|refreshToken|password|cadence_session|otp|code)(\s*[:=]\s*)(["']?)[^\s"',;&\n]+\3/gi,
-      "$1$2[REDACTED]"
+      /(["']?)\b(DISCORD_CLIENT_SECRET|DISCORD_TOKEN|SESSION_SECRET|LAVALINK_PASSWORD|SETUP_TOKEN|x-setup-token|setupToken|discordToken|discordClientSecret|sessionSecret|lavalinkPassword|client_secret|clientSecret|access_token|accessToken|refresh_token|refreshToken|password|cadence_session|otp|code)\1(\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s"',;&}\]]+)/gi,
+      "$1$2$1$3[REDACTED]"
     )
     .replace(/(\bCookie\s*[:=]\s*)[^\n]+/gi, "$1[REDACTED]")
     // Discord webhook URLs

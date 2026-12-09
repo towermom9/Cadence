@@ -75,6 +75,7 @@ const envSearchSource: SearchSource =
 const envToken = process.env.DISCORD_TOKEN?.trim() || "";
 const envClientId = process.env.DISCORD_CLIENT_ID?.trim() || "";
 const envClientSecret = process.env.DISCORD_CLIENT_SECRET?.trim() || "";
+const envOwnerUserId = process.env.OWNER_USER_ID?.trim() || null;
 const envPrefix = process.env.BOT_PREFIX?.trim() || "?";
 const envSetupToken = process.env.SETUP_TOKEN?.trim() || "";
 
@@ -123,7 +124,7 @@ function buildConfigState(stored: StoredAppConfig | null): Omit<RuntimeConfig, "
       : envClientSecret;
 
   const dashboardUrl = (
-    (useStored && stored?.dashboardUrl.trim()) ||
+    stored?.dashboardUrl.trim() ||
     envDashboardUrl
   ).replace(/\/+$/, "");
 
@@ -134,8 +135,9 @@ function buildConfigState(stored: StoredAppConfig | null): Omit<RuntimeConfig, "
 
   const envStuckTimeout = parsePositiveInt(process.env.TRACK_STUCK_THRESHOLD_MS, 20000);
   const rawStuckTimeout = stored?.trackStuckTimeoutMs;
+  const useStoredTimeout = Boolean(stored?.setupCompleted || stored?.trackStuckTimeoutCustom);
   const trackStuckTimeoutMs =
-    typeof rawStuckTimeout === "number" && Number.isFinite(rawStuckTimeout)
+    useStoredTimeout && typeof rawStuckTimeout === "number" && Number.isFinite(rawStuckTimeout)
       ? Math.max(5000, Math.min(60000, Math.round(rawStuckTimeout)))
       : Math.max(5000, Math.min(60000, envStuckTimeout));
 
@@ -155,7 +157,7 @@ function buildConfigState(stored: StoredAppConfig | null): Omit<RuntimeConfig, "
     hasOAuthConfig,
     setupCompleted,
     needsSetup,
-    ownerUserId: useStored ? stored?.ownerUserId ?? null : null,
+    ownerUserId: (useStored && stored?.ownerUserId) || envOwnerUserId,
     botPrefix,
     defaultSearchSource,
     trackStuckTimeoutMs,

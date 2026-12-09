@@ -1,0 +1,372 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PermissionsBitField } from "discord.js";
+
+const tempDir = mkdtempSync(join(tmpdir(), "cadence-sec-test-"));
+process.env.DATA_DIR = tempDir;
+
+const { CadenceDatabase } = await import("../server/db");
+const { CadenceBot } = await import("../server/bot");
+const { CadenceWsHub } = await import("../server/ws");
+const { createWebApp } = await import("../server/web");
+const { redactSecrets } = await import("../server/logger");
+const { createSignedSessionCookie, SESSION_COOKIE_NAME, fetchDiscordUserGuilds, clearGuildCacheForUser } =
+  await import("../server/auth");
+const { config } = await import("../server/config");
+
+function makeMember(id: string, opts?: { roleIds?: string[]; vcId?: string | null; manageGuild?: boolean }) {
+  const roleSet = new Set(opts?.roleIds ?? []);
+  const perms: bigint[] = [];
+  if (opts?.manageGuild) perms.push(PermissionsBitField.Flags.ManageGuild);
+  return {
+    id,
+    user: { bot: false },
+    permissions: new PermissionsBitField(perms),
+    roles: {
+      cache: {
+        has: (roleId: string) => roleSet.has(roleId),
+      },
+    },
+    voice: { channelId: opts?.vcId ?? null },
+  };
+}
+
+describe("security, RBAC, IDOR, and redaction", () => {
+  const db = new CadenceDatabase(tempDir);
+  const bot = new CadenceBot(db, () => {}, () => {});
+  const wsHub = new CadenceWsHub(bot, db);
+  const app = createWebApp(bot, db, wsHub);
+
+  afterAll(async () => {
+    await bot.stop();
+    db.close();
+    rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  test("redactSecrets masks Bot/Basic/Bearer headers, camelCase JSON secrets, SETUP_TOKEN, and quoted spaces", () => {
+    const raw = [
+      "Authorization: Bot mySuperSecretBotToken123",
+      "Authorization: Basic dXNlcjpwYXNz",
+      "Authorization: Bearer abcdef1234567890",
+      '{"clientSecret": "secret with spaces", "accessToken": "tok-123"}',
+      "SETUP_TOKEN=topsecret99",
+      'password="my secret pass"',
+      "https://discord.com/api/webhooks/12345/abcdef_ghijk",
+      "user@example.com 203.0.113.42 127.0.0.1",
+    ].join(" | ");
+
+    const clean = redactSecrets(raw);
+    expect(clean).not.toContain("mySuperSecretBotToken123");
+    expect(clean).not.toContain("dXNlcjpwYXNz");
+    expect(clean).not.toContain("abcdef1234567890");
+    expect(clean).not.toContain("secret with spaces");
+    expect(clean).not.toContain("tok-123");
+    expect(clean).not.toContain("topsecret99");
+    expect(clean).not.toContain("my secret pass");
+    expect(clean).not.toContain("abcdef_ghijk");
+    expect(clean).not.toContain("user@example.com");
+    expect(clean).not.toContain("203.0.113.42");
+    expect(clean).toContain("127.0.0.1");
+  });
+
+  test("blocks cross-guild IDOR on /api/stats* and disconnects WS on logout", async () => {
+    const guildId = "sec-guild-1";
+    const memberUser = { id: "u-member", username: "member", globalName: "Member", avatarUrl: null };
+    const outsiderUser = { id: "u-outsider", username: "outsider", globalName: "Outsider", avatarUrl: null };
+
+    const memberSession = db.createSession(memberUser, "tok-m");
+    const outsiderSession = db.createSession(outsiderUser, "tok-o");
+
+    db.recordPlayHistory(
+      memberUser.id,
+      {
+        encoded: "",
+        identifier: "sec-t1",
+        title: "Secret Song",
+        author: "Secret Artist",
+        duration: 180_000,
+        uri: null,
+        artworkUrl: null,
+        sourceName: "youtube",
+        isStream: false,
+      },
+      null,
+      0,
+      { guildId, username: "Member" }
+    );
+
+    const membersMap = new Map([[memberUser.id, makeMember(memberUser.id)]]);
+    const mockGuild = {
+      id: guildId,
+      name: "Private Guild",
+      ownerId: "u-owner",
+      members: {
+        cache: {
+          get: (id: string) => membersMap.get(id),
+          has: (id: string) => membersMap.has(id),
+        },
+        fetch: async (id: string) => membersMap.get(id) ?? null,
+      },
+      voiceStates: { cache: new Map() },
+    };
+
+    const internal = bot as unknown as {
+      client: {
+        guilds: {
+          cache: {
+            get: (id: string) => typeof mockGuild | undefined;
+            values: () => IterableIterator<typeof mockGuild>;
+          };
+        };
+      };
+    };
+    const prevGet = internal.client.guilds.cache.get;
+    const prevValues = internal.client.guilds.cache.values;
+
+    try {
+      internal.client.guilds.cache.get = (id: string) => (id === guildId ? mockGuild : undefined);
+      internal.client.guilds.cache.values = () => [mockGuild].values();
+
+      const outsiderCookie = `${SESSION_COOKIE_NAME}=${createSignedSessionCookie(outsiderSession.id)}`;
+      const memberCookie = `${SESSION_COOKIE_NAME}=${createSignedSessionCookie(memberSession.id)}`;
+
+      // Outsider blocked across all guild Wrapped endpoints even though accessRoleIds is empty
+      const resStats = await app.request(`/api/stats?scope=guild&guildId=${guildId}`, {
+        headers: { Cookie: outsiderCookie },
+      });
+      expect(resStats.status).toBe(403);
+
+      const resPng = await app.request(`/api/stats/card.png?scope=guild&guildId=${guildId}`, {
+        headers: { Cookie: outsiderCookie },
+      });
+      expect(resPng.status).toBe(403);
+
+      const resDm = await app.request("/api/stats/send-dm", {
+        method: "POST",
+        headers: { Cookie: outsiderCookie, "Content-Type": "application/json" },
+        body: JSON.stringify({ scope: "guild", guildId }),
+      });
+      expect(resDm.status).toBe(403);
+
+      // Actual member succeeds
+      const okStats = await app.request(`/api/stats?scope=guild&guildId=${guildId}`, {
+        headers: { Cookie: memberCookie },
+      });
+      expect(okStats.status).toBe(200);
+      const data = (await okStats.json()) as { totalPlays: number };
+      expect(data.totalPlays).toBe(1);
+
+      // Logout disconnects any active WS socket for that session
+      let closedCode: number | null = null;
+      const fakeWs = {
+        send: () => {},
+        close: (code?: number) => {
+          closedCode = code ?? 1000;
+        },
+      };
+      const wsClients = (wsHub as unknown as { clients: Map<unknown, { session: typeof memberSession; selectedGuildId: string | null }> }).clients;
+      wsClients.set(fakeWs, { session: memberSession, selectedGuildId: guildId });
+
+      const logoutRes = await app.request("/api/auth/logout", {
+        method: "POST",
+        headers: { Cookie: memberCookie },
+      });
+      expect(logoutRes.status).toBe(200);
+      expect(closedCode).toBe(4001);
+      expect(wsClients.has(fakeWs)).toBe(false);
+    } finally {
+      internal.client.guilds.cache.get = prevGet;
+      internal.client.guilds.cache.values = prevValues;
+    }
+  });
+
+  test("WS enforces guild access on findInitialGuildForUser/getLyrics, blocks Tier 1 DJ bypass, and stops updatePreferences guild mutation", async () => {
+    const guildA = "ws-guild-a";
+    const guildB = "ws-guild-b";
+    db.updateGuildSettings(guildA, { accessRoleIds: ["vip-role"], pauseOnEmpty: true, pauseOnEmptySeconds: 0 });
+    db.updateGuildSettings(guildB, { djRoleId: "dj-role", pauseOnEmpty: true, pauseOnEmptySeconds: 15 });
+
+    const user = { id: "u-tier1", username: "tier1", globalName: "Tier 1", avatarUrl: null };
+    const session = db.createSession(user, "tok-t1");
+
+    const membersA = new Map([[user.id, makeMember(user.id, { vcId: "vc-a" })]]); // no vip-role
+    const membersB = new Map([
+      [user.id, makeMember(user.id, { vcId: "vc-b" })],
+      ["other-listener", makeMember("other-listener", { vcId: "vc-b" })], // user is NOT alone in VC
+    ]);
+
+    const mockGuildA = {
+      id: guildA,
+      name: "Restricted A",
+      ownerId: "owner-a",
+      channels: { cache: new Map() },
+      members: {
+        cache: { get: (id: string) => membersA.get(id), has: (id: string) => membersA.has(id) },
+        fetch: async (id: string) => membersA.get(id) ?? null,
+      },
+      voiceStates: { cache: new Map([[user.id, { channelId: "vc-a" }]]) },
+    };
+    const mockGuildB = {
+      id: guildB,
+      name: "DJ Only B",
+      ownerId: "owner-b",
+      channels: {
+        cache: new Map([
+          [
+            "vc-b",
+            {
+              isVoiceBased: () => true,
+              members: {
+                filter: (fn: (m: ReturnType<typeof makeMember>) => boolean) => {
+                  const arr = [...membersB.values()].filter(fn);
+                  return {
+                    size: arr.length,
+                    has: (id: string) => arr.some((m) => m.id === id),
+                  };
+                },
+              },
+            },
+          ],
+        ]),
+      },
+      members: {
+        cache: { get: (id: string) => membersB.get(id), has: (id: string) => membersB.has(id) },
+        fetch: async (id: string) => membersB.get(id) ?? null,
+      },
+      voiceStates: { cache: new Map([[user.id, { channelId: "vc-b" }]]) },
+    };
+
+    const internalBot = bot as unknown as {
+      client: {
+        guilds: {
+          cache: {
+            get: (id: string) => typeof mockGuildA | typeof mockGuildB | undefined;
+            values: () => IterableIterator<typeof mockGuildA | typeof mockGuildB>;
+          };
+        };
+      };
+    };
+    const prevGet = internalBot.client.guilds.cache.get;
+    const prevValues = internalBot.client.guilds.cache.values;
+
+    try {
+      internalBot.client.guilds.cache.get = (id: string) =>
+        id === guildA ? mockGuildA : id === guildB ? mockGuildB : undefined;
+      internalBot.client.guilds.cache.values = () => [mockGuildA, mockGuildB].values();
+
+      const hubInternal = wsHub as unknown as {
+        clients: Map<unknown, { session: typeof session; selectedGuildId: string | null }>;
+        findInitialGuildForUser: (userId: string, preferred?: string | null) => string | null;
+        handleMessage: (ws: unknown, msg: unknown) => Promise<void>;
+      };
+
+      // findInitialGuildForUser skips guildA (no vip-role) and picks guildB
+      expect(hubInternal.findInitialGuildForUser(user.id, guildA)).toBe(guildB);
+
+      const sentPayloads: { type: string; level?: string; message?: string }[] = [];
+      const fakeWs = {
+        send: (raw: string) => {
+          sentPayloads.push(JSON.parse(raw));
+        },
+      };
+      hubInternal.clients.set(fakeWs, { session, selectedGuildId: guildB });
+
+      // Cross-guild getLyrics rejected
+      await hubInternal.handleMessage(fakeWs, { type: "getLyrics", guildId: guildA });
+      expect(sentPayloads.at(-1)?.level).toBe("error");
+
+      // Non-DJ Tier 1 listener blocked from playTrack, playPrevious, restoreSession, seek
+      for (const msg of [
+        { type: "playTrack", guildId: guildB, index: 0 },
+        { type: "playPrevious", guildId: guildB, index: 0 },
+        { type: "restoreSession", guildId: guildB },
+        { type: "seek", guildId: guildB, position: 1000 },
+      ]) {
+        sentPayloads.length = 0;
+        await hubInternal.handleMessage(fakeWs, msg);
+        expect(sentPayloads.at(-1)?.level).toBe("error");
+        expect(sentPayloads.at(-1)?.message).toContain("Requires Manage Server, DJ role");
+      }
+
+      // updatePreferences cannot mutate guild_settings
+      await hubInternal.handleMessage(fakeWs, {
+        type: "updatePreferences",
+        preferences: { pauseOnEmpty: false, pauseOnEmptySeconds: 299 },
+      });
+      const afterGuildB = db.getGuildSettings(guildB);
+      expect(afterGuildB.pauseOnEmpty).toBe(true);
+      expect(afterGuildB.pauseOnEmptySeconds).toBe(15);
+
+      hubInternal.clients.delete(fakeWs);
+    } finally {
+      internalBot.client.guilds.cache.get = prevGet;
+      internalBot.client.guilds.cache.values = prevValues;
+    }
+  });
+
+  test("deduplicates concurrent OAuth2 token refreshes in fetchDiscordUserGuilds", async () => {
+    const prevId = config.discordClientId;
+    const prevSecret = config.discordClientSecret;
+    const prevOAuth = config.hasOAuthConfig;
+    const prevFetch = globalThis.fetch;
+
+    let refreshCalls = 0;
+    let guildsCalls = 0;
+
+    try {
+      config.discordClientId = "test-client-id";
+      config.discordClientSecret = "test-client-secret";
+      config.hasOAuthConfig = true;
+
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/oauth2/token")) {
+          refreshCalls += 1;
+          await new Promise((r) => setTimeout(r, 25));
+          return new Response(
+            JSON.stringify({
+              access_token: "fresh-access-tok",
+              refresh_token: "fresh-refresh-tok",
+              expires_in: 3600,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        if (url.endsWith("/users/@me/guilds")) {
+          guildsCalls += 1;
+          return new Response(
+            JSON.stringify([{ id: "g1", name: "Test Guild", icon: null, permissions: "0" }]),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return new Response("Not Found", { status: 404 });
+      }) as typeof fetch;
+
+      const user = { id: "u-oauth-dedup", username: "dedup", globalName: null, avatarUrl: null };
+      clearGuildCacheForUser(user.id);
+      const session = db.createSession(user, "expired-tok", 60_000, {
+        refreshToken: "single-use-refresh-1",
+        tokenExpiresAt: Date.now() - 1000,
+      });
+
+      const [r1, r2] = await Promise.all([
+        fetchDiscordUserGuilds({ ...session }, db),
+        fetchDiscordUserGuilds({ ...session }, db),
+      ]);
+
+      expect(refreshCalls).toBe(1);
+      expect(guildsCalls).toBe(1);
+      expect(r1).toHaveLength(1);
+      expect(r2).toHaveLength(1);
+      expect(db.getSession(session.id)?.accessToken).toBe("fresh-access-tok");
+      expect(db.getSession(session.id)?.refreshToken).toBe("fresh-refresh-tok");
+    } finally {
+      config.discordClientId = prevId;
+      config.discordClientSecret = prevSecret;
+      config.hasOAuthConfig = prevOAuth;
+      globalThis.fetch = prevFetch;
+    }
+  });
+});

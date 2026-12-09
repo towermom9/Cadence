@@ -25,4 +25,6 @@ RUN sed -i 's/\r$//' /opt/Lavalink/entrypoint.sh /opt/Lavalink/application.yml \
 
 # Run as root so bind-mounted Linux host directories (/opt/Lavalink/plugins, /opt/Lavalink/logs) never fail with AccessDeniedException
 WORKDIR /opt/Lavalink
+HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=10 \
+  CMD curl -fsS -H "Authorization: ${LAVALINK_SERVER_PASSWORD:-youshallnotpass}" "http://127.0.0.1:${SERVER_PORT:-2333}/version" >/dev/null || exit 1
 ENTRYPOINT ["/opt/Lavalink/entrypoint.sh"]

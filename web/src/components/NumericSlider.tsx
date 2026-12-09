@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export interface NumericSliderProps {
   value: number;
@@ -31,6 +31,7 @@ export function NumericSlider({
 }: NumericSliderProps) {
   const [draft, setDraft] = useState(String(value));
   const [editing, setEditing] = useState(false);
+  const cancelledRef = useRef(false);
 
   useEffect(() => {
     if (!editing) {
@@ -102,12 +103,19 @@ export function NumericSlider({
             disabled={disabled}
             value={editing ? draft : String(value)}
             onFocus={(e) => {
+              cancelledRef.current = false;
               setEditing(true);
               setDraft(String(value));
               e.currentTarget.select();
             }}
             onChange={(e) => setDraft(e.target.value)}
             onBlur={() => {
+              if (cancelledRef.current) {
+                cancelledRef.current = false;
+                setEditing(false);
+                setDraft(String(value));
+                return;
+              }
               setEditing(false);
               commitDraft(draft);
             }}
@@ -115,6 +123,7 @@ export function NumericSlider({
               if (e.key === "Enter") {
                 e.currentTarget.blur();
               } else if (e.key === "Escape") {
+                cancelledRef.current = true;
                 setEditing(false);
                 setDraft(String(value));
                 e.currentTarget.blur();

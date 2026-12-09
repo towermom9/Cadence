@@ -69,14 +69,82 @@ export function computeBackDepth(snapshot: BackStackSnapshot): number {
 export function pushViewHistory(
   history: MainView[],
   current: MainView,
-  next: MainView
+  next: MainView,
+  allowSameView = false
 ): MainView[] {
   if (next === "home") {
     return [];
   }
-  if (current === next) {
+  if (!allowSameView && current === next) {
     return history;
   }
   const appended = [...history, current];
   return appended.length > 20 ? appended.slice(appended.length - 20) : appended;
+}
+
+export interface ReconcilePopAction {
+  nextSuppressCount: number;
+  nextHistoryDepth: number;
+  pushToDepth: number | null;
+  goDelta: number | null;
+  unwindSteps: number;
+}
+
+/**
+ * Reconciles a `popstate` event against pending programmatic `history.go` calls
+ * and the current React target depth so rapid close/reopen cannot desync Back.
+ */
+export function reconcilePopState(params: {
+  poppedDepth: number;
+  historyDepth: number;
+  targetDepth: number;
+  suppressCount: number;
+}): ReconcilePopAction {
+  const { poppedDepth, historyDepth, targetDepth, suppressCount } = params;
+  if (suppressCount > 0) {
+    const nextSuppress = suppressCount - 1;
+    if (poppedDepth < targetDepth) {
+      return {
+        nextSuppressCount: nextSuppress,
+        nextHistoryDepth: targetDepth,
+        pushToDepth: targetDepth,
+        goDelta: null,
+        unwindSteps: 0,
+      };
+    }
+    if (poppedDepth > targetDepth) {
+      return {
+        nextSuppressCount: nextSuppress + 1,
+        nextHistoryDepth: targetDepth,
+        pushToDepth: null,
+        goDelta: targetDepth - poppedDepth,
+        unwindSteps: 0,
+      };
+    }
+    return {
+      nextSuppressCount: nextSuppress,
+      nextHistoryDepth: poppedDepth,
+      pushToDepth: null,
+      goDelta: null,
+      unwindSteps: 0,
+    };
+  }
+
+  if (poppedDepth < historyDepth) {
+    return {
+      nextSuppressCount: 0,
+      nextHistoryDepth: poppedDepth,
+      pushToDepth: null,
+      goDelta: null,
+      unwindSteps: historyDepth - poppedDepth,
+    };
+  }
+
+  return {
+    nextSuppressCount: 0,
+    nextHistoryDepth: historyDepth,
+    pushToDepth: null,
+    goDelta: null,
+    unwindSteps: 0,
+  };
 }

@@ -20,7 +20,7 @@ async function main() {
     wsHub.broadcastGuild(guildId);
   });
 
-  bot.music.setPositionSyncHandler((guildId, position, playing, paused) => {
+  bot.setPositionSyncHandler((guildId, position, playing, paused) => {
     wsHub.broadcastPosition(guildId, position, playing, paused);
   });
 
@@ -40,7 +40,7 @@ async function main() {
     wsHub.syncUserVoiceGuild(userId, guildId);
   });
 
-  bot.music.setLavalinkStatusChangeHandler(() => {
+  bot.setLavalinkStatusChangeHandler(() => {
     wsHub.broadcastMeta();
   });
 

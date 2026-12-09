@@ -447,8 +447,12 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
       expect(mutual[0].botPresent).toBe(true);
       expect(mutual[0].inVoice).toBe(true);
 
-      // Non-members are NOT leaked from bot cache
+      // Non-members are NOT leaked from bot cache and fail hasGuildAccess even when accessRoleIds is empty
       expect(bot.getUserGuildContext("stranger-999", [])).toEqual([]);
+      expect(bot.hasGuildAccess(guildId, "stranger-999")).toBe(false);
+      expect(bot.hasGuildAccess("non-existent-guild", "member-1")).toBe(false);
+      expect(bot.hasGuildAccess(guildId, "member-1")).toBe(true);
+      expect(bot.getUserAccessTier(guildId, "stranger-999")).toBe("none");
 
       // Owner-Only Invites hides inviteUrl from non-owners while keeping it for Bot Owner
       db.updateOwnerOnlyInvites(true);
@@ -535,5 +539,69 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
         ownerCanManageInGuild: false,
       })
     ).toBe(false);
+  });
+
+  test("resolveUserGuildContext fetches uncached members on OAuth hits and uses voiceStates fallback", async () => {
+    const guildId = "guild-uncached-1";
+    const fetchedMember = {
+      ...makeMockMember({ id: "uncached-1", manageGuild: true }),
+      voice: { channelId: null },
+    };
+    const memberCache = new Map<string, typeof fetchedMember>();
+    let fetchCalls = 0;
+
+    const mockGuild = {
+      id: guildId,
+      name: "Large Guild",
+      ownerId: "someone-else",
+      memberCount: 500,
+      iconURL: () => null,
+      voiceStates: {
+        cache: new Map([["uncached-1", { channelId: "vc-99" }]]),
+      },
+      members: {
+        cache: {
+          get: (id: string) => memberCache.get(id),
+          has: (id: string) => memberCache.has(id),
+        },
+        fetch: async (id: string) => {
+          fetchCalls += 1;
+          if (id === "uncached-1") {
+            memberCache.set(id, fetchedMember);
+            return fetchedMember;
+          }
+          return null;
+        },
+      },
+    };
+
+    const internal = bot as unknown as {
+      client: {
+        guilds: {
+          cache: {
+            get: (id: string) => typeof mockGuild | undefined;
+            values: () => IterableIterator<typeof mockGuild>;
+          };
+        };
+      };
+    };
+    const prevGet = internal.client.guilds.cache.get;
+    const prevValues = internal.client.guilds.cache.values;
+    try {
+      internal.client.guilds.cache.get = (id: string) => (id === guildId ? mockGuild : undefined);
+      internal.client.guilds.cache.values = () => [mockGuild].values();
+
+      const summaries = await bot.resolveUserGuildContext("uncached-1", [
+        { id: guildId, name: "Large Guild", icon: null, permissions: "0", owner: false },
+      ]);
+      expect(fetchCalls).toBe(1);
+      expect(summaries).toHaveLength(1);
+      expect(summaries[0].inVoice).toBe(true);
+      expect(summaries[0].canManage).toBe(true);
+      expect(summaries[0].accessTier).toBe("admin");
+    } finally {
+      internal.client.guilds.cache.get = prevGet;
+      internal.client.guilds.cache.values = prevValues;
+    }
   });
 });

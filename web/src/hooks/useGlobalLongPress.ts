@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import {
   clampLongPressMs,
   exceededLongPressMoveThreshold,
+  shouldBypassLongPressClickSuppression,
   shouldIgnoreLongPressTarget,
 } from "../utils/longPress";
 
@@ -120,13 +121,24 @@ export function useGlobalLongPress(longPressMs: number | undefined, enabled = tr
 
     const onClickCapture = (e: MouseEvent) => {
       if (performance.now() < suppressUntil) {
+        const targetEl =
+          e.target instanceof Element
+            ? e.target
+            : e.target instanceof Node
+              ? e.target.parentElement
+              : null;
+        if (shouldBypassLongPressClickSuppression(targetEl)) {
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
       }
     };
 
     const onContextMenuCapture = (e: MouseEvent) => {
-      if (!dispatchingSynthetic && performance.now() < suppressUntil) {
+      if (dispatchingSynthetic) return;
+      cancelPending();
+      if (performance.now() < suppressUntil) {
         e.preventDefault();
         e.stopPropagation();
       }

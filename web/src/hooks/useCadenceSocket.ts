@@ -29,6 +29,7 @@ import {
 } from "../utils/theme";
 
 export interface PlaybackAnchor {
+  guildId?: string;
   position: number;
   syncedAt: number;
   playing: boolean;
@@ -56,6 +57,7 @@ export function useCadenceSocket(
   const anchorRef = useRef<PlaybackAnchor | null>(null);
   const selectedGuildIdRef = useRef<string | null>(null);
   const seekLockRef = useRef<{
+    guildId: string;
     target: number;
     startedAt: number;
     until: number;
@@ -171,6 +173,9 @@ export function useCadenceSocket(
             setLiveMeta(msg.meta);
             break;
           case "playerState": {
+            if (selectedGuildIdRef.current && msg.state.guildId !== selectedGuildIdRef.current) {
+              break;
+            }
             const now = performance.now();
             const lock = seekLockRef.current;
             const incomingTrackId = msg.state.current?.identifier ?? null;
@@ -180,7 +185,11 @@ export function useCadenceSocket(
 
             let resolvedPos = msg.state.position;
             if (lock) {
-              if (now < lock.until && incomingTrackId === lock.trackId) {
+              if (
+                lock.guildId === msg.state.guildId &&
+                now < lock.until &&
+                incomingTrackId === lock.trackId
+              ) {
                 const expected = msg.state.paused
                   ? lock.target
                   : lock.target + (now - lock.startedAt);
@@ -194,6 +203,7 @@ export function useCadenceSocket(
               }
             } else if (
               prevAnchor &&
+              prevAnchor.guildId === msg.state.guildId &&
               prevAnchor.trackId === incomingTrackId &&
               prevAnchor.playing &&
               !prevAnchor.paused &&
@@ -212,6 +222,7 @@ export function useCadenceSocket(
             }
 
             const nextAnchor: PlaybackAnchor = {
+              guildId: msg.state.guildId,
               position: resolvedPos,
               syncedAt: now,
               playing: msg.state.playing,
@@ -242,9 +253,9 @@ export function useCadenceSocket(
                 ? msg.state
                 : { ...msg.state, volume: resolvedVolume }
             );
-            selectedGuildIdRef.current = msg.state.guildId;
-            setSelectedGuildId(msg.state.guildId);
-            if (msg.state.guildId) {
+            if (!selectedGuildIdRef.current && msg.state.guildId) {
+              selectedGuildIdRef.current = msg.state.guildId;
+              setSelectedGuildId(msg.state.guildId);
               saveUiPrefs({ selectedGuildId: msg.state.guildId });
             }
             setDisplayPosition(Math.round(resolvedPos));
@@ -255,7 +266,7 @@ export function useCadenceSocket(
               break;
             }
             const prevAnchor = anchorRef.current;
-            if (!prevAnchor) break;
+            if (!prevAnchor || (prevAnchor.guildId && prevAnchor.guildId !== msg.guildId)) break;
             const now = performance.now();
             const lock = seekLockRef.current;
             const duration = prevAnchor.duration;
@@ -264,7 +275,11 @@ export function useCadenceSocket(
 
             let resolvedPos = msg.position;
             if (lock) {
-              if (now < lock.until && prevAnchor.trackId === lock.trackId) {
+              if (
+                lock.guildId === msg.guildId &&
+                now < lock.until &&
+                prevAnchor.trackId === lock.trackId
+              ) {
                 const expected = msg.paused
                   ? lock.target
                   : lock.target + (now - lock.startedAt);
@@ -354,6 +369,9 @@ export function useCadenceSocket(
             setSettings(msg.settings);
             break;
           case "lyrics":
+            if (selectedGuildIdRef.current && msg.guildId !== selectedGuildIdRef.current) {
+              break;
+            }
             setLyricsState({
               guildId: msg.guildId,
               lyrics: msg.lyrics,
@@ -401,8 +419,13 @@ export function useCadenceSocket(
   const selectGuild = useCallback(
     (guildId: string) => {
       volumeLockRef.current = null;
+      seekLockRef.current = null;
+      anchorRef.current = null;
       selectedGuildIdRef.current = guildId;
       setSelectedGuildId(guildId);
+      setPlaybackAnchor(null);
+      setDisplayPosition(0);
+      setPlayerState((prev) => (prev && prev.guildId === guildId ? prev : null));
       setCommunityPlaylists([]);
       setSettings(null);
       setLyricsState({ guildId, lyrics: null, loading: false });
@@ -462,9 +485,14 @@ export function useCadenceSocket(
   );
 
   const updateSettings = useCallback(
-    (patch: Partial<Omit<GuildSettingsDTO, "guildId" | "roles">>, silent = false) => {
-      if (!selectedGuildId) return;
-      send({ type: "updateSettings", guildId: selectedGuildId, settings: patch, silent });
+    (
+      patch: Partial<Omit<GuildSettingsDTO, "guildId" | "roles">>,
+      silent = false,
+      guildIdOverride?: string
+    ) => {
+      const targetGuildId = guildIdOverride || selectedGuildId;
+      if (!targetGuildId) return;
+      send({ type: "updateSettings", guildId: targetGuildId, settings: patch, silent });
     },
     [selectedGuildId, send]
   );
@@ -476,12 +504,14 @@ export function useCadenceSocket(
       const duration = playerState?.current?.duration ?? position;
       const clamped = Math.round(Math.max(0, Math.min(position, duration || position)));
       seekLockRef.current = {
+        guildId: selectedGuildId,
         target: clamped,
         startedAt: now,
         until: now + 3500,
         trackId: playerState?.current?.identifier ?? null,
       };
       const nextAnchor: PlaybackAnchor = {
+        guildId: selectedGuildId,
         position: clamped,
         syncedAt: now,
         playing: Boolean(playerState?.playing),
