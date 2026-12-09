@@ -459,7 +459,7 @@ function Invoke-Api($method, $path, $body = $null) {
 $trayIcon = New-CadenceIcon
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 
-$statusItem = New-Object System.Windows.Forms.ToolStripMenuItem "Cadence Portable - Starting..."
+$statusItem = New-Object System.Windows.Forms.ToolStripMenuItem "Cadence Manager - Starting..."
 $statusItem.Enabled = $false
 
 $openMgrItem = New-Object System.Windows.Forms.ToolStripMenuItem "Open Manager Dashboard"
@@ -514,7 +514,7 @@ $null = $menu.Items.Add($quitItem)
 
 $notify = New-Object System.Windows.Forms.NotifyIcon
 $notify.Icon = $trayIcon
-$notify.Text = "Cadence Portable"
+$notify.Text = "Cadence Manager"
 $notify.ContextMenuStrip = $menu
 $notify.Visible = $true
 $notify.Add_DoubleClick({ Start-Process "$baseUrl" })
@@ -1543,6 +1543,22 @@ export function createManagerServer(
         });
       }
 
+      if (method === "GET" && (path === "/brand/icon-accent-mask.png" || path === "/brand/icon-inner-mask.png")) {
+        const fileName = basename(path);
+        const candidates = [
+          join(manager.rootDir, "web", "dist", "brand", fileName),
+          join(manager.rootDir, "web", "public", "brand", fileName),
+          join(manager.rootDir, "docs", "assets", fileName),
+        ];
+        const found = candidates.find((p) => existsSync(p));
+        if (found) {
+          return new Response(readFileSync(found), {
+            headers: { "Content-Type": "image/png", "Cache-Control": "public, max-age=86400" },
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      }
+
       if (method === "GET" && path === "/api/manager/status") {
         const status = await manager.getStatus(server.port);
         return jsonResponse(status);
@@ -1753,7 +1769,7 @@ export async function startPortableManager(): Promise<void> {
   const server = createManagerServer(manager, { port: listenPort });
   manager.startHealthPolling();
   manager.startWindowsTray(server.port);
-  manager.log("manager", "info", `Cadence Portable Manager listening on http://127.0.0.1:${server.port}`);
+  manager.log("manager", "info", `Cadence Manager listening on http://127.0.0.1:${server.port}`);
 
   if (cfg.autoStartServices) {
     void manager.startAll();

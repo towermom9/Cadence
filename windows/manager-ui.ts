@@ -5,7 +5,8 @@ export function renderManagerHtml(opts?: { version?: string }): string {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Cadence Portable - Windows Manager</title>
+  <title>Cadence Manager</title>
+  <link rel="icon" type="image/png" href="/brand/icon-accent-mask.png" />
   <style>
     :root {
       color-scheme: dark;
@@ -41,10 +42,25 @@ export function renderManagerHtml(opts?: { version?: string }): string {
     }
     .brand { display: flex; align-items: center; gap: 12px; }
     .logo {
-      width: 38px; height: 38px; border-radius: 10px;
-      background: linear-gradient(135deg, #ff0033, #990020);
-      display: flex; align-items: center; justify-content: center;
-      font-weight: 800; font-size: 18px; color: #fff; box-shadow: 0 6px 20px rgba(255, 0, 51, 0.32);
+      position: relative; width: 38px; height: 38px; flex-shrink: 0;
+      display: inline-block; user-select: none;
+      filter: drop-shadow(0 4px 12px rgba(255, 0, 51, 0.28));
+    }
+    .logo-layer {
+      position: absolute; inset: 0;
+      mask-size: contain; -webkit-mask-size: contain;
+      mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat;
+      mask-position: center; -webkit-mask-position: center;
+    }
+    .logo-accent {
+      background: var(--accent);
+      mask-image: url("/brand/icon-accent-mask.png");
+      -webkit-mask-image: url("/brand/icon-accent-mask.png");
+    }
+    .logo-inner {
+      background: #ffffff;
+      mask-image: url("/brand/icon-inner-mask.png");
+      -webkit-mask-image: url("/brand/icon-inner-mask.png");
     }
     .brand h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
     .brand .sub { font-size: 12px; color: var(--muted); }
@@ -145,10 +161,10 @@ export function renderManagerHtml(opts?: { version?: string }): string {
   <div class="wrap">
     <header>
       <div class="brand">
-        <div class="logo">C</div>
+        <div class="logo" aria-label="Cadence"><span class="logo-layer logo-accent" aria-hidden="true"></span><span class="logo-layer logo-inner" aria-hidden="true"></span></div>
         <div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <h1>Cadence Portable Manager</h1>
+            <h1>Cadence Manager</h1>
             <span class="badge">v${version}</span>
             <span id="platform-badge" class="badge">Portable</span>
             <span id="overall-badge" class="badge"><span class="dot"></span><span>Connecting...</span></span>

@@ -3,6 +3,11 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.3.4] - 2026-12-09
+
+- Renamed **Cadence Portable Manager** to **Cadence Manager** across the manager dashboard (`windows/manager-ui.ts`) and desktop daemon/tray labels (`windows/manager.ts`).
+- Replaced the top-left `C` placeholder logo in the Cadence Manager header with the official **Cadence icon-only brand mark** (`/brand/icon-accent-mask.png` and `/brand/icon-inner-mask.png`, served from `windows/manager.ts`) and updated the documentation screenshot (`docs/assets/images/portable-manager-preview.png`).
+
 ## [0.3.3] - 2026-12-09
 
 - Replaced synthetic SVG UI mockups in the documentation site with **real app screenshots** (`docs/assets/images/dashboard-overview.png` and `docs/assets/images/portable-manager-preview.png`) in `docs/index.html` and `docs/docs/guides/portable/index.html`.
