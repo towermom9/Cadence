@@ -1,0 +1,34 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Cadence",
+  "version": "0.3.5",
+  "identifier": "dev.cadence.manager",
+  "build": {
+    "frontendDist": "../splash"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Cadence Manager",
+        "width": 1240,
+        "height": 820,
+        "minWidth": 920,
+        "minHeight": 620,
+        "visible": false,
+        "center": true,
+        "backgroundColor": "#030303"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico"
+    ]
+  }
+}

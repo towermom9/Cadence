@@ -601,6 +601,12 @@ export function renderManagerHtml(opts?: { version?: string }): string {
     $("btn-start-all").addEventListener("click", () => serviceAction("all", "start"));
     $("btn-stop-all").addEventListener("click", () => serviceAction("all", "stop"));
     $("btn-restart-all").addEventListener("click", () => serviceAction("all", "restart"));
+    $("open-web-btn").addEventListener("click", async (ev) => {
+      try {
+        const res = await fetch("/api/manager/open-web", { method: "POST" });
+        if (res.ok) ev.preventDefault();
+      } catch {}
+    });
 
     $("sw-autostart").addEventListener("click", async () => {
       const next = !getSwitch($("sw-autostart"));

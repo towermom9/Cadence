@@ -1,4 +1,4 @@
-name: Release Portable & GitHub Release
+name: Release Desktop & GitHub Release
 
 on:
   workflow_dispatch:
@@ -77,16 +77,28 @@ jobs:
         include:
           - target: windows_x86-64
             os: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            bin: desktop/src-tauri/target/x86_64-pc-windows-msvc/release/Cadence.exe
           - target: windows_arm64
-            os: windows-latest
+            os: windows-11-arm
+            rust_target: aarch64-pc-windows-msvc
+            bin: desktop/src-tauri/target/aarch64-pc-windows-msvc/release/Cadence.exe
           - target: mac_x86-64
-            os: ubuntu-latest
+            os: macos-15-intel
+            rust_target: x86_64-apple-darwin
+            bin: desktop/src-tauri/target/x86_64-apple-darwin/release/Cadence
           - target: mac_arm64
-            os: ubuntu-latest
+            os: macos-latest
+            rust_target: aarch64-apple-darwin
+            bin: desktop/src-tauri/target/aarch64-apple-darwin/release/Cadence
           - target: linux_x86-64
-            os: ubuntu-latest
+            os: ubuntu-24.04
+            rust_target: x86_64-unknown-linux-gnu
+            bin: desktop/src-tauri/target/x86_64-unknown-linux-gnu/release/Cadence
           - target: linux_arm64
-            os: ubuntu-latest
+            os: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-gnu
+            bin: desktop/src-tauri/target/aarch64-unknown-linux-gnu/release/Cadence
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
@@ -95,13 +107,27 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
 
+      - name: Install Rust toolchain (${{ matrix.rust_target }})
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Install Linux WebKitGTK & Tray dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build Portable package (${{ matrix.target }})
-        run: bun run scripts/build-portable.ts --target=${{ matrix.target }}
+      - name: Build native Tauri v2 desktop app (${{ matrix.target }})
+        run: cargo build --release --manifest-path desktop/src-tauri/Cargo.toml --target ${{ matrix.rust_target }}
 
-      - name: Upload Portable artifact (${{ matrix.target }})
+      - name: Package Desktop App archive (${{ matrix.target }})
+        run: bun run scripts/build-portable.ts --target=${{ matrix.target }} --desktop-bin=${{ matrix.bin }}
+
+      - name: Upload Desktop artifact (${{ matrix.target }})
         uses: actions/upload-artifact@v7
         with:
           name: portable-${{ matrix.target }}
@@ -119,7 +145,7 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
 
-      - name: Download all portable artifacts
+      - name: Download all desktop artifacts
         uses: actions/download-artifact@v8
         with:
           pattern: portable-*

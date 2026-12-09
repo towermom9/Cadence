@@ -6,6 +6,7 @@ web/dist
 dist
 .cache
 .bun-cache
+desktop/src-tauri/target
 lavalink/logs
 lavalink/plugins
 *.sqlite*

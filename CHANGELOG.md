@@ -3,6 +3,14 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.3.5] - 2026-12-09
+
+- Added the native **Tauri v2 Desktop App** (`desktop/`) for **Cadence Manager** across Windows, macOS, and Linux Desktop:
+  - Launches **Cadence Manager** inside a standalone native OS WebView window (Edge WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux Desktop) with zero browser tabs/URL bar, single-instance focus handling (`tauri-plugin-single-instance`), native System Tray controls, and close-to-tray (`WindowEvent::CloseRequested`).
+  - Added `POST /api/manager/open-web` (`windows/manager.ts`, `windows/manager-ui.ts`) so **Open Cadence Web App** opens the music dashboard in your system browser from the native desktop window, and updated macOS LaunchAgent / `runtime/` root path resolution.
+  - Updated `scripts/build-portable.ts` (`--desktop-bin`) to package `Cadence.exe` (Windows), `Cadence.app` + `Cadence.command` (macOS), and `cadence` + `start-cadence.sh` (Linux Desktop) alongside `runtime/cadence-runtime`.
+  - Updated `.github/workflows/release.yml` to compile native Tauri v2 binaries on all 6 GitHub-hosted runners (`windows-latest`, `windows-11-arm`, `macos-15-intel`, `macos-latest`, `ubuntu-24.04`, `ubuntu-24.04-arm`), and clearly separated **Desktop App Downloads** from **Linux Server / Docker Compose** in `scripts/extract-release-notes.ts`, `README.md`, and `docs/`.
+
 ## [0.3.4] - 2026-12-09
 
 - Renamed **Cadence Portable Manager** to **Cadence Manager** across the manager dashboard (`windows/manager-ui.ts`) and desktop daemon/tray labels (`windows/manager.ts`).

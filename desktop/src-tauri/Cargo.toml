@@ -1,0 +1,24 @@
+[package]
+name = "cadence-desktop"
+version = "0.3.5"
+description = "Cadence Manager native desktop application"
+edition = "2021"
+
+[[bin]]
+name = "Cadence"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+codegen-units = 1

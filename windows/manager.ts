@@ -368,7 +368,11 @@ function resolveDefaultRootDir(): string {
     return resolve(portableRoot);
   }
   if (isCompiledExecutable()) {
-    return dirname(process.execPath);
+    const execDir = dirname(process.execPath);
+    if (basename(execDir).toLowerCase() === "runtime") {
+      return dirname(execDir);
+    }
+    return execDir;
   }
   return process.cwd();
 }
@@ -971,12 +975,17 @@ export class PortableManager {
   }
 
   private getLaunchTargetPath(): string {
-    const candidate =
-      process.platform === "win32"
-        ? join(this.rootDir, "Cadence.exe")
-        : join(this.rootDir, "cadence");
-    if (existsSync(candidate)) {
-      return candidate;
+    if (process.platform === "win32") {
+      const winExe = join(this.rootDir, "Cadence.exe");
+      if (existsSync(winExe)) return winExe;
+    } else if (process.platform === "darwin") {
+      const macBundleExe = join(this.rootDir, "Cadence.app", "Contents", "MacOS", "Cadence");
+      if (existsSync(macBundleExe)) return macBundleExe;
+      const macBin = join(this.rootDir, "cadence");
+      if (existsSync(macBin)) return macBin;
+    } else {
+      const linuxBin = join(this.rootDir, "cadence");
+      if (existsSync(linuxBin)) return linuxBin;
     }
     return process.execPath;
   }
@@ -1718,6 +1727,13 @@ export function createManagerServer(
         }
       }
 
+      if (method === "POST" && path === "/api/manager/open-web") {
+        const cfg = manager.getConfig();
+        const url = cfg.dashboardUrl || `http://localhost:${cfg.cadencePort}`;
+        await manager.openBrowser(url);
+        return jsonResponse({ ok: true, url });
+      }
+
       if (method === "POST" && path === "/api/manager/quit") {
         void manager.shutdown(true);
         return jsonResponse({ ok: true });
@@ -1775,7 +1791,9 @@ export async function startPortableManager(): Promise<void> {
     void manager.startAll();
   }
 
-  if (!isMinimized && !cfg.startMinimized && cfg.openBrowserOnLaunch) {
+  const isDesktopApp = process.env.CADENCE_DESKTOP_APP === "1";
+
+  if (!isDesktopApp && !isMinimized && !cfg.startMinimized && cfg.openBrowserOnLaunch) {
     setTimeout(() => {
       void manager.openBrowser(`http://127.0.0.1:${server.port}`);
     }, 350);

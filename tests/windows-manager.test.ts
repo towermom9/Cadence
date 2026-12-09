@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { buildPngIco, formatPortableArchiveName, PORTABLE_TARGETS } from "../scripts/build-portable";
 import {
   buildAdoptiumJreUrl,
@@ -296,5 +296,28 @@ describe("PortableManager persistence and HTTP endpoints", () => {
     const json = (await res.json()) as { logs: Array<{ message: string }> };
     expect(Array.isArray(json.logs)).toBe(true);
     expect(json.logs.some((l) => l.message.includes("[REDACTED_EMAIL]"))).toBe(true);
+  });
+
+  test("Tauri v2 desktop project config, Cargo.toml, and RGBA icons are valid and synced", () => {
+    const repoRoot = resolve(import.meta.dir, "..");
+    const tauriConf = JSON.parse(
+      readFileSync(join(repoRoot, "desktop", "src-tauri", "tauri.conf.json"), "utf8")
+    ) as { productName: string; app?: { windows?: Array<{ title?: string }> } };
+    expect(tauriConf.productName).toBe("Cadence");
+    expect(tauriConf.app?.windows?.[0]?.title).toBe("Cadence Manager");
+
+    const cargoToml = readFileSync(join(repoRoot, "desktop", "src-tauri", "Cargo.toml"), "utf8");
+    expect(cargoToml).toContain('name = "Cadence"');
+    expect(cargoToml).toContain("tray-icon");
+    expect(cargoToml).toContain("tauri-plugin-single-instance");
+
+    const pngBytes = readFileSync(join(repoRoot, "desktop", "src-tauri", "icons", "icon.png"));
+    expect(pngBytes[0]).toBe(0x89);
+    expect(pngBytes[1]).toBe(0x50);
+    expect(pngBytes[25]).toBe(6); // 32-bit RGBA color type
+
+    const icoBytes = readFileSync(join(repoRoot, "desktop", "src-tauri", "icons", "icon.ico"));
+    expect(icoBytes[2]).toBe(1);
+    expect(icoBytes[4]).toBe(1);
   });
 });

@@ -120,6 +120,7 @@ interface BuildCliOptions {
   targets: PortableTargetSpec[];
   skipWebBuild: boolean;
   skipLavalinkDownload: boolean;
+  desktopBin: string | null;
   outDir: string;
 }
 
@@ -134,6 +135,7 @@ function parseCliArgs(argv: string[]): BuildCliOptions {
   let targetArg = defaultHostTargetId();
   let skipWebBuild = false;
   let skipLavalinkDownload = false;
+  let desktopBin: string | null = null;
   let outDir = "dist";
 
   for (let i = 0; i < argv.length; i++) {
@@ -144,6 +146,10 @@ function parseCliArgs(argv: string[]): BuildCliOptions {
       skipLavalinkDownload = true;
     } else if (arg === "--skip-tray") {
       // Legacy flag kept as no-op for backward script compatibility.
+    } else if (arg === "--desktop-bin" && argv[i + 1]) {
+      desktopBin = resolve(process.cwd(), argv[++i]);
+    } else if (arg.startsWith("--desktop-bin=")) {
+      desktopBin = resolve(process.cwd(), arg.slice(14));
     } else if (arg === "--target" && argv[i + 1]) {
       targetArg = argv[++i];
     } else if (arg.startsWith("--target=")) {
@@ -174,6 +180,7 @@ function parseCliArgs(argv: string[]): BuildCliOptions {
     targets,
     skipWebBuild,
     skipLavalinkDownload,
+    desktopBin,
     outDir: resolve(process.cwd(), outDir),
   };
 }
@@ -368,8 +375,38 @@ function prepareWindowsIcon(repoRoot: string, cacheRoot: string): string | null 
   return icoPath;
 }
 
-function buildReadmeText(spec: PortableTargetSpec, version: string): string {
-  const header = `Cadence Portable (${spec.platform} ${spec.arch}) - v${version}`;
+function buildMacInfoPlist(version: string): string {
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+    '<plist version="1.0">',
+    "<dict>",
+    "  <key>CFBundleName</key>",
+    "  <string>Cadence</string>",
+    "  <key>CFBundleDisplayName</key>",
+    "  <string>Cadence Manager</string>",
+    "  <key>CFBundleIdentifier</key>",
+    "  <string>dev.cadence.manager</string>",
+    "  <key>CFBundleExecutable</key>",
+    "  <string>Cadence</string>",
+    "  <key>CFBundlePackageType</key>",
+    "  <string>APPL</string>",
+    "  <key>CFBundleShortVersionString</key>",
+    `  <string>${version}</string>`,
+    "  <key>CFBundleVersion</key>",
+    `  <string>${version}</string>`,
+    "  <key>NSHighResolutionCapable</key>",
+    "  <true/>",
+    "  <key>LSUIElement</key>",
+    "  <false/>",
+    "</dict>",
+    "</plist>",
+    "",
+  ].join("\n");
+}
+
+function buildReadmeText(spec: PortableTargetSpec, version: string, hasDesktopShell: boolean): string {
+  const header = `Cadence Desktop (${spec.platform} ${spec.arch}) - v${version}`;
   const divider = "=".repeat(header.length);
 
   if (spec.platform === "windows") {
@@ -379,11 +416,12 @@ function buildReadmeText(spec: PortableTargetSpec, version: string): string {
       "",
       "Quick Start (Windows):",
       "1. Extract this entire folder somewhere writable (for example, C:\\Cadence).",
-      "2. Double-click Cadence.exe. One unified executable starts the Manager, Tray icon, Lavalink, and Cadence.",
+      hasDesktopShell
+        ? "2. Double-click Cadence.exe to open the native Cadence Manager desktop window and System Tray icon."
+        : "2. Double-click Cadence.exe to launch Cadence Manager, System Tray icon, Lavalink, and Cadence.",
       "   (If Windows SmartScreen warns about an unsigned app, click 'More info' -> 'Run anyway'.)",
-      "3. The Manager Dashboard opens at http://127.0.0.1:8787.",
-      "4. If Java 17+ is not installed, click 'Install Portable Java 21' inside the Manager Dashboard.",
-      "5. Complete Discord setup in the Manager Configuration card or at http://localhost:8000.",
+      "3. If Java 17+ is not installed, click 'Install Portable Java 21' inside Cadence Manager.",
+      "4. Click 'Open Cadence Web App' or visit http://localhost:8000 for the music dashboard.",
       "",
       "Notes:",
       "- 32-bit x86 Windows is unsupported by Bun and modern Lavalink v4 (use 64-bit x86-64 or ARM64).",
@@ -399,12 +437,13 @@ function buildReadmeText(spec: PortableTargetSpec, version: string): string {
       "",
       "Quick Start (macOS):",
       "1. Extract this folder somewhere writable (for example, ~/Applications/Cadence).",
-      "2. If macOS Gatekeeper blocks an unsigned binary, run this once in Terminal inside the folder:",
+      "2. If macOS Gatekeeper blocks an unsigned app, run this once in Terminal inside the folder:",
       "   xattr -dr com.apple.quarantine .",
-      "3. Double-click Cadence.command (or run ./cadence in Terminal).",
-      "4. The Manager Dashboard opens at http://127.0.0.1:8787.",
-      "5. If Java 17+ is not installed, click 'Install Portable Java 21' in the Manager Dashboard.",
-      "6. Complete Discord setup in the Manager Configuration card or at http://localhost:8000.",
+      hasDesktopShell
+        ? "3. Open Cadence.app (or double-click Cadence.command) to launch the native Cadence Manager window and menu bar tray."
+        : "3. Double-click Cadence.command (or run ./cadence in Terminal).",
+      "4. If Java 17+ is not installed, click 'Install Portable Java 21' in Cadence Manager.",
+      "5. Click 'Open Cadence Web App' or visit http://localhost:8000 for the music dashboard.",
       "",
       "Notes:",
       "- All state, SQLite backups, and settings live in data/ and .env inside this folder.",
@@ -417,13 +456,15 @@ function buildReadmeText(spec: PortableTargetSpec, version: string): string {
     header,
     divider,
     "",
-    "Quick Start (Linux):",
+    "Quick Start (Linux Desktop):",
     "1. Extract this archive somewhere writable (for example, ~/cadence).",
-    "2. Run ./start-cadence.sh (or ./cadence) in your terminal.",
-    "   If permissions were stripped during extraction, run: chmod +x cadence start-cadence.sh",
-    "3. Open the Manager Dashboard at http://127.0.0.1:8787.",
-    "4. If Java 17+ is not installed, click 'Install Portable Java 21' in the Manager Dashboard.",
-    "5. Complete Discord setup in the Manager Configuration card or at http://localhost:8000.",
+    hasDesktopShell
+      ? "2. Ensure WebKitGTK is installed on your desktop distro (Debian/Ubuntu: sudo apt install libwebkit2gtk-4.1-0 libayatana-appindicator3-1)."
+      : "2. Run ./start-cadence.sh (or ./cadence) in your terminal.",
+    "3. Run ./start-cadence.sh (or ./cadence) to launch Cadence Manager.",
+    "   If permissions were stripped during extraction, run: chmod +x cadence start-cadence.sh runtime/cadence-runtime",
+    "4. If Java 17+ is not installed, click 'Install Portable Java 21' in Cadence Manager.",
+    "5. For headless Linux servers without a desktop GUI, use Docker Compose instead.",
     "",
     "Notes:",
     "- 32-bit x86 Linux is unsupported by Bun and modern Lavalink v4 (use x86-64 or ARM64).",
@@ -432,12 +473,15 @@ function buildReadmeText(spec: PortableTargetSpec, version: string): string {
   ].join("\n");
 }
 
-function buildUnixLauncherScript(): string {
+function buildUnixLauncherScript(isMacApp: boolean): string {
   return [
     "#!/usr/bin/env bash",
     "set -euo pipefail",
     'DIR="$(cd "$(dirname "$0")" && pwd)"',
     'cd "$DIR"',
+    isMacApp
+      ? 'if [ -d "$DIR/Cadence.app" ]; then exec "$DIR/Cadence.app/Contents/MacOS/Cadence" "$@"; fi'
+      : "# Desktop binary entrypoint",
     'exec "$DIR/cadence" "$@"',
     "",
   ].join("\n");
@@ -542,14 +586,65 @@ export async function runBuildPortableCli(argv: string[]): Promise<void> {
 
     cpSync(webDistSrc, join(stageDir, "web", "dist"), { recursive: true });
 
-    const outBinaryPath = join(stageDir, spec.binaryName);
-    compileTargetBinary(repoRoot, spec, outBinaryPath, version, icoPath);
+    const hasDesktopShell = Boolean(opts.desktopBin);
+    if (opts.desktopBin) {
+      if (!existsSync(opts.desktopBin)) {
+        throw new Error(`--desktop-bin file does not exist: ${opts.desktopBin}`);
+      }
+      const runtimeDir = join(stageDir, "runtime");
+      mkdirSync(runtimeDir, { recursive: true });
+      const runtimeName = spec.platform === "windows" ? "cadence-runtime.exe" : "cadence-runtime";
+      const runtimeOut = join(runtimeDir, runtimeName);
+      compileTargetBinary(repoRoot, spec, runtimeOut, version, icoPath);
+
+      if (spec.platform === "windows") {
+        copyFileSync(opts.desktopBin, join(stageDir, "Cadence.exe"));
+      } else if (spec.platform === "mac") {
+        const appMacOsDir = join(stageDir, "Cadence.app", "Contents", "MacOS");
+        const appResourcesDir = join(stageDir, "Cadence.app", "Contents", "Resources");
+        mkdirSync(appMacOsDir, { recursive: true });
+        mkdirSync(appResourcesDir, { recursive: true });
+        const appBin = join(appMacOsDir, "Cadence");
+        copyFileSync(opts.desktopBin, appBin);
+        writeFileSync(
+          join(stageDir, "Cadence.app", "Contents", "Info.plist"),
+          buildMacInfoPlist(version),
+          "utf8"
+        );
+        const appIconSrc = join(repoRoot, "desktop", "src-tauri", "icons", "icon.png");
+        if (existsSync(appIconSrc)) {
+          copyFileSync(appIconSrc, join(appResourcesDir, "icon.png"));
+        }
+        try {
+          chmodSync(runtimeOut, 0o755);
+          chmodSync(appBin, 0o755);
+        } catch {}
+      } else {
+        const linuxBin = join(stageDir, "cadence");
+        copyFileSync(opts.desktopBin, linuxBin);
+        try {
+          chmodSync(runtimeOut, 0o755);
+          chmodSync(linuxBin, 0o755);
+        } catch {}
+      }
+    } else {
+      const outBinaryPath = join(stageDir, spec.binaryName);
+      compileTargetBinary(repoRoot, spec, outBinaryPath, version, icoPath);
+      if (spec.launcherName) {
+        try {
+          chmodSync(outBinaryPath, 0o755);
+        } catch {}
+      }
+    }
 
     if (spec.launcherName) {
       const launcherPath = join(stageDir, spec.launcherName);
-      writeFileSync(launcherPath, buildUnixLauncherScript(), "utf8");
+      writeFileSync(
+        launcherPath,
+        buildUnixLauncherScript(hasDesktopShell && spec.platform === "mac"),
+        "utf8"
+      );
       try {
-        chmodSync(outBinaryPath, 0o755);
         chmodSync(launcherPath, 0o755);
       } catch {
         // Windows host ignores POSIX mode bits; CI Linux/macOS runners preserve them in zip.
@@ -558,7 +653,11 @@ export async function runBuildPortableCli(argv: string[]): Promise<void> {
 
     stageLavalinkIntoDir(repoRoot, stageDir, cachedLavalink);
     copyFileSync(join(repoRoot, ".env.example"), join(stageDir, ".env.example"));
-    writeFileSync(join(stageDir, "README.txt"), buildReadmeText(spec, version), "utf8");
+    writeFileSync(
+      join(stageDir, "README.txt"),
+      buildReadmeText(spec, version, hasDesktopShell),
+      "utf8"
+    );
 
     if (process.platform === "win32") {
       const psStage = stageDir.replace(/'/g, "''");

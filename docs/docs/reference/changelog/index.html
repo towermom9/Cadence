@@ -71,7 +71,16 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-3-4">v0.3.4 <span class="release-badge">Latest</span> <span class="release-date">2026-12-09</span></h2>
+        <h2 id="v0-3-5">v0.3.5 <span class="release-badge">Latest</span> <span class="release-date">2026-12-09</span></h2>
+        <ul>
+          <li>Added the native <strong>Tauri v2 Desktop App</strong> (<code>desktop/</code>) for <strong>Cadence Manager</strong> across Windows, macOS, and Linux Desktop:</li>
+          <li>Launches <strong>Cadence Manager</strong> inside a standalone native OS WebView window (Edge WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux Desktop) with zero browser tabs/URL bar, single-instance focus handling (<code>tauri-plugin-single-instance</code>), native System Tray controls, and close-to-tray (<code>WindowEvent::CloseRequested</code>).</li>
+          <li>Added <code>POST /api/manager/open-web</code> (<code>windows/manager.ts</code>, <code>windows/manager-ui.ts</code>) so <strong>Open Cadence Web App</strong> opens the music dashboard in your system browser from the native desktop window, and updated macOS LaunchAgent / <code>runtime/</code> root path resolution.</li>
+          <li>Updated <code>scripts/build-portable.ts</code> (<code>--desktop-bin</code>) to package <code>Cadence.exe</code> (Windows), <code>Cadence.app</code> + <code>Cadence.command</code> (macOS), and <code>cadence</code> + <code>start-cadence.sh</code> (Linux Desktop) alongside <code>runtime/cadence-runtime</code>.</li>
+          <li>Updated <code>.github/workflows/release.yml</code> to compile native Tauri v2 binaries on all 6 GitHub-hosted runners (<code>windows-latest</code>, <code>windows-11-arm</code>, <code>macos-15-intel</code>, <code>macos-latest</code>, <code>ubuntu-24.04</code>, <code>ubuntu-24.04-arm</code>), and clearly separated <strong>Desktop App Downloads</strong> from <strong>Linux Server / Docker Compose</strong> in <code>scripts/extract-release-notes.ts</code>, <code>README.md</code>, and <code>docs/</code>.</li>
+        </ul>
+
+        <h2 id="v0-3-4">v0.3.4 <span class="release-date">2026-12-09</span></h2>
         <ul>
           <li>Renamed <strong>Cadence Portable Manager</strong> to <strong>Cadence Manager</strong> across the manager dashboard (<code>windows/manager-ui.ts</code>) and desktop daemon/tray labels (<code>windows/manager.ts</code>).</li>
           <li>Replaced the top-left <code>C</code> placeholder logo in the Cadence Manager header with the official <strong>Cadence icon-only brand mark</strong> (<code>/brand/icon-accent-mask.png</code> and <code>/brand/icon-inner-mask.png</code>, served from <code>windows/manager.ts</code>) and updated the documentation screenshot (<code>docs/assets/images/portable-manager-preview.png</code>).</li>

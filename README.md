@@ -217,17 +217,17 @@ docker compose up -d --build
 
 Then open **[http://localhost:8686](http://localhost:8686)** (or your configured `DASHBOARD_URL`) to complete the 4-step **Web Onboarding Wizard**.
 
-### Option 3: Portable Desktop Edition (.zip) - Windows, macOS & Linux
-Run Cadence natively with zero Docker or manual runtime setup using a single compiled binary (`Cadence.exe` on Windows, `cadence` on macOS & Linux):
+### Option 3: Native Desktop App (.zip) - Windows, macOS & Linux Desktop
+Run **Cadence Manager** as a native **Tauri v2** desktop application (standalone window + native system tray + close-to-tray) with zero manual setup. *(For headless Linux servers/VPS without a desktop GUI, use Option 1 or Option 2 Docker Compose above.)*
 
 1. Download and extract the archive for your platform from [GitHub Releases](https://github.com/towermom9/Cadence/releases) (automatically published with `CHANGELOG.md` notes and `SHA256SUMS.txt`), or build locally with `bun run scripts/build-portable.ts --target=<target>`:
-   - **Windows (`x86-64` / `arm64`)**: `Cadence_windows_x86-64-v<version>.zip`, `Cadence_windows_arm64-v<version>.zip` - double-click **`Cadence.exe`** (built-in Windows System Tray icon + Manager Dashboard).
-   - **macOS (`x86-64` / `arm64`)**: `Cadence_mac_x86-64-v<version>.zip`, `Cadence_mac_arm64-v<version>.zip` - launch **`Cadence.command`** (or `./cadence`).
-   - **Linux (`x86-64` / `arm64`)**: `Cadence_linux_x86-64-v<version>.zip`, `Cadence_linux_arm64-v<version>.zip` - run **`./start-cadence.sh`** (or `./cadence`).
+   - **Windows (`x86-64` / `arm64`)**: `Cadence_windows_x86-64-v<version>.zip`, `Cadence_windows_arm64-v<version>.zip` - double-click **`Cadence.exe`** (native WebView2 window + System Tray icon).
+   - **macOS (`x86-64` / `arm64`)**: `Cadence_mac_x86-64-v<version>.zip`, `Cadence_mac_arm64-v<version>.zip` - open **`Cadence.app`** (or **`Cadence.command`**).
+   - **Linux Desktop (`x86-64` / `arm64`)**: `Cadence_linux_x86-64-v<version>.zip`, `Cadence_linux_arm64-v<version>.zip` - run **`./cadence`** (or **`./start-cadence.sh`**; requires `libwebkit2gtk-4.1-0`).
    - *Note: 32-bit `x86` systems are unsupported because Bun and modern Lavalink v4 (Java 17+) require 64-bit (`x86-64` or `arm64`) runtimes.*
-2. Open the **Cadence Portable Manager** at **[http://127.0.0.1:8787](http://127.0.0.1:8787)**.
-3. If Java 17+ is not installed, click **Install Portable Java 21** inside the Manager Dashboard to download an isolated Temurin 21 JRE into `./jre/`.
-4. Toggle **Start at Login** (per-user HKCU Run on Windows, LaunchAgent on macOS, XDG autostart on Linux), monitor live redacted logs, back up `data/cadence.sqlite`, and open the web app at `http://localhost:8000`.
+2. The native **Cadence Manager** window opens directly (backed locally at `http://127.0.0.1:8787`), and closing the window minimizes to your System Tray.
+3. If Java 17+ is not installed, click **Install Portable Java 21** inside Cadence Manager to download an isolated Temurin 21 JRE into `./jre/`.
+4. Toggle **Start at Login** (per-user HKCU Run on Windows, LaunchAgent on macOS, XDG autostart on Linux), monitor live redacted logs, back up `data/cadence.sqlite`, and click **Open Cadence Web App** for the music dashboard (`http://localhost:8000`).
 
 <details>
   <summary><strong>Discord Developer Portal Setup Checklist</strong></summary>
