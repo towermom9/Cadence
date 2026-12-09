@@ -1,76 +1,76 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 480" width="960" height="480" role="img" aria-labelledby="dc-title dc-desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 480" width="980" height="480" role="img" aria-labelledby="dc-title dc-desc">
   <title id="dc-title">Discord Music Controller, Live Synced Lyrics, and Request Channel Preview</title>
   <desc id="dc-desc">Mockup of Cadence Discord embeds showing the Now Playing Music Controller with two button rows, @silent Live Synced Lyrics embed, and Dedicated Request Channel auto-cleanup flow.</desc>
-  <rect width="960" height="480" rx="16" fill="#0f1014" stroke="#262936" stroke-width="1.5" />
+  <rect width="980" height="480" rx="16" fill="#0f1014" stroke="#262936" stroke-width="1.5" />
 
   <!-- Left: Music Controller Embed -->
-  <rect x="24" y="24" width="520" height="432" rx="12" fill="#1e1f22" stroke="#2e3035" />
+  <rect x="24" y="24" width="528" height="432" rx="12" fill="#1e1f22" stroke="#2e3035" />
   <text x="42" y="48" fill="#949ba4" font-family="Inter, system-ui, sans-serif" font-size="11" font-weight="700">DISCORD VOICE TEXT CHANNEL</text>
 
   <!-- Embed Card -->
-  <rect x="42" y="64" width="484" height="292" rx="8" fill="#2b2d31" />
+  <rect x="42" y="64" width="492" height="292" rx="8" fill="#2b2d31" />
   <rect x="42" y="64" width="4" height="292" rx="2" fill="#ff0033" />
   <circle cx="66" cy="88" r="9" fill="#ff0033" />
   <text x="84" y="92" fill="#f2f3f5" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="700">Music Controller | Music Lounge VC</text>
 
   <text x="58" y="118" fill="#dbdee1" font-family="Inter, system-ui, sans-serif" font-size="11" font-weight="700">Now Playing:</text>
-  <rect x="58" y="126" width="450" height="32" rx="5" fill="#1e1f22" stroke="#383a40" />
+  <rect x="58" y="126" width="458" height="32" rx="5" fill="#1e1f22" stroke="#383a40" />
   <text x="70" y="146" fill="#f2f3f5" font-family="ui-monospace, monospace" font-size="12">[M83 - Midnight City (Official Audio)]</text>
 
   <text x="58" y="178" fill="#b5bac1" font-family="Inter, system-ui, sans-serif" font-size="11">Link: </text>
   <text x="88" y="178" fill="#00a8fc" font-family="Inter, system-ui, sans-serif" font-size="11">Click Me</text>
   <text x="136" y="178" fill="#b5bac1" font-family="Inter, system-ui, sans-serif" font-size="11"> | Requester: </text>
   <text x="206" y="178" fill="#949cf7" font-family="Inter, system-ui, sans-serif" font-size="11">@Alex</text>
-  <text x="242" y="178" fill="#b5bac1" font-family="Inter, system-ui, sans-serif" font-size="11"> | DJ: </text>
-  <text x="272" y="178" fill="#949cf7" font-family="Inter, system-ui, sans-serif" font-size="11">@DJ</text>
+  <text x="244" y="178" fill="#b5bac1" font-family="Inter, system-ui, sans-serif" font-size="11"> | DJ: </text>
+  <text x="274" y="178" fill="#949cf7" font-family="Inter, system-ui, sans-serif" font-size="11">@DJ</text>
 
-  <rect x="58" y="192" width="450" height="122" rx="8" fill="#18191c" stroke="#383a40" />
-  <circle cx="283" cy="253" r="30" fill="#ff0033" fill-opacity="0.2" />
-  <polygon points="274,238 298,253 274,268" fill="#ff0033" />
+  <rect x="58" y="192" width="458" height="122" rx="8" fill="#18191c" stroke="#383a40" />
+  <circle cx="287" cy="253" r="30" fill="#ff0033" fill-opacity="0.2" />
+  <polygon points="278,238 302,253 278,268" fill="#ff0033" />
   <text x="58" y="338" fill="#949ba4" font-family="Inter, system-ui, sans-serif" font-size="10">Queue Length: 4 | Duration: 4:03 | Volume: 80% | Loop: Queue</text>
 
   <!-- Controller Buttons Row 1 & Row 2 -->
-  <rect x="42" y="366" width="90" height="32" rx="6" fill="#4e5058" />
-  <text x="64" y="386" fill="#ffffff" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600">&lt;&lt; Back</text>
-  <rect x="140" y="366" width="96" height="32" rx="6" fill="#4e5058" />
-  <text x="163" y="386" fill="#ffffff" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600">|| Pause</text>
-  <rect x="244" y="366" width="90" height="32" rx="6" fill="#4e5058" />
-  <text x="264" y="386" fill="#ffffff" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600">&gt;&gt; Skip</text>
+  <rect x="42" y="366" width="92" height="32" rx="6" fill="#4e5058" />
+  <text x="88" y="386" text-anchor="middle" fill="#ffffff" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600">&lt;&lt; Back</text>
+  <rect x="142" y="366" width="98" height="32" rx="6" fill="#4e5058" />
+  <text x="191" y="386" text-anchor="middle" fill="#ffffff" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600">|| Pause</text>
+  <rect x="248" y="366" width="92" height="32" rx="6" fill="#4e5058" />
+  <text x="294" y="386" text-anchor="middle" fill="#ffffff" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600">&gt;&gt; Skip</text>
 
-  <rect x="42" y="406" width="90" height="32" rx="6" fill="#da373c" />
-  <text x="62" y="426" fill="#ffffff" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600">Leave</text>
-  <rect x="140" y="406" width="54" height="32" rx="6" fill="#4e5058" />
-  <text x="157" y="426" fill="#ff5c7c" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="700">Fav</text>
-  <rect x="202" y="406" width="92" height="32" rx="6" fill="#4e5058" />
-  <text x="225" y="426" fill="#ffffff" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600">Queue</text>
-  <rect x="302" y="406" width="92" height="32" rx="6" fill="#4e5058" />
-  <text x="328" y="426" fill="#ffffff" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600">Web</text>
+  <rect x="42" y="406" width="92" height="32" rx="6" fill="#da373c" />
+  <text x="88" y="426" text-anchor="middle" fill="#ffffff" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600">Leave</text>
+  <rect x="142" y="406" width="58" height="32" rx="6" fill="#4e5058" />
+  <text x="171" y="426" text-anchor="middle" fill="#ff5c7c" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="700">Fav</text>
+  <rect x="208" y="406" width="92" height="32" rx="6" fill="#4e5058" />
+  <text x="254" y="426" text-anchor="middle" fill="#ffffff" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600">Queue</text>
+  <rect x="308" y="406" width="92" height="32" rx="6" fill="#4e5058" />
+  <text x="354" y="426" text-anchor="middle" fill="#ffffff" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600">Web</text>
 
   <!-- Right Top: Live Synced Lyrics -->
-  <rect x="564" y="24" width="372" height="206" rx="12" fill="#1e1f22" stroke="#2e3035" />
-  <text x="582" y="48" fill="#34d399" font-family="Inter, system-ui, sans-serif" font-size="11" font-weight="700">@silent LIVE SYNCED LYRICS</text>
-  <rect x="582" y="62" width="336" height="148" rx="8" fill="#2b2d31" />
-  <rect x="582" y="62" width="4" height="148" rx="2" fill="#ff0000" />
-  <text x="600" y="86" fill="#f2f3f5" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="700">Live Lyrics | Midnight City</text>
-  <text x="600" y="114" fill="#949ba4" font-family="Inter, system-ui, sans-serif" font-size="11" font-style="italic">Waiting in a car</text>
-  <text x="600" y="138" fill="#ffffff" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="700">&gt; Waiting for a ride in the dark</text>
-  <text x="600" y="162" fill="#949ba4" font-family="Inter, system-ui, sans-serif" font-size="11" font-style="italic">The night city grows</text>
-  <text x="600" y="194" fill="#949ba4" font-family="Inter, system-ui, sans-serif" font-size="10">SuppressNotifications | Reposts newest or edits in place</text>
+  <rect x="572" y="24" width="384" height="206" rx="12" fill="#1e1f22" stroke="#2e3035" />
+  <text x="590" y="48" fill="#34d399" font-family="Inter, system-ui, sans-serif" font-size="11" font-weight="700">@silent LIVE SYNCED LYRICS</text>
+  <rect x="590" y="62" width="348" height="148" rx="8" fill="#2b2d31" />
+  <rect x="590" y="62" width="4" height="148" rx="2" fill="#ff0000" />
+  <text x="608" y="86" fill="#f2f3f5" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="700">Live Lyrics | Midnight City</text>
+  <text x="608" y="114" fill="#949ba4" font-family="Inter, system-ui, sans-serif" font-size="11" font-style="italic">Waiting in a car</text>
+  <text x="608" y="138" fill="#ffffff" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="700">&gt; Waiting for a ride in the dark</text>
+  <text x="608" y="162" fill="#949ba4" font-family="Inter, system-ui, sans-serif" font-size="11" font-style="italic">The night city grows</text>
+  <text x="608" y="194" fill="#949ba4" font-family="Inter, system-ui, sans-serif" font-size="10">SuppressNotifications | Edits in place or reposts newest</text>
 
   <!-- Right Bottom: Dedicated Request Channel -->
-  <rect x="564" y="248" width="372" height="208" rx="12" fill="#1e1f22" stroke="#2e3035" />
-  <text x="582" y="272" fill="#ff758f" font-family="Inter, system-ui, sans-serif" font-size="11" font-weight="700">DEDICATED REQUEST CHANNEL (#music-requests)</text>
-  <rect x="582" y="286" width="336" height="42" rx="8" fill="#2b2d31" />
-  <text x="596" y="305" fill="#dbdee1" font-family="Inter, system-ui, sans-serif" font-size="11">1. User types song name or URL (no prefix needed)</text>
-  <text x="596" y="320" fill="#949ba4" font-family="Inter, system-ui, sans-serif" font-size="10">User message is auto-deleted to keep channel clean</text>
+  <rect x="572" y="248" width="384" height="208" rx="12" fill="#1e1f22" stroke="#2e3035" />
+  <text x="590" y="272" fill="#ff758f" font-family="Inter, system-ui, sans-serif" font-size="11" font-weight="700">DEDICATED REQUEST CHANNEL (#music-requests)</text>
+  <rect x="590" y="286" width="348" height="42" rx="8" fill="#2b2d31" />
+  <text x="604" y="305" fill="#dbdee1" font-family="Inter, system-ui, sans-serif" font-size="11">1. User types song name or URL (no prefix needed)</text>
+  <text x="604" y="320" fill="#949ba4" font-family="Inter, system-ui, sans-serif" font-size="10">User message is auto-deleted to keep channel clean</text>
 
-  <rect x="582" y="338" width="336" height="44" rx="8" fill="#2b2d31" />
-  <rect x="582" y="338" width="4" height="44" rx="2" fill="#ff0033" />
-  <text x="596" y="357" fill="#f2f3f5" font-family="Inter, system-ui, sans-serif" font-size="11" font-weight="600">2. Bot posts tracked 12s confirmation embed</text>
-  <text x="596" y="373" fill="#949ba4" font-family="Inter, system-ui, sans-serif" font-size="10">Previous non-controller replies are auto-removed</text>
+  <rect x="590" y="338" width="348" height="44" rx="8" fill="#2b2d31" />
+  <rect x="590" y="338" width="4" height="44" rx="2" fill="#ff0033" />
+  <text x="604" y="357" fill="#f2f3f5" font-family="Inter, system-ui, sans-serif" font-size="11" font-weight="600">2. Bot posts tracked 12s confirmation embed</text>
+  <text x="604" y="373" fill="#949ba4" font-family="Inter, system-ui, sans-serif" font-size="10">Previous non-controller replies are auto-removed</text>
 
-  <rect x="582" y="392" width="336" height="44" rx="8" fill="#2b2d31" />
-  <rect x="582" y="392" width="4" height="44" rx="2" fill="#10b981" />
-  <text x="596" y="411" fill="#f2f3f5" font-family="Inter, system-ui, sans-serif" font-size="11" font-weight="600">3. Music Controller stays pinned at bottom</text>
-  <text x="596" y="427" fill="#949ba4" font-family="Inter, system-ui, sans-serif" font-size="10">Every response uses uniform EmbedBuilder cards</text>
+  <rect x="590" y="392" width="348" height="44" rx="8" fill="#2b2d31" />
+  <rect x="590" y="392" width="4" height="44" rx="2" fill="#10b981" />
+  <text x="604" y="411" fill="#f2f3f5" font-family="Inter, system-ui, sans-serif" font-size="11" font-weight="600">3. Music Controller stays pinned at bottom</text>
+  <text x="604" y="427" fill="#949ba4" font-family="Inter, system-ui, sans-serif" font-size="10">Every response uses uniform EmbedBuilder cards</text>
 </svg>

@@ -3,6 +3,11 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.3.3] - 2026-12-09
+
+- Replaced synthetic SVG UI mockups in the documentation site with **real app screenshots** (`docs/assets/images/dashboard-overview.png` and `docs/assets/images/portable-manager-preview.png`) in `docs/index.html` and `docs/docs/guides/portable/index.html`.
+- Fixed text overflow, badge clipping, and connector arrow alignment across all architecture and feature SVG diagrams (`docs/assets/images/rbac-tiers.svg`, `docs/assets/images/architecture-overview.svg`, `docs/assets/images/audio-precache-flow.svg`, and `docs/assets/images/discord-controller-preview.svg`).
+
 ## [0.3.2] - 2026-12-09
 
 - Unified the **Portable Desktop Edition** into a **single executable** across Windows, macOS, and Linux (`windows/entry.ts`, `windows/manager.ts`, `windows/manager-ui.ts`, `scripts/build-portable.ts`):
