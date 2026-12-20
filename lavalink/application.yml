@@ -46,7 +46,7 @@ plugins:
             vkmusic: false
         lyrics-sources:
             spotify: true
-            deezer: true
+            deezer: ${DEEZER_ENABLED:false}
             youtube: true
             yandexmusic: false
             vkmusic: false
