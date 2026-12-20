@@ -7,6 +7,13 @@ const tempDir = mkdtempSync(join(tmpdir(), "cadence-test-"));
 process.env.DATA_DIR = tempDir;
 
 const { CadenceDatabase } = await import("../server/db");
+const {
+  validateBackupBundle,
+  summarizeBackupBundle,
+  buildPersonalSettingsExport,
+  buildServerSettingsExport,
+  validateSettingsExport,
+} = await import("../shared/backup");
 
 describe("server/db (isolated SQLite)", () => {
   const db = new CadenceDatabase(tempDir);
@@ -649,5 +656,482 @@ describe("server/db (isolated SQLite)", () => {
     expect(allLb.totalPlays).toBe(prevMonthSameYear !== null ? 8 : 7);
     expect(allLb.topListeners.some((l) => l.userId === "wk-eve")).toBe(true);
     expect(monthLb.topListeners.some((l) => l.userId === "wk-eve")).toBe(false);
+  });
+
+  test("exportFullBackup respects includeHistory and includeCredentials flags", () => {
+    const backupTempDir = mkdtempSync(join(tmpdir(), "cadence-export-test-"));
+    const exportDb = new CadenceDatabase(backupTempDir);
+    try {
+      exportDb.saveAppConfig({
+        discordToken: "secret-bot-token",
+        discordClientId: "123456789012345678",
+        discordClientSecret: "secret-oauth-client",
+        dashboardUrl: "https://cadence.example.com",
+        botPrefix: "!",
+        defaultSearchSource: "ytmsearch",
+        systemTimezone: "UTC",
+        ownerOnlyInvites: true,
+        ownerUserId: "owner-123",
+        setupCompleted: true,
+      });
+      exportDb.updateGuildSettings("exp-g1", {
+        prefix: "!",
+        defaultVolume: 72,
+        djRoleId: "role-dj-1",
+      });
+      exportDb.createPlaylist("exp-u1", "Favorites");
+      exportDb.updateUserPreferences("exp-u1", {
+        locale: "de",
+        monthlyWrappedDm: true,
+      });
+      exportDb.recordPlayHistory("exp-u1", {
+        encoded: "enc-exp",
+        identifier: "exp-track-1",
+        title: "Export Song",
+        author: "Export Artist",
+        duration: 180_000,
+        uri: null,
+        artworkUrl: null,
+        sourceName: "youtube",
+        isStream: false,
+      });
+
+      const defaultBundle = exportDb.exportFullBackup({ appVersion: "0.4.3" });
+      expect(defaultBundle.format).toBe("cadence-backup");
+      expect(defaultBundle.schemaVersion).toBe(1);
+      expect(defaultBundle.appVersion).toBe("0.4.3");
+      expect(defaultBundle.includesCredentials).toBe(false);
+      expect(defaultBundle.includesHistory).toBe(true);
+      expect(defaultBundle.data.appConfig?.discordToken).toBeUndefined();
+      expect(defaultBundle.data.appConfig?.discordClientId).toBeUndefined();
+      expect(defaultBundle.data.appConfig?.discordClientSecret).toBeUndefined();
+      expect(defaultBundle.data.appConfig?.dashboardUrl).toBe("https://cadence.example.com");
+      expect(defaultBundle.data.playHistory?.length).toBe(1);
+      expect(defaultBundle.data.guildSettings?.some((g) => g.guildId === "exp-g1")).toBe(true);
+
+      const noHistoryBundle = exportDb.exportFullBackup({
+        appVersion: "0.4.3",
+        includeHistory: false,
+      });
+      expect(noHistoryBundle.includesHistory).toBe(false);
+      expect(noHistoryBundle.data.playHistory).toBeUndefined();
+
+      const withCredsBundle = exportDb.exportFullBackup({
+        appVersion: "0.4.3",
+        includeCredentials: true,
+      });
+      expect(withCredsBundle.includesCredentials).toBe(true);
+      expect(withCredsBundle.data.appConfig?.discordToken).toBe("secret-bot-token");
+      expect(withCredsBundle.data.appConfig?.discordClientId).toBe("123456789012345678");
+      expect(withCredsBundle.data.appConfig?.discordClientSecret).toBe("secret-oauth-client");
+    } finally {
+      exportDb.close();
+      rmSync(backupTempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("importFullBackup merge mode preserves rows, deduplicates history, clamps invalid numbers, and guards credentials", () => {
+    const mergeDir = mkdtempSync(join(tmpdir(), "cadence-merge-test-"));
+    const mergeDb = new CadenceDatabase(mergeDir);
+    try {
+      mergeDb.saveAppConfig({
+        discordToken: "existing-token",
+        discordClientId: "111111111111111111",
+        discordClientSecret: "existing-secret",
+        dashboardUrl: "https://existing.example.com",
+        botPrefix: "?",
+        defaultSearchSource: "ytmsearch",
+        setupCompleted: true,
+      });
+      mergeDb.updateGuildSettings("existing-guild", { defaultVolume: 65, prefix: "$" });
+      const histTrack = {
+        encoded: "",
+        identifier: "dup-track",
+        title: "Dup Song",
+        author: "Dup Artist",
+        duration: 150_000,
+        uri: null,
+        artworkUrl: null,
+        sourceName: "youtube",
+        isStream: false,
+      };
+      mergeDb.recordPlayHistory("hist-user", histTrack);
+      const existingHist = mergeDb.getPlayHistory("hist-user", 10, 0)[0];
+
+      const bundle = {
+        format: "cadence-backup" as const,
+        schemaVersion: 1 as const,
+        exportedAt: new Date().toISOString(),
+        appVersion: "0.4.3",
+        includesCredentials: true,
+        includesHistory: true,
+        data: {
+          appConfig: {
+            dashboardUrl: "https://incoming.example.com",
+            botPrefix: "!",
+            defaultSearchSource: "ytsearch" as const,
+            trackStuckTimeoutMs: 999_999,
+            discordToken: "",
+            discordClientId: "222222222222222222",
+            discordClientSecret: "   ",
+            setupCompleted: true,
+          },
+          guildSettings: [
+            {
+              guildId: "imported-guild",
+              prefix: "!",
+              defaultVolume: 250,
+              djRoleId: null,
+              accessRoleIds: [],
+              adminRoleIds: [],
+              stay247: false,
+              autoplay: true,
+              allowDuplicates: true,
+              pauseOnEmpty: true,
+              pauseOnEmptySeconds: 999,
+              emptyVcDisconnectMinutes: -5,
+              ignoreDeafenedListeners: false,
+              defaultPlayNext: false,
+              relatedPlayNext: false,
+              maxHistory: 50_000,
+              liveLyricsInChat: false,
+              liveLyricsRepostNewest: true,
+              ytmHideMusicVideos: false,
+              voteSkipEnabled: false,
+              voteSkipPercent: 5,
+              maxTracksPerUser: 999,
+              fairQueue: false,
+              maxTrackDurationMinutes: 999,
+              blacklistedTerms: [],
+              requestChannelId: null,
+              timezone: "UTC",
+              monthlyWrappedEnabled: false,
+              monthlyWrappedChannelId: null,
+              voiceChannelStatusEnabled: true,
+              voiceChannelStatusTemplate: "🎵 {title} - {artist}",
+              announceNowPlaying: true,
+              allowedTextChannelIds: [],
+              allowedVoiceChannelIds: [],
+              sponsorBlockEnabled: false,
+              sponsorBlockSegments: ["sponsor" as const],
+              ttsAnnouncements: false,
+            },
+          ],
+          playHistory: [
+            {
+              userId: "hist-user",
+              track: histTrack,
+              playedAt: existingHist.playedAt,
+              playlistName: null,
+              guildId: null,
+              requesterName: null,
+              requesterAvatar: null,
+            },
+            {
+              userId: "hist-user",
+              track: { ...histTrack, identifier: "new-track", title: "New Song" },
+              playedAt: existingHist.playedAt + 5000,
+              playlistName: null,
+              guildId: null,
+              requesterName: null,
+              requesterAvatar: null,
+            },
+          ],
+        },
+      };
+
+      // First merge with includeCredentials: false
+      const resNoCreds = mergeDb.importFullBackup(bundle, {
+        mode: "merge",
+        includeCredentials: false,
+        includeHistory: true,
+      });
+      expect(resNoCreds.mode).toBe("merge");
+      expect(resNoCreds.imported.playHistory).toBe(1); // deduplicated existing track
+      expect(resNoCreds.imported.hasCredentials).toBe(false);
+      expect(mergeDb.getAppConfig()?.discordToken).toBe("existing-token");
+      expect(mergeDb.getAppConfig()?.discordClientId).toBe("111111111111111111");
+      expect(mergeDb.getAppConfig()?.discordClientSecret).toBe("existing-secret");
+      expect(mergeDb.getAppConfig()?.trackStuckTimeoutMs).toBe(60_000);
+      expect(mergeDb.getGuildSettings("existing-guild").defaultVolume).toBe(65);
+      const impGuild = mergeDb.getGuildSettings("imported-guild");
+      expect(impGuild.defaultVolume).toBe(100);
+      expect(impGuild.pauseOnEmptySeconds).toBe(300);
+      expect(impGuild.emptyVcDisconnectMinutes).toBe(0);
+      expect(impGuild.maxHistory).toBe(10_000);
+      expect(impGuild.voteSkipPercent).toBe(10);
+      expect(impGuild.maxTracksPerUser).toBe(100);
+      expect(impGuild.maxTrackDurationMinutes).toBe(360);
+      expect(mergeDb.getPlayHistoryCount("hist-user")).toBe(2);
+
+      // Merge again with includeCredentials: true -> ignores blank token/secret, updates non-empty clientId
+      const resWithCreds = mergeDb.importFullBackup(bundle, {
+        mode: "merge",
+        includeCredentials: true,
+        includeHistory: true,
+      });
+      expect(resWithCreds.imported.hasCredentials).toBe(true);
+      expect(resWithCreds.imported.playHistory).toBe(0);
+      expect(mergeDb.getAppConfig()?.discordToken).toBe("existing-token");
+      expect(mergeDb.getAppConfig()?.discordClientSecret).toBe("existing-secret");
+      expect(mergeDb.getAppConfig()?.discordClientId).toBe("222222222222222222");
+    } finally {
+      mergeDb.close();
+      rmSync(mergeDir, { recursive: true, force: true });
+    }
+  });
+
+  test("importFullBackup replace mode clears backed-up tables while preserving sessions and supports skipSetupCompleted", () => {
+    const repDir = mkdtempSync(join(tmpdir(), "cadence-replace-test-"));
+    const repDb = new CadenceDatabase(repDir);
+    try {
+      const session = repDb.createSession(
+        { id: "keep-u", username: "keep", globalName: "Keep Me", avatarUrl: null },
+        "access-keep"
+      );
+      repDb.updateGuildSettings("old-guild", { prefix: "!" });
+      repDb.createPlaylist("old-u", "Old Playlist");
+      repDb.createGuildPlaylist(
+        "old-guild",
+        "Old Community",
+        { id: "old-u", username: "Old", avatarUrl: null },
+        []
+      );
+      repDb.togglePinTrack("old-u", {
+        encoded: "",
+        identifier: "old-pin",
+        title: "Old Pin",
+        author: "Artist",
+        duration: 120_000,
+        uri: null,
+        artworkUrl: null,
+        sourceName: "youtube",
+        isStream: false,
+      });
+      repDb.updateUserPreferences("old-u", { locale: "fr" });
+      repDb.recordPlayHistory("old-u", {
+        encoded: "",
+        identifier: "old-hist",
+        title: "Old Hist",
+        author: "Artist",
+        duration: 120_000,
+        uri: null,
+        artworkUrl: null,
+        sourceName: "youtube",
+        isStream: false,
+      });
+
+      const bundle = {
+        format: "cadence-backup" as const,
+        schemaVersion: 1 as const,
+        exportedAt: new Date().toISOString(),
+        appVersion: "0.4.3",
+        includesCredentials: true,
+        includesHistory: true,
+        data: {
+          appConfig: {
+            dashboardUrl: "https://restored.example.com",
+            botPrefix: ">>",
+            defaultSearchSource: "scsearch" as const,
+            discordToken: "restored-token",
+            discordClientId: "333333333333333333",
+            discordClientSecret: "restored-secret",
+            setupCompleted: true,
+          },
+          guildSettings: [
+            {
+              guildId: "new-guild",
+              prefix: ">>",
+              defaultVolume: 80,
+              djRoleId: null,
+              accessRoleIds: [],
+              adminRoleIds: [],
+              stay247: true,
+              autoplay: false,
+              allowDuplicates: true,
+              pauseOnEmpty: true,
+              pauseOnEmptySeconds: 10,
+              emptyVcDisconnectMinutes: 30,
+              ignoreDeafenedListeners: false,
+              defaultPlayNext: false,
+              relatedPlayNext: false,
+              maxHistory: 500,
+              liveLyricsInChat: false,
+              liveLyricsRepostNewest: true,
+              ytmHideMusicVideos: false,
+              voteSkipEnabled: false,
+              voteSkipPercent: 50,
+              maxTracksPerUser: 0,
+              fairQueue: false,
+              maxTrackDurationMinutes: 0,
+              blacklistedTerms: [],
+              requestChannelId: null,
+              timezone: "UTC",
+              monthlyWrappedEnabled: false,
+              monthlyWrappedChannelId: null,
+              voiceChannelStatusEnabled: true,
+              voiceChannelStatusTemplate: "🎵 {title} - {artist}",
+              announceNowPlaying: true,
+              allowedTextChannelIds: [],
+              allowedVoiceChannelIds: [],
+              sponsorBlockEnabled: false,
+              sponsorBlockSegments: ["sponsor" as const],
+              ttsAnnouncements: false,
+            },
+          ],
+          playlists: [],
+          guildPlaylists: [],
+          pinnedTracks: [],
+          userPreferences: [],
+          playHistory: [],
+        },
+      };
+
+      const resNoCreds = repDb.importFullBackup(bundle, {
+        mode: "replace",
+        includeCredentials: false,
+        includeHistory: true,
+        skipSetupCompleted: true,
+      });
+
+      // Session MUST survive replace mode
+      expect(repDb.getSession(session.id)?.accessToken).toBe("access-keep");
+      // Backed-up tables were cleared and replaced
+      expect(repDb.getGuildSettings("old-guild").prefix).not.toBe("!");
+      expect(repDb.getGuildSettings("new-guild").prefix).toBe(">>");
+      expect(repDb.getUserPlaylists("old-u").filter((p) => !p.isLiked)).toHaveLength(0);
+      expect(repDb.getGuildPlaylists("old-guild")).toHaveLength(0);
+      expect(repDb.getPinnedTracks("old-u")).toHaveLength(0);
+      expect(repDb.getUserPreferences("old-u").locale).toBe("auto");
+      expect(repDb.getPlayHistoryCount("old-u")).toBe(0);
+      // setup_completed stayed false and prefill excluded credentials
+      expect(repDb.getAppConfig()?.setupCompleted).toBe(false);
+      expect(resNoCreds.prefill?.dashboardUrl).toBe("https://restored.example.com");
+      expect(resNoCreds.prefill?.botPrefix).toBe(">>");
+      expect(resNoCreds.prefill?.defaultSearchSource).toBe("scsearch");
+      expect(resNoCreds.prefill?.botToken).toBeUndefined();
+      expect(resNoCreds.prefill?.clientId).toBeUndefined();
+      expect(resNoCreds.prefill?.clientSecret).toBeUndefined();
+
+      // Now import with skipSetupCompleted: true and includeCredentials: true
+      const resCreds = repDb.importFullBackup(bundle, {
+        mode: "merge",
+        includeCredentials: true,
+        includeHistory: false,
+        skipSetupCompleted: true,
+      });
+      expect(repDb.getAppConfig()?.setupCompleted).toBe(false);
+      expect(resCreds.prefill?.botToken).toBe("restored-token");
+      expect(resCreds.prefill?.clientId).toBe("333333333333333333");
+      expect(resCreds.prefill?.clientSecret).toBe("restored-secret");
+    } finally {
+      repDb.close();
+      rmSync(repDir, { recursive: true, force: true });
+    }
+  });
+
+  test("shared/backup helpers validate bundles, strip guild IDs when requested, and block prototype pollution", () => {
+    const validRaw = JSON.parse(
+      JSON.stringify({
+        format: "cadence-backup",
+        schemaVersion: 1,
+        appVersion: "0.4.3",
+        exportedAt: "2026-12-20T00:00:00Z",
+        includesCredentials: true,
+        includesHistory: false,
+        data: {
+          guildSettings: [{ guildId: "g1" }],
+          playlists: [{ id: "p1" }],
+          appConfig: {
+            dashboardUrl: "https://cadence.example.com",
+            discordToken: "tok",
+          },
+        },
+      }).replace(
+        '"discordToken":"tok"',
+        '"discordToken":"tok","__proto__":{"polluted":true}'
+      )
+    );
+    const okBundle = validateBackupBundle(validRaw);
+    expect(okBundle.ok).toBe(true);
+    if (okBundle.ok) {
+      const summary = summarizeBackupBundle(okBundle.bundle);
+      expect(summary.guildSettings).toBe(1);
+      expect(summary.playlists).toBe(1);
+      expect(summary.hasAppConfig).toBe(true);
+      expect(summary.hasCredentials).toBe(true);
+      expect(summary.playHistory).toBe(0);
+    }
+
+    expect(validateBackupBundle(null).ok).toBe(false);
+    expect(validateBackupBundle({ format: "wrong", schemaVersion: 1, data: {} }).ok).toBe(false);
+    expect(validateBackupBundle({ format: "cadence-backup", schemaVersion: 99, data: {} }).ok).toBe(false);
+    expect(validateBackupBundle({ format: "cadence-backup", schemaVersion: 1, data: [] }).ok).toBe(false);
+
+    // Personal settings export & validation
+    const personal = buildPersonalSettingsExport(
+      { locale: "ja", playlistSort: "recent", monthlyWrappedDm: true },
+      "0.4.3"
+    );
+    expect(personal.format).toBe("cadence-settings");
+    expect(personal.scope).toBe("personal");
+    expect(validateSettingsExport(personal, "personal").ok).toBe(true);
+    expect(validateSettingsExport(personal, "server").ok).toBe(false);
+
+    // Server settings export strips guild-specific IDs when includeGuildIds is false
+    const serverPortable = buildServerSettingsExport(
+      {
+        guildId: "12345",
+        prefix: "!",
+        defaultVolume: 80,
+        djRoleId: "role-dj",
+        accessRoleIds: ["role-a"],
+        adminRoleIds: ["role-adm"],
+        requestChannelId: "chan-req",
+        monthlyWrappedChannelId: "chan-wrap",
+        allowedTextChannelIds: ["tc-1"],
+        allowedVoiceChannelIds: ["vc-1"],
+        roles: [{ id: "r1", name: "Role", color: "#fff" }],
+        textChannels: [{ id: "tc-1", name: "general" }],
+        voiceChannels: [{ id: "vc-1", name: "Music" }],
+      },
+      "My Guild",
+      false,
+      "0.4.3"
+    );
+    expect(serverPortable.guildSettings?.prefix).toBe("!");
+    expect(serverPortable.guildSettings?.djRoleId).toBeUndefined();
+    expect(serverPortable.guildSettings?.accessRoleIds).toBeUndefined();
+    expect(serverPortable.guildSettings?.adminRoleIds).toBeUndefined();
+    expect(serverPortable.guildSettings?.requestChannelId).toBeUndefined();
+    expect(serverPortable.guildSettings?.monthlyWrappedChannelId).toBeUndefined();
+    expect(serverPortable.guildSettings?.allowedTextChannelIds).toBeUndefined();
+    expect(serverPortable.guildSettings?.allowedVoiceChannelIds).toBeUndefined();
+    expect((serverPortable.guildSettings as Record<string, unknown>)?.guildId).toBeUndefined();
+    expect((serverPortable.guildSettings as Record<string, unknown>)?.roles).toBeUndefined();
+    expect((serverPortable.guildSettings as Record<string, unknown>)?.voiceChannels).toBeUndefined();
+
+    const serverWithIds = buildServerSettingsExport(
+      { prefix: "!", djRoleId: "role-dj", allowedVoiceChannelIds: ["vc-1"] },
+      "My Guild",
+      true,
+      "0.4.3"
+    );
+    expect(serverWithIds.guildSettings?.djRoleId).toBe("role-dj");
+    expect(serverWithIds.guildSettings?.allowedVoiceChannelIds).toEqual(["vc-1"]);
+
+    // Prototype pollution & wrong format rejection
+    const pollutedJson = JSON.parse(
+      '{"format":"cadence-settings","schemaVersion":1,"scope":"personal","preferences":{"locale":"es","__proto__":{"isAdmin":true},"constructor":{"bad":1},"unknownKey":"x"}}'
+    );
+    const validatedPolluted = validateSettingsExport(pollutedJson, "personal");
+    expect(validatedPolluted.ok).toBe(true);
+    if (validatedPolluted.ok) {
+      expect(validatedPolluted.data.preferences?.locale).toBe("es");
+      expect(({} as Record<string, unknown>).isAdmin).toBeUndefined();
+      expect("unknownKey" in (validatedPolluted.data.preferences ?? {})).toBe(false);
+    }
+    expect(validateSettingsExport({ format: "nope", schemaVersion: 1, scope: "personal" }, "personal").ok).toBe(false);
+    expect(validateSettingsExport({ format: "cadence-settings", schemaVersion: 2, scope: "personal", preferences: {} }, "personal").ok).toBe(false);
   });
 });

@@ -77,7 +77,7 @@
         </figure>
 
         <h2 id="downloads">Portable Release Archives</h2>
-        <p>Every GitHub Release publishes 6 pre-compiled, self-contained <code>.zip</code> archives. Extracting any archive creates a clean <code>Cadence/</code> folder (no version number in the folder name), so you can extract newer releases right over your existing folder while keeping <code>data/</code>, <code>.env</code>, <code>logs/</code>, and any portable <code>jre/</code> runtime intact.</p>
+        <p>Every GitHub Release publishes 6 pre-compiled, self-contained <code>.zip</code> archives built by the decoupled <code>.github/workflows/desktop-build.yml</code> workflow (replacing the legacy <code>release.yml</code> workflow so Docker and desktop builds stay independent). Extracting any archive creates a clean <code>Cadence/</code> folder (no version number in the folder name), so you can extract newer releases right over your existing folder while keeping <code>data/</code>, <code>.env</code>, <code>logs/</code>, and any portable <code>jre/</code> runtime intact.</p>
 
         <div class="docs-table-wrap download-table">
           <table>
@@ -150,7 +150,7 @@
         <ul>
           <li><strong>Native Windows Tray:</strong> Launching <code>Cadence.exe</code> on Windows (x64 &amp; ARM64) runs silently without an extra black console window, enforces single-instance locking, and adds a Cadence System Tray icon with quick actions: Open Manager Dashboard, Open Cadence Web App, <strong>Check for Updates</strong>, <strong>Open Data Folder</strong> (<code>POST /api/manager/open-data</code>), Start All, Stop All, Restart All, Start with Windows, Open Portable Folder, and Quit Cadence.</li>
           <li><strong>One-Click Portable Java 21:</strong> Lavalink requires Java 17+. If no compatible JDK/JRE is detected on Windows, macOS, or Linux, click <strong>Install Portable Java 21</strong> in the Manager Dashboard to download and extract Eclipse Adoptium Temurin 21 JRE directly into <code>./jre/</code> inside your portable folder.</li>
-          <li><strong>SQLite Backups:</strong> Click <strong>Backup SQLite</strong> in Portable Tools to snapshot <code>data/cadence.sqlite</code> into <code>data/backups/cadence-YYYYMMDD-HHMMSS.sqlite</code>.</li>
+          <li><strong>SQLite &amp; Portable Backup Migration:</strong> Click <strong>Backup SQLite</strong> in Portable Tools to snapshot <code>data/cadence.sqlite</code> into <code>data/backups/cadence-YYYYMMDD-HHMMSS.sqlite</code>. To migrate playlists, settings, and history between a portable desktop app and a Docker server, export a full backup JSON from <strong>Settings -&gt; System</strong> (<code>GET /api/system/export</code>) and import it on the destination instance via <strong>First-Launch Setup Step 1</strong> or <strong>Settings -&gt; System</strong>.</li>
         </ul>
 
         <h2 id="autostart">Login Autostart Across Windows, macOS &amp; Linux</h2>

@@ -17,6 +17,7 @@ import {
   setSessionCookie,
 } from "./auth";
 import type { CadenceBot } from "./bot";
+import { validateBackupBundle } from "@shared/backup";
 import { RADIO_STATIONS } from "@shared/radio";
 import type {
   ArtistProfileDTO,
@@ -1480,6 +1481,117 @@ export function createWebApp(
       ok: true,
       ownerOnlyInvites: enabled,
       info: buildSystemInfo(),
+    });
+  });
+
+  app.get("/api/system/export", (c) => {
+    const session = getSessionFromContext(c, db);
+    if (!session) {
+      return c.json({ error: "Unauthorized" }, 401);
+    }
+    const isBotOwner = bot.isBotOwner(session.user.id);
+    if (!isBotOwner && !bot.isAnyGuildOwner(session.user.id)) {
+      return c.json({ error: "Server owner or bot owner access required." }, 403);
+    }
+
+    const includeHistory = c.req.query("includeHistory") !== "0";
+    const includeCredentials = c.req.query("includeCredentials") === "1";
+    if (includeCredentials && !isBotOwner) {
+      return c.json({ error: "Only the Bot Owner can export credentials." }, 403);
+    }
+
+    const bundle = db.exportFullBackup({
+      appVersion: pkg.version || "1.0.0",
+      includeHistory,
+      includeCredentials,
+    });
+
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+    };
+    if (c.req.query("download") === "1") {
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      headers["Content-Disposition"] = `attachment; filename="cadence-backup-${dateStamp}.json"`;
+    }
+
+    return new Response(JSON.stringify(bundle, null, 2), {
+      status: 200,
+      headers,
+    });
+  });
+
+  app.post("/api/system/import", async (c) => {
+    const session = getSessionFromContext(c, db);
+    if (!session) {
+      return c.json({ error: "Unauthorized" }, 401);
+    }
+    const isBotOwner = bot.isBotOwner(session.user.id);
+    if (!isBotOwner && !bot.isAnyGuildOwner(session.user.id)) {
+      return c.json({ error: "Server owner or bot owner access required." }, 403);
+    }
+
+    const maxBytes = 25 * 1024 * 1024;
+    const contentLength = Number.parseInt(c.req.header("content-length") || "0", 10);
+    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+      return c.json({ error: "Backup file is too large (max 25 MB)." }, 413);
+    }
+
+    let rawText = "";
+    try {
+      rawText = await c.req.text();
+    } catch {
+      return c.json({ error: "Failed to read request body." }, 400);
+    }
+    if (Buffer.byteLength(rawText, "utf8") > maxBytes) {
+      return c.json({ error: "Backup file is too large (max 25 MB)." }, 413);
+    }
+
+    let body: {
+      bundle?: unknown;
+      mode?: unknown;
+      includeCredentials?: unknown;
+      includeHistory?: unknown;
+      format?: unknown;
+    };
+    try {
+      const parsed = JSON.parse(rawText);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return c.json({ error: "Invalid JSON payload." }, 400);
+      }
+      body = parsed as typeof body;
+    } catch {
+      return c.json({ error: "Invalid JSON payload." }, 400);
+    }
+
+    const includeCredentials = Boolean(body.includeCredentials);
+    if (includeCredentials && !isBotOwner) {
+      return c.json({ error: "Only the Bot Owner can import credentials." }, 403);
+    }
+
+    const rawBundle =
+      body.bundle !== undefined
+        ? body.bundle
+        : body.format === "cadence-backup"
+          ? body
+          : undefined;
+    const validated = validateBackupBundle(rawBundle);
+    if (!validated.ok) {
+      return c.json({ error: validated.error }, 400);
+    }
+
+    const result = db.importFullBackup(validated.bundle, {
+      mode: body.mode === "replace" ? "replace" : "merge",
+      includeCredentials,
+      includeHistory: body.includeHistory !== false,
+      skipSetupCompleted: false,
+    });
+    applyStoredConfig(db.getAppConfig());
+    wsHub.broadcastMeta();
+
+    return c.json({
+      ok: true,
+      ...result,
     });
   });
 

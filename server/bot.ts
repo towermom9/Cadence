@@ -930,6 +930,18 @@ export class CadenceBot {
       .map((ch) => ({ id: ch.id, name: ch.name }));
   }
 
+  getGuildVoiceChannels(guildId: string): { id: string; name: string }[] {
+    const guild = this.client.guilds.cache.get(guildId);
+    if (!guild) return [];
+    return guild.channels.cache
+      .filter(
+        (ch) =>
+          ch.type === ChannelType.GuildVoice || ch.type === ChannelType.GuildStageVoice
+      )
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((ch) => ({ id: ch.id, name: ch.name }));
+  }
+
   private buildBotEmbed(
     description: string,
     opts?: {

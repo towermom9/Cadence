@@ -516,5 +516,12 @@ describe("PortableManager persistence and HTTP endpoints", () => {
     const icoBytes = readFileSync(join(repoRoot, "desktop", "src-tauri", "icons", "icon.ico"));
     expect(icoBytes[2]).toBe(1);
     expect(icoBytes[4]).toBe(1);
+
+    const managerUiSrc = readFileSync(join(repoRoot, "windows", "manager-ui.ts"), "utf8");
+    expect(managerUiSrc).toContain(`opts?.version || "${pkg.version}"`);
+
+    expect(existsSync(join(repoRoot, ".github", "workflows", "desktop-build.yml"))).toBe(true);
+    expect(existsSync(join(repoRoot, ".github", "workflows", "docker-publish.yml"))).toBe(true);
+    expect(existsSync(join(repoRoot, ".github", "workflows", "release.yml"))).toBe(false);
   });
 });

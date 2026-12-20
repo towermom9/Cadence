@@ -3,6 +3,26 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.4.3] - 2026-12-21
+
+- Added **Full Install Backup & Migration** (`shared/backup.ts`, `server/db.ts`, `server/setup.ts`, `server/web.ts`, `OnboardingWizard.tsx`, `SettingsView.tsx`):
+  - Added versioned JSON backup bundles (`format: "cadence-backup"`, `schemaVersion: 1`) via `exportFullBackup` and atomic transactional `importFullBackup` (`merge` and `replace` modes; `replace` clears only backed-up tables while preserving active `sessions`).
+  - Added `GET /api/system/export` and `POST /api/system/import` with owner RBAC and Bot Owner-only gating on `includeCredentials`.
+  - Added `POST /api/setup/import` (setup-lock and timing-safe `SETUP_TOKEN` guarded) plus a collapsible migration panel on Onboarding Step 1 that previews backup counts, keeps setup incomplete until finalized, and pre-fills dashboard, prefix, default search provider, and opt-in Discord credentials.
+- Added **Personal & Server Settings Export, Import & Reset** (`shared/backup.ts`, `server/ws.ts`, `useCadenceSocket.ts`, `SettingsView.tsx`):
+  - Added portable JSON export/import (`format: "cadence-settings"`, `schemaVersion: 1`) for Personal preferences (with 2-step Reset) and Server settings (with `"Include server-specific Role & Channel IDs"` defaulting to off so configs can be shared safely across servers).
+  - Added `{ type: "resetSettings"; guildId }` WebSocket handler (Tier 3 Admin RBAC) paired with a 2-step Reset Server Settings button in the Server tab.
+- Reorganized **Settings Menu & Missing Controls** (`SettingsView.tsx`, `server/bot.ts`, `server/ws.ts`, `shared/i18n/locales/*`):
+  - Grouped **Server** settings into 7 sections with quick-jump anchor pills (General & Defaults, Queue & Playback, Voice & Presence, Audio & Announcements, Channels & Wrapped, Access & Roles, Backup & Reset) and **System** settings into 5 sections (Status & Runtime, Domain & Security, Audio & Runtime Tuning, Full Install Backup & Migration, Diagnostics & Logs).
+  - Exposed missing controls: **Default Playlist Sort Order** (`playlistSort`, 6 modes), **Monthly Personal Wrapped DM** (`monthlyWrappedDm`), **Server Timezone**, live **Allowed Voice Channels** picker (`getGuildVoiceChannels` attached to `GuildSettingsDTO.voiceChannels`), **Discord Activity** & **Multi-Bot Workers** status badges, collapsible **Package Dependencies**, and updated **Vote Controls** copy covering Skip, Pause, Stop, and Loop.
+  - Added 69 synchronized localization keys across all 6 locales (`en`, `es`, `ja`, `id`, `de`, `fr`).
+- Separated **Docker & Desktop GitHub Actions Workflows** (`.github/workflows/docker-publish.yml`, `.github/workflows/desktop-build.yml`, removed `.github/workflows/release.yml`):
+  - Kept `docker-publish.yml` with path-based `detect-changes`, manual dispatch inputs, and independent `build-lavalink` execution (skipping `verify` when only `lavalink/` changes).
+  - Added dedicated `desktop-build.yml` (`Build & Release Desktop App`) with dynamic target matrix, Rust/Bun caching, fast `main` push checks (`windows_x86-64` + `linux_x86-64`), and tag-gated release publishing with `SHA256SUMS.txt`.
+  - Removed duplicate `.github/workflows/release.yml` so version tags never trigger duplicate desktop builds.
+- Added tests covering full backup/settings helpers, `sessions` preservation, Bot Owner credential guards, setup import lock/token checks, `getGuildVoiceChannels`, and split CI workflows (`tests/db.test.ts`, `tests/security.test.ts`, `tests/bot.test.ts`, `tests/windows-manager.test.ts`).
+- Bumped version to `0.4.3` across `package.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/splash/index.html`, and `windows/manager-ui.ts`; updated `README.md`, `AGENTS.md`, and `docs/` guides/search index.
+
 ## [0.4.2] - 2026-12-21
 
 - Fixed **Lavalink crash loop** (`lavalink/entrypoint.sh`): LavaSrc builds its Deezer source at startup and threw `Deezer master key must be set` when `DEEZER_MASTER_KEY` was blank, so Lavalink never booted and the bot logged `ECONNREFUSED lavalink:2333`. The entrypoint now supplies a placeholder master key when none is set; `DEEZER_ENABLED` stays user-controlled and a real `DEEZER_MASTER_KEY` still takes precedence.

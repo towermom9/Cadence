@@ -499,6 +499,15 @@ export function useCadenceSocket(
     [selectedGuildId, send]
   );
 
+  const resetSettings = useCallback(
+    (guildIdOverride?: string) => {
+      const targetGuildId = guildIdOverride || selectedGuildId;
+      if (!targetGuildId) return;
+      send({ type: "resetSettings", guildId: targetGuildId });
+    },
+    [selectedGuildId, send]
+  );
+
   const seekTo = useCallback(
     (position: number) => {
       if (!selectedGuildId) return;
@@ -706,6 +715,7 @@ export function useCadenceSocket(
     requestLyrics,
     requestSettings,
     updateSettings,
+    resetSettings,
     createPlaylist: (name: string) => send({ type: "createPlaylist", name }),
     createPlaylistWithTracks: (name: string, tracks: TrackDTO[], pin?: boolean) =>
       send({ type: "createPlaylistWithTracks", name, tracks, pin }),

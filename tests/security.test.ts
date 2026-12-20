@@ -577,4 +577,215 @@ describe("security, RBAC, IDOR, and redaction", () => {
       globalThis.fetch = prevFetch;
     }
   });
+
+  test("guards /api/system/export and /api/system/import with owner and Bot Owner checks", async () => {
+    const guildId = "sec-guild-backup";
+    const userRegular = { id: "u-bkp-regular", username: "reg", globalName: "Regular", avatarUrl: null };
+    const userGuildOwner = { id: "u-bkp-gowner", username: "gowner", globalName: "Guild Owner", avatarUrl: null };
+    const userBotOwner = { id: "u-bkp-bowner", username: "bowner", globalName: "Bot Owner", avatarUrl: null };
+
+    const regCookie = `${SESSION_COOKIE_NAME}=${createSignedSessionCookie(db.createSession(userRegular, "t-reg").id)}`;
+    const gOwnerCookie = `${SESSION_COOKIE_NAME}=${createSignedSessionCookie(db.createSession(userGuildOwner, "t-go").id)}`;
+    const bOwnerCookie = `${SESSION_COOKIE_NAME}=${createSignedSessionCookie(db.createSession(userBotOwner, "t-bo").id)}`;
+
+    const mockGuild = {
+      id: guildId,
+      name: "Backup Guild",
+      ownerId: userGuildOwner.id,
+      members: { cache: new Map(), fetch: async () => null },
+      voiceStates: { cache: new Map() },
+    };
+
+    const internal = bot as unknown as {
+      botOwnerIds: Set<string>;
+      client: {
+        guilds: {
+          cache: {
+            get: (id: string) => typeof mockGuild | undefined;
+            values: () => IterableIterator<typeof mockGuild>;
+          };
+        };
+      };
+    };
+    const prevGet = internal.client.guilds.cache.get;
+    const prevValues = internal.client.guilds.cache.values;
+    const prevOwnerUserId = config.ownerUserId;
+
+    try {
+      internal.client.guilds.cache.get = (id: string) => (id === guildId ? mockGuild : undefined);
+      internal.client.guilds.cache.values = () => [mockGuild].values();
+      internal.botOwnerIds.add(userBotOwner.id);
+      config.ownerUserId = null;
+
+      // GET /api/system/export
+      expect((await app.request("/api/system/export")).status).toBe(401);
+      expect((await app.request("/api/system/export", { headers: { Cookie: regCookie } })).status).toBe(403);
+      expect(
+        (await app.request("/api/system/export?includeCredentials=1", { headers: { Cookie: gOwnerCookie } })).status
+      ).toBe(403);
+
+      const gOwnerExport = await app.request("/api/system/export?includeCredentials=0", {
+        headers: { Cookie: gOwnerCookie },
+      });
+      expect(gOwnerExport.status).toBe(200);
+      const gOwnerJson = (await gOwnerExport.json()) as { format: string; includesCredentials: boolean };
+      expect(gOwnerJson.format).toBe("cadence-backup");
+      expect(gOwnerJson.includesCredentials).toBe(false);
+
+      const bOwnerExport = await app.request("/api/system/export?includeCredentials=1", {
+        headers: { Cookie: bOwnerCookie },
+      });
+      expect(bOwnerExport.status).toBe(200);
+      const bOwnerJson = (await bOwnerExport.json()) as { format: string };
+      expect(bOwnerJson.format).toBe("cadence-backup");
+
+      // POST /api/system/import
+      const validBundle = {
+        format: "cadence-backup",
+        schemaVersion: 1,
+        exportedAt: new Date().toISOString(),
+        appVersion: "0.4.3",
+        includesCredentials: false,
+        includesHistory: true,
+        data: { guildSettings: [] },
+      };
+
+      expect(
+        (
+          await app.request("/api/system/import", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ bundle: validBundle }),
+          })
+        ).status
+      ).toBe(401);
+
+      expect(
+        (
+          await app.request("/api/system/import", {
+            method: "POST",
+            headers: { Cookie: regCookie, "Content-Type": "application/json" },
+            body: JSON.stringify({ bundle: validBundle }),
+          })
+        ).status
+      ).toBe(403);
+
+      expect(
+        (
+          await app.request("/api/system/import", {
+            method: "POST",
+            headers: { Cookie: gOwnerCookie, "Content-Type": "application/json" },
+            body: JSON.stringify({ bundle: validBundle, includeCredentials: true }),
+          })
+        ).status
+      ).toBe(403);
+
+      expect(
+        (
+          await app.request("/api/system/import", {
+            method: "POST",
+            headers: { Cookie: bOwnerCookie, "Content-Type": "application/json" },
+            body: JSON.stringify({ bundle: { format: "invalid" } }),
+          })
+        ).status
+      ).toBe(400);
+
+      const okImport = await app.request("/api/system/import", {
+        method: "POST",
+        headers: { Cookie: gOwnerCookie, "Content-Type": "application/json" },
+        body: JSON.stringify({ bundle: validBundle, mode: "merge", includeCredentials: false }),
+      });
+      expect(okImport.status).toBe(200);
+      expect(((await okImport.json()) as { ok: boolean }).ok).toBe(true);
+    } finally {
+      internal.botOwnerIds.delete(userBotOwner.id);
+      internal.client.guilds.cache.get = prevGet;
+      internal.client.guilds.cache.values = prevValues;
+      config.ownerUserId = prevOwnerUserId;
+    }
+  });
+
+  test("guards /api/setup/import when locked or missing SETUP_TOKEN and returns prefill without completing setup", async () => {
+    const prevNeedsSetup = config.needsSetup;
+    const prevSetupToken = config.setupToken;
+    const validBundle = {
+      format: "cadence-backup",
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      appVersion: "0.4.3",
+      includesCredentials: true,
+      includesHistory: true,
+      data: {
+        appConfig: {
+          dashboardUrl: "https://wizard.example.com",
+          botPrefix: "!",
+          defaultSearchSource: "ytmsearch",
+          discordToken: "wiz-token",
+          discordClientId: "123456789012345678",
+          discordClientSecret: "wiz-secret",
+          setupCompleted: true,
+        },
+        guildSettings: [],
+      },
+    };
+
+    try {
+      // Locked setup rejects import
+      config.needsSetup = false;
+      config.setupToken = "";
+      expect(
+        (
+          await app.request("/api/setup/import", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ bundle: validBundle }),
+          })
+        ).status
+      ).toBe(403);
+
+      // Unlocked setup with SETUP_TOKEN rejects missing/wrong token
+      config.needsSetup = true;
+      config.setupToken = "super-setup-pass";
+      expect(
+        (
+          await app.request("/api/setup/import", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ bundle: validBundle }),
+          })
+        ).status
+      ).toBe(403);
+
+      expect(
+        (
+          await app.request("/api/setup/import", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-setup-token": "wrong-pass" },
+            body: JSON.stringify({ bundle: validBundle }),
+          })
+        ).status
+      ).toBe(403);
+
+      // Valid token + valid bundle succeeds, returns prefill, and keeps needsSetup true
+      const okRes = await app.request("/api/setup/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-setup-token": "super-setup-pass" },
+        body: JSON.stringify({ bundle: validBundle, includeCredentials: true }),
+      });
+      expect(okRes.status).toBe(200);
+      const body = (await okRes.json()) as {
+        ok: boolean;
+        prefill?: { dashboardUrl?: string; botPrefix?: string; botToken?: string };
+      };
+      expect(body.ok).toBe(true);
+      expect(body.prefill?.dashboardUrl).toBe("https://wizard.example.com");
+      expect(body.prefill?.botPrefix).toBe("!");
+      expect(body.prefill?.botToken).toBe("wiz-token");
+      expect(config.needsSetup).toBe(true);
+      expect(db.getAppConfig()?.setupCompleted).toBe(false);
+    } finally {
+      config.needsSetup = prevNeedsSetup;
+      config.setupToken = prevSetupToken;
+    }
+  });
 });

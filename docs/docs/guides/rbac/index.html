@@ -102,12 +102,12 @@
               <tr>
                 <td><strong>Tier 3 &middot; Admin</strong></td>
                 <td>Custom Admin Roles or Discord Manage Server / Admin</td>
-                <td>Live auto-saving <strong>Settings -&gt; Server</strong> tab, <code>/settings</code> subcommands, and interactive Components v2 <code>/settings panel</code></td>
+                <td>Live auto-saving <strong>Settings -&gt; Server</strong> tab (7 organized sections, live Allowed Voice Channels picker, <code>resetSettings</code>), <code>/settings</code> subcommands, and interactive Components v2 <code>/settings panel</code></td>
               </tr>
               <tr>
                 <td><strong>Tier 4 &middot; Owner</strong></td>
                 <td>Server Owner or Bot Owner</td>
-                <td><strong>Settings -&gt; System</strong> tab: domain management, runtime &amp; Lavalink diagnostics, Discord Activity/Multi-Bot counts, redacted debug logs</td>
+                <td><strong>Settings -&gt; System</strong> tab (5 organized sections): domain management, runtime &amp; Lavalink diagnostics, Discord Activity/Multi-Bot badges, redacted debug logs, and full backup export/import (<code>/api/system/export|import</code>; Bot Owner-only for <code>includeCredentials</code>)</td>
               </tr>
             </tbody>
           </table>
@@ -148,6 +148,7 @@
           <li><strong>Content-Security-Policy (CSP):</strong> Emits strict <code>Content-Security-Policy</code> headers with <code>frame-ancestors 'none'</code> and <code>X-Frame-Options: DENY</code> by default. When <code>DISCORD_ACTIVITY_ENABLED=true</code>, <code>frame-ancestors</code> relaxes strictly to <code>'self' https://discord.com https://*.discordsays.com</code> (and omits <code>X-Frame-Options</code>) so Discord can embed the Activity iframe securely.</li>
           <li><strong>Sliding-Window Rate Limiting:</strong> Bounded in-memory rate limiter returning HTTP <code>429</code> with <code>Retry-After</code> headers: <code>60/min</code> on <code>/api/setup/*</code>, <code>60/min</code> on <code>/api/auth/*</code>, and <code>180/min</code> on <code>/api/artwork</code> per client IP (using <code>cf-connecting-ip</code> or the first <code>x-forwarded-for</code> entry).</li>
           <li><strong>Discord Activity &amp; WebSocket Token Auth:</strong> Supports <code>Authorization: Bearer &lt;token&gt;</code> on REST routes (falling back to the signed HttpOnly session cookie) and <code>?token=&lt;token&gt;</code> on <code>/ws</code> upgrades for Discord Embedded App contexts where third-party iframe cookies are unavailable.</li>
+          <li><strong>Backup Export/Import Credential Guard:</strong> <code>GET /api/system/export</code> and <code>POST /api/system/import</code> require Tier 4 Server Owner or Bot Owner access (<code>401</code>/<code>403</code> otherwise). Exporting or importing Discord credentials (<code>includeCredentials</code>) is restricted strictly to the <strong>Bot Owner</strong> (<code>403</code> for Server Owners who are not the Bot Owner). First-Launch backup import (<code>POST /api/setup/import</code>) is locked once setup finishes (<code>403</code>) and guarded by <code>SETUP_TOKEN</code> when configured.</li>
           <li><strong>Cross-Guild IDOR Protection &amp; Multi-Bot Isolation:</strong> Stats endpoints such as <code>/api/stats/whoknows</code> and <code>/api/stats/leaderboard</code> enforce guild membership checks (<code>403</code>) and strict parameter validation (<code>400</code>). Worker bots spawned via <code>ADDITIONAL_BOT_TOKENS</code> share the hardened API/database layer while skipping duplicate slash registration and Wrapped scheduling.</li>
         </ul>
         <p>For full details on HMAC-SHA256 signed cookies, OAuth2 CSRF protection, timing-safe <code>SETUP_TOKEN</code> lock, signed internal audio pre-cache endpoints, non-SVG artwork proxy allowlist, log redaction, loopback-only desktop manager, and private vulnerability reporting, see <a class="inline-link" href="https://github.com/towermom9/Cadence/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">SECURITY.md</a>.</p>

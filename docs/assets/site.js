@@ -68,9 +68,9 @@
     },
     {
       section: "Guides / Getting Started",
-      title: "Quick Launch & 3-Step Visual Setup Walkthrough",
+      title: "Quick Launch, Setup Wizard & Backup Migration",
       path: "docs/guides/getting-started/#wizard-walkthrough",
-      content: "git clone docker compose up -d localhost 8000 8686 4-step Web Onboarding Wizard Step 1 System Check Step 2 Discord App token intents Owner Detection Redirect URI Step 3 Search Platforms env snippet.",
+      content: "git clone docker compose up -d localhost 8000 8686 4-step Web Onboarding Wizard Step 1 System Check Import Backup migrate previous install /api/setup/import Step 2 Discord App token intents Owner Detection Redirect URI Step 3 Search Platforms env snippet reorganized Settings 7 Server sections 5 System sections playlistSort monthlyWrappedDm timezone export import JSON.",
     },
     {
       section: "Guides / Installation",
@@ -86,15 +86,15 @@
     },
     {
       section: "Guides / Installation",
-      title: "Local Development & Reverse Proxy HTTPS",
-      path: "docs/guides/installation/#local-dev",
-      content: "bun install bun run dev bun run dev:web Vite HMR reverse proxy WebSocket /ws upgrade HTTPS DASHBOARD_URL.",
+      title: "Backup Migration, Local Development & Split CI Workflows",
+      path: "docs/guides/installation/#backup-and-ci",
+      content: "backup export import migrate Docker VPS /api/system/export /api/system/import /api/setup/import merge replace sessions docker-publish.yml detect-changes desktop-build.yml Desktop CI bun install bun run dev bun run dev:web Vite HMR reverse proxy WebSocket /ws upgrade HTTPS DASHBOARD_URL.",
     },
     {
       section: "Guides / Portable Desktop App",
-      title: "Native Desktop App v0.4.0 (Windows, macOS & Linux)",
+      title: "Native Desktop App & Desktop CI (Windows, macOS & Linux)",
       path: "docs/guides/portable/#downloads",
-      content: "Portable Desktop App v0.4.0 Tauri v2 instant splash screen standalone zip Windows x86-64 ARM64 macOS Apple Silicon Intel Linux Cadence.exe Cadence.app Cadence.command cadence Check for Updates Open Data Folder sponsorblock-plugin lavadspx-plugin.",
+      content: "Portable Desktop App Tauri v2 instant splash screen standalone zip desktop-build.yml Desktop CI Windows x86-64 ARM64 macOS Apple Silicon Intel Linux Cadence.exe Cadence.app Cadence.command cadence Check for Updates Open Data Folder sponsorblock-plugin lavadspx-plugin migrate backup export import.",
     },
     {
       section: "Guides / Portable Desktop App",
@@ -146,9 +146,9 @@
     },
     {
       section: "Guides / RBAC & Domains",
-      title: "4-Tier Permission Matrix, Components v2 Panel & Channel Limits",
+      title: "4-Tier Permission Matrix, Voice Channels Picker & Settings Reset",
       path: "docs/guides/rbac/#permission-matrix",
-      content: "Tier 1 User Basic Access Roles Tier 2 DJ Role pause resume back vote fallback Tier 3 Admin /settings panel Components v2 Role Channel select menus allowedTextChannelIds allowedVoiceChannelIds Tier 4 Owner ownerOnlyInvites OWNER_USER_ID.",
+      content: "Tier 1 User Basic Access Roles Tier 2 DJ Role pause resume back vote fallback Tier 3 Admin resetSettings reset settings /settings panel Components v2 Role Channel select menus allowedTextChannelIds allowedVoiceChannelIds live voice channels picker Tier 4 Owner ownerOnlyInvites OWNER_USER_ID timezone.",
     },
     {
       section: "Guides / RBAC & Domains",
@@ -158,9 +158,9 @@
     },
     {
       section: "Guides / RBAC & Security",
-      title: "Security Policy, CSP, Rate Limiting & Activity Auth",
+      title: "Security Policy, Backup Credential Guards, CSP & Rate Limiting",
       path: "docs/guides/rbac/#security",
-      content: "SECURITY.md Content-Security-Policy frame-ancestors sliding-window rate limit 429 Retry-After Bearer token WS ?token= Discord Activity Multi-Bot workers HMAC-SHA256 HttpOnly SameSite Lax OAuth2 CSRF SETUP_TOKEN audio-cache SSRF artwork proxy redaction.",
+      content: "SECURITY.md includeCredentials Bot Owner backup export import /api/system/export /api/system/import /api/setup/import Content-Security-Policy frame-ancestors sliding-window rate limit 429 Retry-After Bearer token WS ?token= Discord Activity Multi-Bot workers HMAC-SHA256 HttpOnly SameSite Lax OAuth2 CSRF SETUP_TOKEN audio-cache SSRF artwork proxy redaction.",
     },
     {
       section: "Guides / Accessibility",

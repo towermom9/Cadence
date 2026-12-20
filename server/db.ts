@@ -5,6 +5,16 @@ import { join } from "node:path";
 import type {
   AutoplayClickBehavior,
   BackgroundMode,
+  BackupAppConfigRecord,
+  BackupGuildPlaylistRecord,
+  BackupGuildSettingsRecord,
+  BackupHistoryRecord,
+  BackupImportPrefillDTO,
+  BackupImportResultDTO,
+  BackupPinnedTrackRecord,
+  BackupPlaylistRecord,
+  BackupUserPreferencesRecord,
+  CadenceBackupBundleDTO,
   GuildSettingsDTO,
   HistoryEntryDTO,
   ListeningStatsArtistDTO,
@@ -3121,6 +3131,1005 @@ export class CadenceDatabase {
     this.db
       .query(`UPDATE user_preferences SET last_wrapped_dm_month = ? WHERE user_id = ?`)
       .run(monthKey, userId);
+  }
+
+  private normalizePreferencesPatch(
+    base: UserPreferencesDTO,
+    patch: Partial<UserPreferencesDTO>
+  ): UserPreferencesDTO {
+    return {
+      playlistSort:
+        patch.playlistSort && VALID_PLAYLIST_SORTS.has(patch.playlistSort)
+          ? patch.playlistSort
+          : base.playlistSort,
+      themeAccent:
+        patch.themeAccent && VALID_THEME_ACCENTS.has(patch.themeAccent)
+          ? patch.themeAccent
+          : base.themeAccent,
+      backgroundMode:
+        patch.backgroundMode && VALID_BG_MODES.has(patch.backgroundMode)
+          ? patch.backgroundMode
+          : base.backgroundMode,
+      ambienceMode:
+        typeof patch.ambienceMode === "boolean" ? patch.ambienceMode : base.ambienceMode,
+      artworkSeekButtons:
+        typeof patch.artworkSeekButtons === "boolean"
+          ? patch.artworkSeekButtons
+          : base.artworkSeekButtons,
+      artworkSeekSeconds: normalizeSeekSeconds(
+        patch.artworkSeekSeconds,
+        base.artworkSeekSeconds
+      ),
+      lyricsAutoScroll:
+        typeof patch.lyricsAutoScroll === "boolean"
+          ? patch.lyricsAutoScroll
+          : base.lyricsAutoScroll,
+      autoplayClickBehavior:
+        patch.autoplayClickBehavior && VALID_AUTOPLAY_CLICKS.has(patch.autoplayClickBehavior)
+          ? patch.autoplayClickBehavior
+          : base.autoplayClickBehavior,
+      defaultSearchSource:
+        patch.defaultSearchSource && VALID_SEARCH_SOURCES.has(patch.defaultSearchSource)
+          ? patch.defaultSearchSource
+          : base.defaultSearchSource,
+      pauseOnEmpty:
+        typeof patch.pauseOnEmpty === "boolean" ? patch.pauseOnEmpty : base.pauseOnEmpty,
+      pauseOnEmptySeconds: normalizeEmptyPauseSeconds(
+        patch.pauseOnEmptySeconds,
+        base.pauseOnEmptySeconds
+      ),
+      customAccentHex: normalizeHexPref(patch.customAccentHex, base.customAccentHex ?? null),
+      customBgHex: normalizeHexPref(patch.customBgHex, base.customBgHex ?? null),
+      customSurfaceHex: normalizeHexPref(patch.customSurfaceHex, base.customSurfaceHex ?? null),
+      highContrast:
+        typeof patch.highContrast === "boolean" ? patch.highContrast : base.highContrast,
+      reducedMotion:
+        typeof patch.reducedMotion === "boolean" ? patch.reducedMotion : base.reducedMotion,
+      textScale: normalizeTextScale(patch.textScale, base.textScale ?? 100),
+      enhancedFocusRings:
+        typeof patch.enhancedFocusRings === "boolean"
+          ? patch.enhancedFocusRings
+          : base.enhancedFocusRings,
+      largerTouchTargets:
+        typeof patch.largerTouchTargets === "boolean"
+          ? patch.largerTouchTargets
+          : base.largerTouchTargets,
+      longPressMs: normalizeLongPressMs(patch.longPressMs, base.longPressMs ?? 450),
+      screenReaderAnnouncements:
+        typeof patch.screenReaderAnnouncements === "boolean"
+          ? patch.screenReaderAnnouncements
+          : base.screenReaderAnnouncements,
+      locale:
+        patch.locale && VALID_LOCALES.has(patch.locale)
+          ? (patch.locale as SupportedLocale)
+          : base.locale,
+      monthlyWrappedDm:
+        typeof patch.monthlyWrappedDm === "boolean"
+          ? patch.monthlyWrappedDm
+          : base.monthlyWrappedDm,
+    };
+  }
+
+  private sanitizeTrackObject(raw: unknown): TrackDTO | null {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const rec = raw as Record<string, unknown>;
+    if (typeof rec.title !== "string" || !rec.title.trim()) return null;
+    return {
+      encoded: typeof rec.encoded === "string" ? rec.encoded : "",
+      identifier: typeof rec.identifier === "string" ? rec.identifier : "",
+      title: rec.title,
+      author: typeof rec.author === "string" ? rec.author : "Unknown Artist",
+      duration:
+        typeof rec.duration === "number" && Number.isFinite(rec.duration)
+          ? Math.max(0, Math.round(rec.duration))
+          : 0,
+      uri: typeof rec.uri === "string" ? rec.uri : null,
+      artworkUrl: typeof rec.artworkUrl === "string" ? rec.artworkUrl : null,
+      sourceName: typeof rec.sourceName === "string" ? rec.sourceName : "youtube",
+      isStream: Boolean(rec.isStream),
+      ...(typeof rec.isAutoplay === "boolean" ? { isAutoplay: rec.isAutoplay } : {}),
+      ...(typeof rec.viewCount === "number" && Number.isFinite(rec.viewCount)
+        ? { viewCount: rec.viewCount }
+        : {}),
+      ...(typeof rec.publishedText === "string" ? { publishedText: rec.publishedText } : {}),
+      ...(rec.requester && typeof rec.requester === "object" && !Array.isArray(rec.requester)
+        ? { requester: rec.requester as TrackContributorDTO }
+        : {}),
+      ...(rec.addedBy && typeof rec.addedBy === "object" && !Array.isArray(rec.addedBy)
+        ? { addedBy: rec.addedBy as TrackContributorDTO }
+        : {}),
+      ...(typeof rec.addedAt === "number" && Number.isFinite(rec.addedAt)
+        ? { addedAt: Math.round(rec.addedAt) }
+        : {}),
+    };
+  }
+
+  exportFullBackup(opts: {
+    appVersion: string;
+    includeHistory?: boolean;
+    includeCredentials?: boolean;
+  }): CadenceBackupBundleDTO {
+    const includeHistory = opts.includeHistory !== false;
+    const includeCredentials = opts.includeCredentials === true;
+    const sysTz = this.getSystemTimezone();
+
+    const guildRows = this.db
+      .query<GuildSettingsRow, []>(
+        `SELECT guild_id, prefix, default_volume, dj_role_id, access_role_ids_json, admin_role_ids_json,
+                stay_247, autoplay, allow_duplicates, pause_on_empty, pause_on_empty_seconds,
+                empty_vc_disconnect_minutes, ignore_deafened_listeners, default_play_next,
+                related_play_next, max_history, live_lyrics_in_chat, live_lyrics_repost_newest,
+                ytm_hide_music_videos, vote_skip_enabled, vote_skip_percent, max_tracks_per_user,
+                fair_queue, max_track_duration_minutes, blacklisted_terms_json, request_channel_id,
+                timezone, timezone_explicit, monthly_wrapped_enabled, monthly_wrapped_channel_id,
+                last_wrapped_month, voice_channel_status_enabled, voice_channel_status_template,
+                announce_now_playing, allowed_text_channel_ids_json, allowed_voice_channel_ids_json,
+                sponsorblock_enabled, sponsorblock_segments_json, tts_announcements
+         FROM guild_settings
+         ORDER BY guild_id ASC`
+      )
+      .all();
+
+    const guildSettings: BackupGuildSettingsRecord[] = guildRows.map((row) => {
+      let blacklistedTerms: string[] = [];
+      if (row.blacklisted_terms_json) {
+        try {
+          blacklistedTerms = normalizeBlacklistedTerms(JSON.parse(row.blacklisted_terms_json), []);
+        } catch {
+          blacklistedTerms = [];
+        }
+      }
+      let sponsorBlockSegments: SponsorBlockSegment[] = [...DEFAULT_SPONSORBLOCK_SEGMENTS];
+      if (row.sponsorblock_segments_json) {
+        try {
+          sponsorBlockSegments = normalizeSponsorBlockSegments(
+            JSON.parse(row.sponsorblock_segments_json),
+            DEFAULT_SPONSORBLOCK_SEGMENTS
+          );
+        } catch {
+          sponsorBlockSegments = [...DEFAULT_SPONSORBLOCK_SEGMENTS];
+        }
+      }
+      return {
+        guildId: row.guild_id,
+        prefix: row.prefix || config.botPrefix,
+        defaultVolume: Math.max(0, Math.min(100, row.default_volume)),
+        djRoleId: row.dj_role_id,
+        accessRoleIds: this.parseRoleIdList(row.access_role_ids_json),
+        adminRoleIds: this.parseRoleIdList(row.admin_role_ids_json),
+        stay247: row.stay_247 === 1,
+        autoplay: row.autoplay === 1,
+        allowDuplicates: row.allow_duplicates === 1,
+        pauseOnEmpty: row.pause_on_empty === undefined ? true : row.pause_on_empty === 1,
+        pauseOnEmptySeconds: normalizeEmptyPauseSeconds(row.pause_on_empty_seconds, 0),
+        emptyVcDisconnectMinutes: normalizeEmptyDisconnectMinutes(
+          row.empty_vc_disconnect_minutes,
+          30
+        ),
+        ignoreDeafenedListeners: row.ignore_deafened_listeners === 1,
+        defaultPlayNext: row.default_play_next === 1,
+        relatedPlayNext: row.related_play_next === 1,
+        maxHistory: normalizeMaxHistory(row.max_history, 500),
+        liveLyricsInChat: row.live_lyrics_in_chat === 1,
+        liveLyricsRepostNewest:
+          row.live_lyrics_repost_newest === undefined ? true : row.live_lyrics_repost_newest === 1,
+        ytmHideMusicVideos: row.ytm_hide_music_videos === 1,
+        voteSkipEnabled: row.vote_skip_enabled === 1,
+        voteSkipPercent: normalizeVoteSkipPercent(row.vote_skip_percent, 50),
+        maxTracksPerUser: normalizeMaxTracksPerUser(row.max_tracks_per_user, 0),
+        fairQueue: row.fair_queue === 1,
+        maxTrackDurationMinutes: normalizeMaxTrackDurationMinutes(
+          row.max_track_duration_minutes,
+          0
+        ),
+        blacklistedTerms,
+        requestChannelId: row.request_channel_id ?? null,
+        timezone:
+          row.timezone_explicit === 1
+            ? normalizeTimeZone(row.timezone, sysTz)
+            : row.timezone && row.timezone !== "UTC"
+              ? normalizeTimeZone(row.timezone, sysTz)
+              : sysTz,
+        timezoneExplicit: row.timezone_explicit === 1,
+        monthlyWrappedEnabled: row.monthly_wrapped_enabled === 1,
+        monthlyWrappedChannelId: row.monthly_wrapped_channel_id ?? null,
+        lastWrappedMonth: row.last_wrapped_month ?? null,
+        voiceChannelStatusEnabled:
+          row.voice_channel_status_enabled === undefined
+            ? true
+            : row.voice_channel_status_enabled === 1,
+        voiceChannelStatusTemplate: normalizeVoiceStatusTemplate(
+          row.voice_channel_status_template,
+          DEFAULT_VC_STATUS_TEMPLATE
+        ),
+        announceNowPlaying:
+          row.announce_now_playing === undefined ? true : row.announce_now_playing === 1,
+        allowedTextChannelIds: this.parseRoleIdList(row.allowed_text_channel_ids_json),
+        allowedVoiceChannelIds: this.parseRoleIdList(row.allowed_voice_channel_ids_json),
+        sponsorBlockEnabled: row.sponsorblock_enabled === 1,
+        sponsorBlockSegments,
+        ttsAnnouncements: row.tts_announcements === 1,
+      };
+    });
+
+    const playlistRows = this.db
+      .query<PlaylistRow, []>(
+        `SELECT id, user_id, name, tracks_json, source_url, last_synced_at,
+                last_played_at, is_liked, is_pinned, sort_order, created_at, updated_at
+         FROM playlists
+         ORDER BY user_id ASC, sort_order ASC, created_at ASC`
+      )
+      .all();
+
+    const playlists: BackupPlaylistRecord[] = playlistRows.map((row) => ({
+      id: row.id,
+      userId: row.user_id,
+      name: row.name,
+      tracks: this.safeParseTracks(row.tracks_json),
+      sourceUrl: row.source_url ?? null,
+      lastSyncedAt: row.last_synced_at ?? null,
+      lastPlayedAt: row.last_played_at ?? null,
+      isLiked: row.is_liked === 1,
+      isPinned: row.is_pinned === 1,
+      sortOrder: row.sort_order ?? 0,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    }));
+
+    const guildPlaylistRows = this.db
+      .query<GuildPlaylistRow, []>(
+        `SELECT id, guild_id, name, tracks_json, created_by_id, created_by_name,
+                created_by_avatar, last_played_at, created_at, updated_at
+         FROM guild_playlists
+         ORDER BY guild_id ASC, created_at ASC`
+      )
+      .all();
+
+    const guildPlaylists: BackupGuildPlaylistRecord[] = guildPlaylistRows.map((row) => ({
+      id: row.id,
+      guildId: row.guild_id,
+      name: row.name,
+      tracks: this.safeParseTracks(row.tracks_json),
+      createdById: row.created_by_id,
+      createdByName: row.created_by_name,
+      createdByAvatar: row.created_by_avatar ?? null,
+      lastPlayedAt: row.last_played_at ?? null,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    }));
+
+    const pinnedRows = this.db
+      .query<PinnedTrackRow & { sort_order?: number }, []>(
+        `SELECT user_id, track_id, track_json, pinned_at, sort_order
+         FROM pinned_tracks
+         ORDER BY user_id ASC, sort_order ASC, pinned_at DESC`
+      )
+      .all();
+
+    const pinnedTracks: BackupPinnedTrackRecord[] = [];
+    for (const row of pinnedRows) {
+      try {
+        const track = this.sanitizeTrackObject(JSON.parse(row.track_json));
+        if (!track) continue;
+        pinnedTracks.push({
+          userId: row.user_id,
+          trackId: row.track_id,
+          track,
+          pinnedAt: row.pinned_at,
+          sortOrder: row.sort_order ?? 0,
+        });
+      } catch {
+        // Ignore corrupted pinned track row
+      }
+    }
+
+    const prefRows = this.db
+      .query<
+        {
+          user_id: string;
+          playlist_sort: string;
+          preferences_json: string | null;
+          last_wrapped_dm_month: string | null;
+          updated_at: number;
+        },
+        []
+      >(
+        `SELECT user_id, playlist_sort, preferences_json, last_wrapped_dm_month, updated_at
+         FROM user_preferences
+         ORDER BY user_id ASC`
+      )
+      .all();
+
+    const userPreferences: BackupUserPreferencesRecord[] = prefRows.map((row) => {
+      let parsed: Partial<UserPreferencesDTO> = {};
+      if (row.preferences_json) {
+        try {
+          const raw = JSON.parse(row.preferences_json);
+          if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+            parsed = raw as Partial<UserPreferencesDTO>;
+          }
+        } catch {
+          parsed = {};
+        }
+      }
+      const colSort = VALID_PLAYLIST_SORTS.has(row.playlist_sort as PlaylistSortMode)
+        ? (row.playlist_sort as PlaylistSortMode)
+        : DEFAULT_USER_PREFERENCES.playlistSort;
+      return {
+        userId: row.user_id,
+        playlistSort: colSort,
+        preferences: this.normalizePreferencesPatch(
+          { ...DEFAULT_USER_PREFERENCES, playlistSort: colSort },
+          parsed
+        ),
+        lastWrappedDmMonth: row.last_wrapped_dm_month ?? null,
+        updatedAt: row.updated_at,
+      };
+    });
+
+    let playHistory: BackupHistoryRecord[] | undefined;
+    if (includeHistory) {
+      const historyRows = this.db
+        .query<HistoryRow, []>(
+          `SELECT id, user_id, track_json, played_at, playlist_name, guild_id, requester_name, requester_avatar
+           FROM play_history
+           ORDER BY played_at ASC, id ASC`
+        )
+        .all();
+      playHistory = [];
+      for (const row of historyRows) {
+        try {
+          const track = this.sanitizeTrackObject(JSON.parse(row.track_json));
+          if (!track) continue;
+          playHistory.push({
+            id: row.id,
+            userId: row.user_id,
+            track,
+            playedAt: row.played_at,
+            playlistName: row.playlist_name ?? null,
+            guildId: row.guild_id ?? null,
+            requesterName: row.requester_name ?? null,
+            requesterAvatar: row.requester_avatar ?? null,
+          });
+        } catch {
+          // Ignore corrupted history row
+        }
+      }
+    }
+
+    const storedCfg = this.getAppConfig();
+    let appConfig: BackupAppConfigRecord | undefined;
+    if (storedCfg) {
+      appConfig = {
+        dashboardUrl: storedCfg.dashboardUrl,
+        botPrefix: storedCfg.botPrefix,
+        defaultSearchSource: storedCfg.defaultSearchSource,
+        trackStuckTimeoutMs: storedCfg.trackStuckTimeoutMs,
+        trackStuckTimeoutCustom: storedCfg.trackStuckTimeoutCustom,
+        systemTimezone: storedCfg.systemTimezone,
+        ownerOnlyInvites: storedCfg.ownerOnlyInvites,
+        ownerUserId: storedCfg.ownerUserId,
+        setupCompleted: storedCfg.setupCompleted,
+        updatedAt: storedCfg.updatedAt,
+      };
+      if (includeCredentials) {
+        if (storedCfg.discordToken) appConfig.discordToken = storedCfg.discordToken;
+        if (storedCfg.discordClientId) appConfig.discordClientId = storedCfg.discordClientId;
+        if (storedCfg.discordClientSecret) {
+          appConfig.discordClientSecret = storedCfg.discordClientSecret;
+        }
+      }
+    }
+
+    return {
+      format: "cadence-backup",
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      appVersion: opts.appVersion,
+      includesCredentials: includeCredentials && Boolean(appConfig?.discordToken || appConfig?.discordClientId || appConfig?.discordClientSecret),
+      includesHistory: includeHistory,
+      data: {
+        guildSettings,
+        playlists,
+        guildPlaylists,
+        pinnedTracks,
+        userPreferences,
+        ...(includeHistory && playHistory ? { playHistory } : {}),
+        ...(appConfig ? { appConfig } : {}),
+      },
+    };
+  }
+
+  importFullBackup(
+    bundle: CadenceBackupBundleDTO,
+    opts?: {
+      mode?: "merge" | "replace";
+      includeCredentials?: boolean;
+      includeHistory?: boolean;
+      skipSetupCompleted?: boolean;
+    }
+  ): BackupImportResultDTO {
+    const mode: "merge" | "replace" = opts?.mode === "replace" ? "replace" : "merge";
+    const includeCredentials = opts?.includeCredentials === true;
+    const includeHistory = opts?.includeHistory !== false;
+    const skipSetupCompleted = opts?.skipSetupCompleted === true;
+
+    const imported = {
+      guildSettings: 0,
+      playlists: 0,
+      guildPlaylists: 0,
+      pinnedTracks: 0,
+      userPreferences: 0,
+      playHistory: 0,
+      hasAppConfig: false,
+      hasCredentials: false,
+    };
+
+    let prefill: BackupImportPrefillDTO | undefined;
+
+    const tx = this.db.transaction(() => {
+      if (mode === "replace") {
+        // NEVER clear or touch sessions table
+        if (Array.isArray(bundle.data.guildSettings)) {
+          this.db.exec(`DELETE FROM guild_settings`);
+        }
+        if (Array.isArray(bundle.data.playlists)) {
+          this.db.exec(`DELETE FROM playlists`);
+        }
+        if (Array.isArray(bundle.data.guildPlaylists)) {
+          this.db.exec(`DELETE FROM guild_playlists`);
+        }
+        if (Array.isArray(bundle.data.pinnedTracks)) {
+          this.db.exec(`DELETE FROM pinned_tracks`);
+        }
+        if (Array.isArray(bundle.data.userPreferences)) {
+          this.db.exec(`DELETE FROM user_preferences`);
+        }
+        if (includeHistory && Array.isArray(bundle.data.playHistory)) {
+          this.db.exec(`DELETE FROM play_history`);
+        }
+      }
+
+      const sanitizeIdList = (list: unknown): string[] =>
+        Array.isArray(list)
+          ? Array.from(
+              new Set(
+                list
+                  .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+                  .map((id) => id.trim())
+              )
+            ).slice(0, 25)
+          : [];
+
+      // 1. appConfig (import before guildSettings so system timezone defaults match)
+      const rawAppCfg = bundle.data.appConfig;
+      if (rawAppCfg && typeof rawAppCfg === "object") {
+        const existingCfg = this.getAppConfig();
+        const nextDashboardUrl =
+          typeof rawAppCfg.dashboardUrl === "string" &&
+          (rawAppCfg.dashboardUrl.trim() === "" || /^https?:\/\/\S+$/i.test(rawAppCfg.dashboardUrl.trim()))
+            ? rawAppCfg.dashboardUrl.trim().replace(/\/+$/, "")
+            : existingCfg?.dashboardUrl ?? "";
+        const nextBotPrefix =
+          typeof rawAppCfg.botPrefix === "string" && rawAppCfg.botPrefix.trim().length > 0
+            ? rawAppCfg.botPrefix.trim().slice(0, 5)
+            : existingCfg?.botPrefix || "?";
+        const nextDefaultSearchSource: SearchSource =
+          rawAppCfg.defaultSearchSource && VALID_SEARCH_SOURCES.has(rawAppCfg.defaultSearchSource)
+            ? rawAppCfg.defaultSearchSource
+            : existingCfg?.defaultSearchSource || "ytmsearch";
+        const nextTrackStuckTimeoutMs = normalizeTrackStuckTimeoutMs(
+          rawAppCfg.trackStuckTimeoutMs,
+          existingCfg?.trackStuckTimeoutMs ?? config.trackStuckTimeoutMs
+        );
+        const nextTrackStuckTimeoutCustom =
+          typeof rawAppCfg.trackStuckTimeoutCustom === "boolean"
+            ? rawAppCfg.trackStuckTimeoutCustom
+            : existingCfg?.trackStuckTimeoutCustom ?? false;
+        const nextSystemTimezone =
+          typeof rawAppCfg.systemTimezone === "string" && isValidTimeZone(rawAppCfg.systemTimezone.trim())
+            ? normalizeTimeZone(rawAppCfg.systemTimezone.trim(), "UTC")
+            : existingCfg?.systemTimezone ?? "UTC";
+        const nextOwnerOnlyInvites =
+          typeof rawAppCfg.ownerOnlyInvites === "boolean"
+            ? rawAppCfg.ownerOnlyInvites
+            : existingCfg?.ownerOnlyInvites ?? false;
+        const nextOwnerUserId =
+          rawAppCfg.ownerUserId === null
+            ? null
+            : typeof rawAppCfg.ownerUserId === "string" && rawAppCfg.ownerUserId.trim()
+              ? rawAppCfg.ownerUserId.trim()
+              : existingCfg?.ownerUserId ?? null;
+
+        let nextDiscordToken = existingCfg?.discordToken ?? "";
+        let nextDiscordClientId = existingCfg?.discordClientId ?? "";
+        let nextDiscordClientSecret = existingCfg?.discordClientSecret ?? "";
+        let restoredAnyCredential = false;
+
+        if (includeCredentials) {
+          if (typeof rawAppCfg.discordToken === "string" && rawAppCfg.discordToken.trim()) {
+            nextDiscordToken = rawAppCfg.discordToken.trim();
+            restoredAnyCredential = true;
+          }
+          if (typeof rawAppCfg.discordClientId === "string" && rawAppCfg.discordClientId.trim()) {
+            nextDiscordClientId = rawAppCfg.discordClientId.trim();
+            restoredAnyCredential = true;
+          }
+          if (
+            typeof rawAppCfg.discordClientSecret === "string" &&
+            rawAppCfg.discordClientSecret.trim()
+          ) {
+            nextDiscordClientSecret = rawAppCfg.discordClientSecret.trim();
+            restoredAnyCredential = true;
+          }
+        }
+
+        const nextSetupCompleted = skipSetupCompleted
+          ? Boolean(existingCfg?.setupCompleted)
+          : Boolean(existingCfg?.setupCompleted || rawAppCfg.setupCompleted);
+
+        this.saveAppConfig({
+          discordToken: nextDiscordToken,
+          discordClientId: nextDiscordClientId,
+          discordClientSecret: nextDiscordClientSecret,
+          dashboardUrl: nextDashboardUrl,
+          botPrefix: nextBotPrefix,
+          defaultSearchSource: nextDefaultSearchSource,
+          trackStuckTimeoutMs: nextTrackStuckTimeoutMs,
+          trackStuckTimeoutCustom: nextTrackStuckTimeoutCustom,
+          systemTimezone: nextSystemTimezone,
+          ownerOnlyInvites: nextOwnerOnlyInvites,
+          ownerUserId: nextOwnerUserId,
+          setupCompleted: nextSetupCompleted,
+        });
+
+        imported.hasAppConfig = true;
+        imported.hasCredentials = restoredAnyCredential;
+
+        prefill = {};
+        if (nextDashboardUrl) prefill.dashboardUrl = nextDashboardUrl;
+        if (nextBotPrefix) prefill.botPrefix = nextBotPrefix;
+        if (nextDefaultSearchSource) prefill.defaultSearchSource = nextDefaultSearchSource;
+        if (includeCredentials && restoredAnyCredential) {
+          if (typeof rawAppCfg.discordClientId === "string" && rawAppCfg.discordClientId.trim()) {
+            prefill.clientId = rawAppCfg.discordClientId.trim();
+          }
+          if (
+            typeof rawAppCfg.discordClientSecret === "string" &&
+            rawAppCfg.discordClientSecret.trim()
+          ) {
+            prefill.clientSecret = rawAppCfg.discordClientSecret.trim();
+          }
+          if (typeof rawAppCfg.discordToken === "string" && rawAppCfg.discordToken.trim()) {
+            prefill.botToken = rawAppCfg.discordToken.trim();
+          }
+        }
+      }
+
+      // 2. guildSettings
+      if (Array.isArray(bundle.data.guildSettings)) {
+        const upsertGuild = this.db.query(
+          `INSERT INTO guild_settings (
+             guild_id, prefix, default_volume, dj_role_id, access_role_ids_json, admin_role_ids_json,
+             stay_247, autoplay, allow_duplicates, pause_on_empty, pause_on_empty_seconds,
+             empty_vc_disconnect_minutes, ignore_deafened_listeners, default_play_next,
+             related_play_next, max_history, live_lyrics_in_chat, live_lyrics_repost_newest,
+             ytm_hide_music_videos, vote_skip_enabled, vote_skip_percent, max_tracks_per_user,
+             fair_queue, max_track_duration_minutes, blacklisted_terms_json, request_channel_id,
+             timezone, timezone_explicit, monthly_wrapped_enabled, monthly_wrapped_channel_id,
+             last_wrapped_month, voice_channel_status_enabled, voice_channel_status_template,
+             announce_now_playing, allowed_text_channel_ids_json, allowed_voice_channel_ids_json,
+             sponsorblock_enabled, sponsorblock_segments_json, tts_announcements
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(guild_id) DO UPDATE SET
+             prefix = excluded.prefix,
+             default_volume = excluded.default_volume,
+             dj_role_id = excluded.dj_role_id,
+             access_role_ids_json = excluded.access_role_ids_json,
+             admin_role_ids_json = excluded.admin_role_ids_json,
+             stay_247 = excluded.stay_247,
+             autoplay = excluded.autoplay,
+             allow_duplicates = excluded.allow_duplicates,
+             pause_on_empty = excluded.pause_on_empty,
+             pause_on_empty_seconds = excluded.pause_on_empty_seconds,
+             empty_vc_disconnect_minutes = excluded.empty_vc_disconnect_minutes,
+             ignore_deafened_listeners = excluded.ignore_deafened_listeners,
+             default_play_next = excluded.default_play_next,
+             related_play_next = excluded.related_play_next,
+             max_history = excluded.max_history,
+             live_lyrics_in_chat = excluded.live_lyrics_in_chat,
+             live_lyrics_repost_newest = excluded.live_lyrics_repost_newest,
+             ytm_hide_music_videos = excluded.ytm_hide_music_videos,
+             vote_skip_enabled = excluded.vote_skip_enabled,
+             vote_skip_percent = excluded.vote_skip_percent,
+             max_tracks_per_user = excluded.max_tracks_per_user,
+             fair_queue = excluded.fair_queue,
+             max_track_duration_minutes = excluded.max_track_duration_minutes,
+             blacklisted_terms_json = excluded.blacklisted_terms_json,
+             request_channel_id = excluded.request_channel_id,
+             timezone = excluded.timezone,
+             timezone_explicit = excluded.timezone_explicit,
+             monthly_wrapped_enabled = excluded.monthly_wrapped_enabled,
+             monthly_wrapped_channel_id = excluded.monthly_wrapped_channel_id,
+             last_wrapped_month = excluded.last_wrapped_month,
+             voice_channel_status_enabled = excluded.voice_channel_status_enabled,
+             voice_channel_status_template = excluded.voice_channel_status_template,
+             announce_now_playing = excluded.announce_now_playing,
+             allowed_text_channel_ids_json = excluded.allowed_text_channel_ids_json,
+             allowed_voice_channel_ids_json = excluded.allowed_voice_channel_ids_json,
+             sponsorblock_enabled = excluded.sponsorblock_enabled,
+             sponsorblock_segments_json = excluded.sponsorblock_segments_json,
+             tts_announcements = excluded.tts_announcements`
+        );
+
+        for (const rec of bundle.data.guildSettings) {
+          if (!rec || typeof rec !== "object") continue;
+          const guildId = typeof rec.guildId === "string" ? rec.guildId.trim() : "";
+          if (!guildId) continue;
+
+          const rawTz = typeof rec.timezone === "string" ? rec.timezone.trim() : "";
+          const validTz = rawTz && isValidTimeZone(rawTz) ? normalizeTimeZone(rawTz, "UTC") : "";
+          const tzExplicit =
+            typeof rec.timezoneExplicit === "boolean"
+              ? rec.timezoneExplicit && Boolean(validTz)
+              : Boolean(validTz && validTz !== "UTC");
+
+          upsertGuild.run(
+            guildId,
+            typeof rec.prefix === "string" && rec.prefix.trim().length > 0
+              ? rec.prefix.trim().slice(0, 5)
+              : config.botPrefix,
+            typeof rec.defaultVolume === "number" && Number.isFinite(rec.defaultVolume)
+              ? Math.max(0, Math.min(100, Math.round(rec.defaultVolume)))
+              : 100,
+            typeof rec.djRoleId === "string" && rec.djRoleId.trim() ? rec.djRoleId.trim() : null,
+            JSON.stringify(sanitizeIdList(rec.accessRoleIds)),
+            JSON.stringify(sanitizeIdList(rec.adminRoleIds)),
+            rec.stay247 ? 1 : 0,
+            rec.autoplay ? 1 : 0,
+            rec.allowDuplicates === false ? 0 : 1,
+            rec.pauseOnEmpty === false ? 0 : 1,
+            normalizeEmptyPauseSeconds(rec.pauseOnEmptySeconds, 0),
+            normalizeEmptyDisconnectMinutes(rec.emptyVcDisconnectMinutes, 30),
+            rec.ignoreDeafenedListeners ? 1 : 0,
+            rec.defaultPlayNext ? 1 : 0,
+            rec.relatedPlayNext ? 1 : 0,
+            normalizeMaxHistory(rec.maxHistory, 500),
+            rec.liveLyricsInChat ? 1 : 0,
+            rec.liveLyricsRepostNewest === false ? 0 : 1,
+            rec.ytmHideMusicVideos ? 1 : 0,
+            rec.voteSkipEnabled ? 1 : 0,
+            normalizeVoteSkipPercent(rec.voteSkipPercent, 50),
+            normalizeMaxTracksPerUser(rec.maxTracksPerUser, 0),
+            rec.fairQueue ? 1 : 0,
+            normalizeMaxTrackDurationMinutes(rec.maxTrackDurationMinutes, 0),
+            JSON.stringify(normalizeBlacklistedTerms(rec.blacklistedTerms, [])),
+            typeof rec.requestChannelId === "string" && rec.requestChannelId.trim()
+              ? rec.requestChannelId.trim()
+              : null,
+            tzExplicit ? validTz : validTz || "UTC",
+            tzExplicit ? 1 : 0,
+            rec.monthlyWrappedEnabled ? 1 : 0,
+            typeof rec.monthlyWrappedChannelId === "string" && rec.monthlyWrappedChannelId.trim()
+              ? rec.monthlyWrappedChannelId.trim()
+              : null,
+            typeof rec.lastWrappedMonth === "string" && rec.lastWrappedMonth.trim()
+              ? rec.lastWrappedMonth.trim()
+              : null,
+            rec.voiceChannelStatusEnabled === false ? 0 : 1,
+            normalizeVoiceStatusTemplate(rec.voiceChannelStatusTemplate, DEFAULT_VC_STATUS_TEMPLATE),
+            rec.announceNowPlaying === false ? 0 : 1,
+            JSON.stringify(sanitizeIdList(rec.allowedTextChannelIds)),
+            JSON.stringify(sanitizeIdList(rec.allowedVoiceChannelIds)),
+            rec.sponsorBlockEnabled ? 1 : 0,
+            JSON.stringify(
+              normalizeSponsorBlockSegments(rec.sponsorBlockSegments, DEFAULT_SPONSORBLOCK_SEGMENTS)
+            ),
+            rec.ttsAnnouncements ? 1 : 0
+          );
+          imported.guildSettings += 1;
+        }
+      }
+
+      // 3. playlists
+      if (Array.isArray(bundle.data.playlists)) {
+        const deleteOtherLiked = this.db.query(
+          `DELETE FROM playlists WHERE user_id = ? AND is_liked = 1 AND id != ?`
+        );
+        const upsertPlaylist = this.db.query(
+          `INSERT INTO playlists (
+             id, user_id, name, tracks_json, source_url, last_synced_at,
+             last_played_at, is_liked, is_pinned, sort_order, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             user_id = excluded.user_id,
+             name = excluded.name,
+             tracks_json = excluded.tracks_json,
+             source_url = excluded.source_url,
+             last_synced_at = excluded.last_synced_at,
+             last_played_at = excluded.last_played_at,
+             is_liked = excluded.is_liked,
+             is_pinned = excluded.is_pinned,
+             sort_order = excluded.sort_order,
+             created_at = excluded.created_at,
+             updated_at = excluded.updated_at`
+        );
+
+        const now = Date.now();
+        for (const rec of bundle.data.playlists) {
+          if (!rec || typeof rec !== "object") continue;
+          const id = typeof rec.id === "string" ? rec.id.trim() : "";
+          const userId = typeof rec.userId === "string" ? rec.userId.trim() : "";
+          const name = typeof rec.name === "string" ? rec.name.trim().slice(0, 60) : "";
+          if (!id || !userId || !name) continue;
+
+          const tracks: TrackDTO[] = [];
+          if (Array.isArray(rec.tracks)) {
+            for (const t of rec.tracks) {
+              const clean = this.sanitizeTrackObject(t);
+              if (clean && !clean.isStream) tracks.push(clean);
+              if (tracks.length >= 500) break;
+            }
+          }
+
+          const isLiked = Boolean(rec.isLiked);
+          if (isLiked) {
+            deleteOtherLiked.run(userId, id);
+          }
+
+          const createdAt =
+            typeof rec.createdAt === "number" && Number.isFinite(rec.createdAt)
+              ? Math.round(rec.createdAt)
+              : now;
+          const updatedAt =
+            typeof rec.updatedAt === "number" && Number.isFinite(rec.updatedAt)
+              ? Math.round(rec.updatedAt)
+              : createdAt;
+
+          upsertPlaylist.run(
+            id,
+            userId,
+            name,
+            JSON.stringify(tracks),
+            typeof rec.sourceUrl === "string" && rec.sourceUrl.trim() ? rec.sourceUrl.trim() : null,
+            typeof rec.lastSyncedAt === "number" && Number.isFinite(rec.lastSyncedAt)
+              ? Math.round(rec.lastSyncedAt)
+              : null,
+            typeof rec.lastPlayedAt === "number" && Number.isFinite(rec.lastPlayedAt)
+              ? Math.round(rec.lastPlayedAt)
+              : null,
+            isLiked ? 1 : 0,
+            rec.isPinned || isLiked ? 1 : 0,
+            typeof rec.sortOrder === "number" && Number.isFinite(rec.sortOrder)
+              ? Math.round(rec.sortOrder)
+              : 0,
+            createdAt,
+            updatedAt
+          );
+          imported.playlists += 1;
+        }
+      }
+
+      // 4. guildPlaylists
+      if (Array.isArray(bundle.data.guildPlaylists)) {
+        const upsertGuildPlaylist = this.db.query(
+          `INSERT INTO guild_playlists (
+             id, guild_id, name, tracks_json, created_by_id, created_by_name,
+             created_by_avatar, last_played_at, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             guild_id = excluded.guild_id,
+             name = excluded.name,
+             tracks_json = excluded.tracks_json,
+             created_by_id = excluded.created_by_id,
+             created_by_name = excluded.created_by_name,
+             created_by_avatar = excluded.created_by_avatar,
+             last_played_at = excluded.last_played_at,
+             created_at = excluded.created_at,
+             updated_at = excluded.updated_at`
+        );
+
+        const now = Date.now();
+        for (const rec of bundle.data.guildPlaylists) {
+          if (!rec || typeof rec !== "object") continue;
+          const id = typeof rec.id === "string" ? rec.id.trim() : "";
+          const guildId = typeof rec.guildId === "string" ? rec.guildId.trim() : "";
+          const name = typeof rec.name === "string" ? rec.name.trim().slice(0, 64) : "";
+          const createdById = typeof rec.createdById === "string" ? rec.createdById.trim() : "";
+          if (!id || !guildId || !name || !createdById) continue;
+
+          const tracks: TrackDTO[] = [];
+          if (Array.isArray(rec.tracks)) {
+            for (const t of rec.tracks) {
+              const clean = this.sanitizeTrackObject(t);
+              if (clean && !clean.isStream) tracks.push(clean);
+            }
+          }
+
+          const createdAt =
+            typeof rec.createdAt === "number" && Number.isFinite(rec.createdAt)
+              ? Math.round(rec.createdAt)
+              : now;
+          const updatedAt =
+            typeof rec.updatedAt === "number" && Number.isFinite(rec.updatedAt)
+              ? Math.round(rec.updatedAt)
+              : createdAt;
+
+          upsertGuildPlaylist.run(
+            id,
+            guildId,
+            name,
+            JSON.stringify(tracks),
+            createdById,
+            typeof rec.createdByName === "string" && rec.createdByName.trim()
+              ? rec.createdByName.trim()
+              : "Unknown",
+            typeof rec.createdByAvatar === "string" ? rec.createdByAvatar : null,
+            typeof rec.lastPlayedAt === "number" && Number.isFinite(rec.lastPlayedAt)
+              ? Math.round(rec.lastPlayedAt)
+              : null,
+            createdAt,
+            updatedAt
+          );
+          imported.guildPlaylists += 1;
+        }
+      }
+
+      // 5. pinnedTracks
+      if (Array.isArray(bundle.data.pinnedTracks)) {
+        const upsertPinned = this.db.query(
+          `INSERT INTO pinned_tracks (user_id, track_id, track_json, pinned_at, sort_order)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(user_id, track_id) DO UPDATE SET
+             track_json = excluded.track_json,
+             pinned_at = excluded.pinned_at,
+             sort_order = excluded.sort_order`
+        );
+
+        const now = Date.now();
+        for (const rec of bundle.data.pinnedTracks) {
+          if (!rec || typeof rec !== "object") continue;
+          const userId = typeof rec.userId === "string" ? rec.userId.trim() : "";
+          const trackId = typeof rec.trackId === "string" ? rec.trackId.trim() : "";
+          const track = this.sanitizeTrackObject(rec.track);
+          if (!userId || !trackId || !track || track.isStream) continue;
+
+          upsertPinned.run(
+            userId,
+            trackId,
+            JSON.stringify(track),
+            typeof rec.pinnedAt === "number" && Number.isFinite(rec.pinnedAt)
+              ? Math.round(rec.pinnedAt)
+              : now,
+            typeof rec.sortOrder === "number" && Number.isFinite(rec.sortOrder)
+              ? Math.round(rec.sortOrder)
+              : 0
+          );
+          imported.pinnedTracks += 1;
+        }
+      }
+
+      // 6. userPreferences
+      if (Array.isArray(bundle.data.userPreferences)) {
+        const selectExistingPref = this.db.query<
+          { playlist_sort: string; preferences_json: string | null; last_wrapped_dm_month: string | null },
+          [string]
+        >(
+          `SELECT playlist_sort, preferences_json, last_wrapped_dm_month
+           FROM user_preferences WHERE user_id = ?`
+        );
+        const upsertPref = this.db.query(
+          `INSERT INTO user_preferences (user_id, playlist_sort, preferences_json, last_wrapped_dm_month, updated_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(user_id) DO UPDATE SET
+             playlist_sort = excluded.playlist_sort,
+             preferences_json = excluded.preferences_json,
+             last_wrapped_dm_month = excluded.last_wrapped_dm_month,
+             updated_at = excluded.updated_at`
+        );
+
+        const now = Date.now();
+        for (const rec of bundle.data.userPreferences) {
+          if (!rec || typeof rec !== "object") continue;
+          const userId = typeof rec.userId === "string" ? rec.userId.trim() : "";
+          if (!userId) continue;
+
+          let base: UserPreferencesDTO = { ...DEFAULT_USER_PREFERENCES };
+          let existingLastDm: string | null = null;
+          if (mode === "merge") {
+            const existingRow = selectExistingPref.get(userId);
+            if (existingRow) {
+              existingLastDm = existingRow.last_wrapped_dm_month ?? null;
+              if (existingRow.preferences_json) {
+                try {
+                  const parsed = JSON.parse(existingRow.preferences_json);
+                  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                    base = this.normalizePreferencesPatch(base, parsed as Partial<UserPreferencesDTO>);
+                  }
+                } catch {
+                  // Ignore malformed existing JSON
+                }
+              }
+            }
+          }
+
+          const incomingPatch: Partial<UserPreferencesDTO> =
+            rec.preferences && typeof rec.preferences === "object" && !Array.isArray(rec.preferences)
+              ? { ...rec.preferences }
+              : {};
+          if (!incomingPatch.playlistSort && rec.playlistSort && VALID_PLAYLIST_SORTS.has(rec.playlistSort)) {
+            incomingPatch.playlistSort = rec.playlistSort;
+          }
+
+          const normalized = this.normalizePreferencesPatch(base, incomingPatch);
+          const lastDmMonth =
+            typeof rec.lastWrappedDmMonth === "string" && rec.lastWrappedDmMonth.trim()
+              ? rec.lastWrappedDmMonth.trim()
+              : existingLastDm;
+          const updatedAt =
+            typeof rec.updatedAt === "number" && Number.isFinite(rec.updatedAt)
+              ? Math.round(rec.updatedAt)
+              : now;
+
+          upsertPref.run(userId, normalized.playlistSort, JSON.stringify(normalized), lastDmMonth, updatedAt);
+          imported.userPreferences += 1;
+        }
+      }
+
+      // 7. playHistory
+      if (includeHistory && Array.isArray(bundle.data.playHistory)) {
+        const findDup = this.db.query<{ id: number }, [string, number, string]>(
+          `SELECT id FROM play_history WHERE user_id = ? AND played_at = ? AND track_json = ? LIMIT 1`
+        );
+        const insertHistory = this.db.query(
+          `INSERT INTO play_history (user_id, track_json, played_at, playlist_name, guild_id, requester_name, requester_avatar)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        );
+
+        for (const rec of bundle.data.playHistory) {
+          if (!rec || typeof rec !== "object") continue;
+          const userId = typeof rec.userId === "string" ? rec.userId.trim() : "";
+          const track = this.sanitizeTrackObject(rec.track);
+          if (!userId || !track) continue;
+
+          const playedAt =
+            typeof rec.playedAt === "number" && Number.isFinite(rec.playedAt)
+              ? Math.round(rec.playedAt)
+              : Date.now();
+          const trackJson = JSON.stringify(track);
+
+          if (mode === "merge") {
+            const dup = findDup.get(userId, playedAt, trackJson);
+            if (dup) continue;
+          }
+
+          insertHistory.run(
+            userId,
+            trackJson,
+            playedAt,
+            typeof rec.playlistName === "string" && rec.playlistName.trim()
+              ? rec.playlistName.trim()
+              : null,
+            typeof rec.guildId === "string" && rec.guildId.trim() ? rec.guildId.trim() : null,
+            typeof rec.requesterName === "string" && rec.requesterName.trim()
+              ? rec.requesterName.trim()
+              : null,
+            typeof rec.requesterAvatar === "string" ? rec.requesterAvatar : null
+          );
+          imported.playHistory += 1;
+        }
+      }
+    });
+
+    tx();
+    this.guildSettingsCache.clear();
+    this.userPreferencesCache.clear();
+
+    return {
+      mode,
+      imported,
+      ...(prefill ? { prefill } : {}),
+    };
   }
 
   close(): void {

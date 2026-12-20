@@ -1,28 +1,44 @@
-name: Release Desktop & GitHub Release
+name: Build & Release Desktop App
 
 on:
   workflow_dispatch:
     inputs:
+      targets:
+        description: "Desktop target(s) to build"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - windows
+          - macos
+          - linux
+          - windows_x86-64
+          - mac_arm64
+          - linux_x86-64
       publish_release:
         description: "Create or update GitHub Release"
         required: false
-        default: true
+        default: false
         type: boolean
   push:
     branches:
       - main
     paths:
-      - "package.json"
-      - "CHANGELOG.md"
+      - "desktop/**"
+      - "windows/**"
+      - "scripts/build-portable.ts"
+      - "scripts/build-windows-portable.ts"
+      - ".github/workflows/desktop-build.yml"
     tags:
       - "v*.*.*"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: "release-${{ github.ref }}"
-  cancel-in-progress: false
+  group: "desktop-${{ github.ref }}"
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   prepare:
@@ -31,6 +47,7 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
       should_release: ${{ steps.meta.outputs.should_release }}
+      matrix: ${{ steps.meta.outputs.matrix }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -51,36 +68,108 @@ jobs:
       - name: Run typecheck, tests & web build
         run: bun run verify
 
-      - name: Determine release metadata
+      - name: Determine build matrix and release metadata
         id: meta
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          INPUT_TARGETS: ${{ inputs.targets }}
+          INPUT_PUBLISH_RELEASE: ${{ inputs.publish_release }}
         run: |
-          VERSION=$(node -p "require('./package.json').version")
-          TAG="v$VERSION"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          bun -e '
+            import { appendFileSync, readFileSync } from "node:fs";
 
-          SHOULD_RELEASE="false"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            if [ "${{ inputs.publish_release }}" = "true" ]; then
-              SHOULD_RELEASE="true"
-            fi
-          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            SHOULD_RELEASE="true"
-          else
-            if ! gh release view "$TAG" >/dev/null 2>&1; then
-              SHOULD_RELEASE="true"
-            fi
-          fi
-          echo "should_release=$SHOULD_RELEASE" >> "$GITHUB_OUTPUT"
+            const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+            const version = String(pkg.version);
+            const tag = `v${version}`;
+
+            const allTargets = [
+              {
+                target: "windows_x86-64",
+                os: "windows-latest",
+                rust_target: "x86_64-pc-windows-msvc",
+                bin: "desktop/src-tauri/target/x86_64-pc-windows-msvc/release/Cadence.exe",
+              },
+              {
+                target: "windows_arm64",
+                os: "windows-11-arm",
+                rust_target: "aarch64-pc-windows-msvc",
+                bin: "desktop/src-tauri/target/aarch64-pc-windows-msvc/release/Cadence.exe",
+              },
+              {
+                target: "mac_x86-64",
+                os: "macos-15-intel",
+                rust_target: "x86_64-apple-darwin",
+                bin: "desktop/src-tauri/target/x86_64-apple-darwin/release/Cadence",
+              },
+              {
+                target: "mac_arm64",
+                os: "macos-latest",
+                rust_target: "aarch64-apple-darwin",
+                bin: "desktop/src-tauri/target/aarch64-apple-darwin/release/Cadence",
+              },
+              {
+                target: "linux_x86-64",
+                os: "ubuntu-24.04",
+                rust_target: "x86_64-unknown-linux-gnu",
+                bin: "desktop/src-tauri/target/x86_64-unknown-linux-gnu/release/Cadence",
+              },
+              {
+                target: "linux_arm64",
+                os: "ubuntu-24.04-arm",
+                rust_target: "aarch64-unknown-linux-gnu",
+                bin: "desktop/src-tauri/target/aarch64-unknown-linux-gnu/release/Cadence",
+              },
+            ];
+
+            const eventName = process.env.EVENT_NAME || "";
+            const ref = process.env.REF || "";
+            const inputTargets = process.env.INPUT_TARGETS || "all";
+            const inputPublishRelease = process.env.INPUT_PUBLISH_RELEASE === "true";
+
+            let selected = allTargets;
+            let shouldRelease = false;
+
+            if (ref.startsWith("refs/tags/v")) {
+              selected = allTargets;
+              shouldRelease = true;
+            } else if (eventName === "workflow_dispatch") {
+              if (inputTargets === "windows") {
+                selected = allTargets.filter((t) => t.target.startsWith("windows_"));
+              } else if (inputTargets === "macos") {
+                selected = allTargets.filter((t) => t.target.startsWith("mac_"));
+              } else if (inputTargets === "linux") {
+                selected = allTargets.filter((t) => t.target.startsWith("linux_"));
+              } else if (inputTargets !== "all") {
+                selected = allTargets.filter((t) => t.target === inputTargets);
+              }
+              if (selected.length === 0) {
+                throw new Error(`Unknown target selection: ${inputTargets}`);
+              }
+              shouldRelease = inputPublishRelease;
+            } else {
+              selected = allTargets.filter((t) =>
+                t.target === "windows_x86-64" || t.target === "linux_x86-64"
+              );
+              shouldRelease = false;
+            }
+
+            const matrixJson = JSON.stringify({ include: selected });
+            const out = process.env.GITHUB_OUTPUT;
+            if (out) {
+              appendFileSync(out, `version=${version}\n`);
+              appendFileSync(out, `tag=${tag}\n`);
+              appendFileSync(out, `should_release=${shouldRelease}\n`);
+              appendFileSync(out, `matrix=${matrixJson}\n`);
+            }
+            console.log(`version=${version} tag=${tag} should_release=${shouldRelease}`);
+            console.log(`targets=${selected.map((t) => t.target).join(",")}`);
+          '
 
       - name: Prepare Lavalink portable cache
-        if: steps.meta.outputs.should_release == 'true'
         run: bun run scripts/build-portable.ts --lavalink-cache-only --skip-web-build
 
       - name: Upload built web dashboard
-        if: steps.meta.outputs.should_release == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: web-dist
@@ -89,7 +178,6 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Lavalink portable cache
-        if: steps.meta.outputs.should_release == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: lavalink-cache
@@ -99,35 +187,9 @@ jobs:
 
   build-portable:
     needs: prepare
-    if: needs.prepare.outputs.should_release == 'true'
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - target: windows_x86-64
-            os: windows-latest
-            rust_target: x86_64-pc-windows-msvc
-            bin: desktop/src-tauri/target/x86_64-pc-windows-msvc/release/Cadence.exe
-          - target: windows_arm64
-            os: windows-11-arm
-            rust_target: aarch64-pc-windows-msvc
-            bin: desktop/src-tauri/target/aarch64-pc-windows-msvc/release/Cadence.exe
-          - target: mac_x86-64
-            os: macos-15-intel
-            rust_target: x86_64-apple-darwin
-            bin: desktop/src-tauri/target/x86_64-apple-darwin/release/Cadence
-          - target: mac_arm64
-            os: macos-latest
-            rust_target: aarch64-apple-darwin
-            bin: desktop/src-tauri/target/aarch64-apple-darwin/release/Cadence
-          - target: linux_x86-64
-            os: ubuntu-24.04
-            rust_target: x86_64-unknown-linux-gnu
-            bin: desktop/src-tauri/target/x86_64-unknown-linux-gnu/release/Cadence
-          - target: linux_arm64
-            os: ubuntu-24.04-arm
-            rust_target: aarch64-unknown-linux-gnu
-            bin: desktop/src-tauri/target/aarch64-unknown-linux-gnu/release/Cadence
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
@@ -189,6 +251,8 @@ jobs:
   publish-release:
     needs: [prepare, build-portable]
     if: needs.prepare.outputs.should_release == 'true'
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -216,8 +280,8 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
         run: |
-          TAG="${{ needs.prepare.outputs.tag }}"
           TITLE="Cadence $TAG"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --title "$TITLE" --notes-file release-notes.md

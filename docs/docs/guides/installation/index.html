@@ -329,6 +329,12 @@ bun run dev:web</code></pre>
           <li>When exposing Cadence under a custom domain (e.g. <code>https://music.example.com</code>), update the domain directly in <strong>Settings -&gt; System -&gt; Public Domain &amp; Dashboard URL</strong> or set <code>DASHBOARD_URL</code> in <code>.env</code> so OAuth2 redirects, secure session cookies, and Discord controller links match.</li>
         </ul>
 
+        <h2 id="backup-and-ci">Backup Migration &amp; CI Workflows</h2>
+        <ul>
+          <li><strong>Full Install Backup &amp; Migration:</strong> Moving between Docker hosts, VPS providers, or portable installs? Owners can export a full JSON backup bundle from <strong>Settings -&gt; System</strong> (<code>GET /api/system/export</code>) with optional play history and Bot Owner-only credential export, then import it in <strong>merge</strong> or <strong>replace</strong> mode (<code>POST /api/system/import</code>, strictly preserving active login <code>sessions</code>) or right inside Step 1 of the First-Launch Setup Wizard (<code>POST /api/setup/import</code>).</li>
+          <li><strong>Decoupled CI Workflows:</strong> Docker image builds (<code>.github/workflows/docker-publish.yml</code>) run with path-based <code>detect-changes</code> so unchanged images are skipped automatically on pushes, while cross-platform desktop builds and GitHub Releases run separately in <code>.github/workflows/desktop-build.yml</code>.</li>
+        </ul>
+
         <div class="pager">
           <a class="pager-link prev" href="../getting-started/">
             <span class="pager-label">Previous page</span>

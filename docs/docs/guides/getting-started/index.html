@@ -119,8 +119,8 @@ docker compose up -d</code></pre>
         <h2 id="wizard-walkthrough">First-Step Setup Walkthrough</h2>
         <p>Follow these visual steps on your first launch to verify services, connect your Discord application, and pick your default search platform:</p>
 
-        <h3 id="wizard-step-1">Step 1: Welcome &amp; 3-Card System Check</h3>
-        <p>Cadence checks SQLite storage, Lavalink audio connectivity (showing exact host and port such as <code>Offline (localhost:2333)</code> cleanly without truncation until Lavalink is reachable), and runtime version (<code>v0.4.0</code>). On public servers you can protect this wizard with an optional <code>SETUP_TOKEN</code>.</p>
+        <h3 id="wizard-step-1">Step 1: Welcome, 3-Card System Check &amp; Backup Migration</h3>
+        <p>Cadence checks SQLite storage, Lavalink audio connectivity (showing exact host and port such as <code>Offline (localhost:2333)</code> cleanly without truncation until Lavalink is reachable), and runtime version. If you are moving from an older server or portable install, use the <strong>Import Backup</strong> option right in Step 1 (<code>POST /api/setup/import</code>) to restore guild settings, playlists, pins, preferences, history, and optional credentials as prefilled fields before completing setup. On public servers you can protect this wizard with an optional <code>SETUP_TOKEN</code>.</p>
         <figure class="doc-figure">
           <img
             src="../../../assets/images/setup-step-1.png"
@@ -157,6 +157,10 @@ docker compose up -d</code></pre>
 
         <h3 id="wizard-step-4">Step 4: Launch &amp; Invite</h3>
         <p>Save your configuration to bring the bot online immediately, sync all 53 global slash commands, and generate an invite link that includes <code>SetVoiceChannelStatus</code> permissions so Voice Channel Status updates work right away.</p>
+        <div class="callout info">
+          <div class="callout-title">Reorganized Settings &amp; Portable JSON Export/Import</div>
+          After launching, open <strong>Settings</strong> to explore the reorganized layout (7 Server sections and 5 System sections), including the live <strong>Allowed Voice Channels</strong> picker, <code>playlistSort</code>, <code>monthlyWrappedDm</code>, server timezone, and Discord Activity / Multi-Bot badges. Personal and server preferences can be exported/imported as portable JSON files (with optional guild role/channel ID stripping) or reset to defaults anytime.
+        </div>
 
         <h2 id="next-steps">Next Steps</h2>
         <ol>

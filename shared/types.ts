@@ -299,6 +299,143 @@ export interface GuildSettingsDTO {
   ttsAnnouncements: boolean;
   roles?: { id: string; name: string }[];
   textChannels?: { id: string; name: string }[];
+  voiceChannels?: { id: string; name: string }[];
+}
+
+export interface BackupGuildSettingsRecord
+  extends Omit<GuildSettingsDTO, "roles" | "textChannels" | "voiceChannels"> {
+  timezoneExplicit?: boolean;
+  lastWrappedMonth?: string | null;
+}
+
+export interface BackupPlaylistRecord {
+  id: string;
+  userId: string;
+  name: string;
+  tracks: TrackDTO[];
+  sourceUrl?: string | null;
+  lastSyncedAt?: number | null;
+  lastPlayedAt?: number | null;
+  isLiked?: boolean;
+  isPinned?: boolean;
+  sortOrder?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface BackupGuildPlaylistRecord {
+  id: string;
+  guildId: string;
+  name: string;
+  tracks: TrackDTO[];
+  createdById: string;
+  createdByName: string;
+  createdByAvatar?: string | null;
+  lastPlayedAt?: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface BackupPinnedTrackRecord {
+  userId: string;
+  trackId: string;
+  track: TrackDTO;
+  pinnedAt: number;
+  sortOrder?: number;
+}
+
+export interface BackupUserPreferencesRecord {
+  userId: string;
+  playlistSort?: PlaylistSortMode;
+  preferences: Partial<UserPreferencesDTO>;
+  lastWrappedDmMonth?: string | null;
+  updatedAt?: number;
+}
+
+export interface BackupHistoryRecord {
+  id?: number;
+  userId: string;
+  track: TrackDTO;
+  playedAt: number;
+  playlistName?: string | null;
+  guildId?: string | null;
+  requesterName?: string | null;
+  requesterAvatar?: string | null;
+}
+
+export interface BackupAppConfigRecord {
+  dashboardUrl?: string;
+  botPrefix?: string;
+  defaultSearchSource?: SearchSource;
+  trackStuckTimeoutMs?: number;
+  trackStuckTimeoutCustom?: boolean;
+  systemTimezone?: string;
+  ownerOnlyInvites?: boolean;
+  ownerUserId?: string | null;
+  setupCompleted?: boolean;
+  updatedAt?: number;
+  discordToken?: string;
+  discordClientId?: string;
+  discordClientSecret?: string;
+}
+
+export interface CadenceBackupBundleDTO {
+  format: "cadence-backup";
+  schemaVersion: 1;
+  exportedAt: string;
+  appVersion: string;
+  includesCredentials: boolean;
+  includesHistory: boolean;
+  data: {
+    guildSettings?: BackupGuildSettingsRecord[];
+    playlists?: BackupPlaylistRecord[];
+    guildPlaylists?: BackupGuildPlaylistRecord[];
+    pinnedTracks?: BackupPinnedTrackRecord[];
+    userPreferences?: BackupUserPreferencesRecord[];
+    playHistory?: BackupHistoryRecord[];
+    appConfig?: BackupAppConfigRecord;
+  };
+}
+
+export interface CadenceSettingsExportDTO {
+  format: "cadence-settings";
+  schemaVersion: 1;
+  scope: "personal" | "server";
+  exportedAt: string;
+  appVersion: string;
+  guildName?: string;
+  preferences?: Partial<UserPreferencesDTO>;
+  guildSettings?: Partial<GuildSettingsDTO>;
+}
+
+export interface BackupImportSummaryDTO {
+  guildSettings: number;
+  playlists: number;
+  guildPlaylists: number;
+  pinnedTracks: number;
+  userPreferences: number;
+  playHistory: number;
+  hasAppConfig: boolean;
+  hasCredentials: boolean;
+}
+
+export interface BackupImportPrefillDTO {
+  dashboardUrl?: string;
+  botPrefix?: string;
+  defaultSearchSource?: SearchSource;
+  clientId?: string;
+  clientSecret?: string;
+  botToken?: string;
+  lavalinkHost?: string;
+  lavalinkPort?: number;
+  lavalinkPassword?: string;
+  lavalinkSecure?: boolean;
+}
+
+export interface BackupImportResultDTO {
+  mode: "merge" | "replace";
+  imported: BackupImportSummaryDTO;
+  prefill?: BackupImportPrefillDTO;
 }
 
 export interface QueueSnapshotDTO {
@@ -586,6 +723,7 @@ export type WsClientMessage =
       settings: Partial<Omit<GuildSettingsDTO, "guildId" | "roles">>;
       silent?: boolean;
     }
+  | { type: "resetSettings"; guildId: string }
   | { type: "getPlaylists" }
   | { type: "getCommunityPlaylists"; guildId: string }
   | { type: "createCommunityPlaylist"; guildId: string; name: string; tracks?: TrackDTO[] }

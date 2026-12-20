@@ -240,6 +240,7 @@ export class CadenceWsHub {
               ...settings,
               roles: this.bot.getGuildRoles(selectedGuildId),
               textChannels: this.bot.getGuildTextChannels(selectedGuildId),
+              voiceChannels: this.bot.getGuildVoiceChannels(selectedGuildId),
             },
           });
         }
@@ -401,6 +402,7 @@ export class CadenceWsHub {
             ...settings,
             roles: this.bot.getGuildRoles(guildId),
             textChannels: this.bot.getGuildTextChannels(guildId),
+            voiceChannels: this.bot.getGuildVoiceChannels(guildId),
           },
         });
       }
@@ -486,6 +488,7 @@ export class CadenceWsHub {
                 ...settings,
                 roles: this.bot.getGuildRoles(msg.guildId),
                 textChannels: this.bot.getGuildTextChannels(msg.guildId),
+                voiceChannels: this.bot.getGuildVoiceChannels(msg.guildId),
               },
             });
           }
@@ -926,6 +929,7 @@ export class CadenceWsHub {
               ...settings,
               roles: this.bot.getGuildRoles(msg.guildId),
               textChannels: this.bot.getGuildTextChannels(msg.guildId),
+              voiceChannels: this.bot.getGuildVoiceChannels(msg.guildId),
             },
           });
           return;
@@ -968,11 +972,35 @@ export class CadenceWsHub {
               ...updated,
               roles: this.bot.getGuildRoles(msg.guildId),
               textChannels: this.bot.getGuildTextChannels(msg.guildId),
+              voiceChannels: this.bot.getGuildVoiceChannels(msg.guildId),
             },
           });
           if (!msg.silent) {
             this.sendToast(ws, "success", "Server settings saved");
           }
+          this.broadcastGuild(msg.guildId);
+          return;
+        }
+
+        case "resetSettings": {
+          await this.ensureMemberInGuild(msg.guildId, user.id);
+          if (!this.bot.isGuildAdmin(msg.guildId, user.id)) {
+            throw new Error("Server settings require Admin role, Manage Server permission, or Owner access.");
+          }
+          const reset = this.db.resetGuildSettings(msg.guildId);
+          this.bot.music.onGuildSettingsUpdated(msg.guildId);
+          void this.bot.music.syncSponsorBlockForGuild(msg.guildId, true).catch(() => {});
+          this.bot.onLiveLyricsSettingChanged(msg.guildId, reset.liveLyricsInChat);
+          this.send(ws, {
+            type: "settings",
+            settings: {
+              ...reset,
+              roles: this.bot.getGuildRoles(msg.guildId),
+              textChannels: this.bot.getGuildTextChannels(msg.guildId),
+              voiceChannels: this.bot.getGuildVoiceChannels(msg.guildId),
+            },
+          });
+          this.sendToast(ws, "success", "Server settings reset to defaults");
           this.broadcastGuild(msg.guildId);
           return;
         }

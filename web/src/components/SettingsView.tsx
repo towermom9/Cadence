@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import {
+  AlertTriangle,
   Ban,
   BarChart3,
   Check,
@@ -11,7 +12,9 @@ import {
   Globe,
   Hash,
   Languages,
+  ListOrdered,
   Loader2,
+  Mail,
   MessageSquare,
   Mic2,
   Palette,
@@ -26,17 +29,29 @@ import {
   SkipForward,
   Sparkles,
   Terminal,
+  Upload,
   Users,
   Volume2,
   X,
 } from "lucide-react";
+import {
+  buildPersonalSettingsExport,
+  buildServerSettingsExport,
+  summarizeBackupBundle,
+  validateBackupBundle,
+  validateSettingsExport,
+} from "@shared/backup";
 import { SUPPORTED_LOCALES } from "@shared/i18n";
 import { COMMON_TIMEZONES, getZonedDateTime, normalizeTimeZone } from "@shared/timezone";
 import type {
   AccessTier,
   AutoplayClickBehavior,
+  BackupImportResultDTO,
+  BackupImportSummaryDTO,
+  CadenceBackupBundleDTO,
   DebugLogEntryDTO,
   GuildSettingsDTO,
+  PlaylistSortMode,
   SearchSource,
   SponsorBlockSegment,
   SystemInfoDTO,
@@ -46,6 +61,7 @@ import { useI18n } from "../i18n";
 import { getActivityHeaders, resolveApiUrl } from "../utils/discordActivity";
 import {
   BACKGROUND_MODES,
+  DEFAULT_PREFERENCES,
   THEME_ACCENTS,
   getContrastRatio,
   normalizeHexColor,
@@ -73,6 +89,7 @@ interface Props {
     silent?: boolean,
     guildIdOverride?: string
   ) => void;
+  onResetSettings: (guildId?: string) => void;
 }
 
 const ACCESS_TIER_LABELS: Record<AccessTier, string> = {
@@ -96,6 +113,39 @@ const SPONSORBLOCK_SEGMENTS: { id: SponsorBlockSegment; label: string }[] = [
 ];
 
 const DEFAULT_VOICE_STATUS_TEMPLATE = "🎵 {title} - {artist}";
+
+const PLAYLIST_SORT_OPTIONS: PlaylistSortMode[] = [
+  "recent_activity",
+  "recently_saved",
+  "recently_played",
+  "recent_sync",
+  "manual",
+  "alphabetical",
+];
+
+function getTimezoneOptions(currentTz: string) {
+  return COMMON_TIMEZONES.some((z) => z.id === currentTz)
+    ? COMMON_TIMEZONES
+    : [{ id: currentTz, label: currentTz }, ...COMMON_TIMEZONES];
+}
+
+function downloadJsonFile(filename: string, payload: unknown): void {
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    type: "application/json;charset=utf-8",
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function getDateStamp(): string {
+  return new Date().toISOString().slice(0, 10);
+}
 
 type SettingsTab = "appearance" | "playback" | "accessibility" | "server" | "system";
 
@@ -239,6 +289,7 @@ export function SettingsView({
   onUpdatePreferences,
   onLoadSettings,
   onSaveSettings,
+  onResetSettings,
 }: Props) {
   const { t } = useI18n();
   const canAccessServerSettings = isBotOwner || isGuildOwner || canManage;
@@ -247,9 +298,33 @@ export function SettingsView({
     accessTier ??
     (isBotOwner ? "bot_owner" : isGuildOwner ? "server_owner" : canManage ? "admin" : "user");
   const [tab, setTab] = useState<SettingsTab>("appearance");
-  const [advancedColorsOpen, setAdvancedColorsOpen] = useState(() =>
-    Boolean(preferences.customAccentHex || preferences.customBgHex || preferences.customSurfaceHex)
+  const hasInitialCustomColors = Boolean(
+    preferences.customAccentHex || preferences.customBgHex || preferences.customSurfaceHex
   );
+  const [personalBackupStatus, setPersonalBackupStatus] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
+  const [confirmingPersonalReset, setConfirmingPersonalReset] = useState(false);
+  const [serverBackupIncludeIds, setServerBackupIncludeIds] = useState(false);
+  const [serverBackupStatus, setServerBackupStatus] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
+  const [confirmingServerReset, setConfirmingServerReset] = useState(false);
+  const [sysExportIncludeHistory, setSysExportIncludeHistory] = useState(true);
+  const [sysExportIncludeCredentials, setSysExportIncludeCredentials] = useState(false);
+  const [sysExporting, setSysExporting] = useState(false);
+  const [sysExportError, setSysExportError] = useState<string | null>(null);
+  const [sysImportBundle, setSysImportBundle] = useState<CadenceBackupBundleDTO | null>(null);
+  const [sysImportSummary, setSysImportSummary] = useState<BackupImportSummaryDTO | null>(null);
+  const [sysImportFileName, setSysImportFileName] = useState("");
+  const [sysImportMode, setSysImportMode] = useState<"merge" | "replace">("merge");
+  const [sysImportIncludeHistory, setSysImportIncludeHistory] = useState(true);
+  const [sysImportIncludeCredentials, setSysImportIncludeCredentials] = useState(false);
+  const [sysImporting, setSysImporting] = useState(false);
+  const [sysImportError, setSysImportError] = useState<string | null>(null);
+  const [sysImportResult, setSysImportResult] = useState<BackupImportResultDTO | null>(null);
   const [draftAccentHex, setDraftAccentHex] = useState<string | null>(() =>
     normalizeHexColor(preferences.customAccentHex)
   );
@@ -374,6 +449,7 @@ export function SettingsView({
   const [voteSkipPercent, setVoteSkipPercent] = useState(50);
   const [maxTracksPerUser, setMaxTracksPerUser] = useState(0);
   const [fairQueue, setFairQueue] = useState(false);
+  const [serverTimezone, setServerTimezone] = useState("UTC");
   const [systemTimezone, setSystemTimezone] = useState("UTC");
   const [timezoneSaving, setTimezoneSaving] = useState(false);
   const [timezoneStatus, setTimezoneStatus] = useState<{
@@ -692,6 +768,7 @@ export function SettingsView({
     setVoteSkipPercent(Math.max(10, Math.min(100, Math.round(settings.voteSkipPercent ?? 50))));
     setMaxTracksPerUser(Math.max(0, Math.min(100, Math.round(settings.maxTracksPerUser ?? 0))));
     setFairQueue(Boolean(settings.fairQueue));
+    setServerTimezone(normalizeTimeZone(settings.timezone, "UTC"));
     setMonthlyWrappedEnabled(Boolean(settings.monthlyWrappedEnabled));
     setMonthlyWrappedChannelId(settings.monthlyWrappedChannelId ?? "");
     setVoiceChannelStatusEnabled(Boolean(settings.voiceChannelStatusEnabled));
@@ -833,10 +910,283 @@ export function SettingsView({
     commitServerPatch({ allowedVoiceChannelIds: next });
   };
 
+  const scrollToSection = useCallback(
+    (id: string) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.scrollIntoView({
+        behavior: preferences.reducedMotion ? "auto" : "smooth",
+        block: "start",
+      });
+    },
+    [preferences.reducedMotion]
+  );
+
+  const handleExportPersonalSettings = useCallback(() => {
+    const payload = buildPersonalSettingsExport(preferences, __CADENCE_VERSION__);
+    downloadJsonFile(`cadence-personal-settings-${getDateStamp()}.json`, payload);
+    setPersonalBackupStatus({
+      type: "success",
+      message: "Personal settings exported as JSON.",
+    });
+  }, [preferences]);
+
+  const handleImportPersonalSettings = useCallback(
+    async (e: ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      setPersonalBackupStatus(null);
+      try {
+        const text = await file.text();
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          setPersonalBackupStatus({ type: "error", message: "Selected file is not valid JSON." });
+          return;
+        }
+        const validated = validateSettingsExport(parsed, "personal");
+        if (!validated.ok) {
+          setPersonalBackupStatus({ type: "error", message: validated.error });
+          return;
+        }
+        const prefsPatch = validated.data.preferences ?? {};
+        const keyCount = Object.keys(prefsPatch).length;
+        onUpdatePreferences(prefsPatch);
+        setPersonalBackupStatus({
+          type: "success",
+          message: `Imported ${keyCount} personal setting${keyCount === 1 ? "" : "s"}.`,
+        });
+      } catch {
+        setPersonalBackupStatus({ type: "error", message: "Failed to read settings file." });
+      }
+    },
+    [onUpdatePreferences]
+  );
+
+  const handleResetPersonalSettings = useCallback(() => {
+    isPickingColorRef.current = false;
+    if (colorCommitTimerRef.current) {
+      clearTimeout(colorCommitTimerRef.current);
+      colorCommitTimerRef.current = null;
+    }
+    setDraftAccentHex(null);
+    setDraftBgHex(null);
+    setDraftSurfaceHex(null);
+    colorDraftsRef.current = {
+      customAccentHex: null,
+      customBgHex: null,
+      customSurfaceHex: null,
+    };
+    previewCustomColors({
+      themeAccent: DEFAULT_PREFERENCES.themeAccent,
+      backgroundMode: DEFAULT_PREFERENCES.backgroundMode,
+      customAccentHex: null,
+      customBgHex: null,
+      customSurfaceHex: null,
+    });
+    onUpdatePreferences({ ...DEFAULT_PREFERENCES, monthlyWrappedDm: false });
+    setConfirmingPersonalReset(false);
+    setPersonalBackupStatus({
+      type: "success",
+      message: "Personal settings reset to defaults.",
+    });
+  }, [onUpdatePreferences]);
+
+  const handleExportServerSettings = useCallback(() => {
+    if (!settings) return;
+    const payload = buildServerSettingsExport(
+      settings,
+      guildName,
+      serverBackupIncludeIds,
+      __CADENCE_VERSION__
+    );
+    const safeGuild = guildName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 32);
+    const suffix = safeGuild ? `-${safeGuild}` : "";
+    downloadJsonFile(`cadence-server-settings${suffix}-${getDateStamp()}.json`, payload);
+    setServerBackupStatus({
+      type: "success",
+      message: serverBackupIncludeIds
+        ? "Server settings exported (including role and channel IDs)."
+        : "Portable server settings exported (role and channel IDs stripped).",
+    });
+  }, [guildName, serverBackupIncludeIds, settings]);
+
+  const handleImportServerSettings = useCallback(
+    async (e: ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file || !guildId) return;
+      setServerBackupStatus(null);
+      try {
+        const text = await file.text();
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          setServerBackupStatus({ type: "error", message: "Selected file is not valid JSON." });
+          return;
+        }
+        const validated = validateSettingsExport(parsed, "server");
+        if (!validated.ok) {
+          setServerBackupStatus({ type: "error", message: validated.error });
+          return;
+        }
+        const patch = (validated.data.guildSettings ?? {}) as Partial<
+          Omit<GuildSettingsDTO, "guildId" | "roles">
+        >;
+        const keyCount = Object.keys(patch).length;
+        commitServerPatch(patch);
+        setServerBackupStatus({
+          type: "success",
+          message: `Imported ${keyCount} server setting${keyCount === 1 ? "" : "s"}.`,
+        });
+      } catch {
+        setServerBackupStatus({ type: "error", message: "Failed to read settings file." });
+      }
+    },
+    [commitServerPatch, guildId]
+  );
+
+  const handleResetServerSettingsConfirmed = useCallback(() => {
+    if (!guildId) return;
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    pendingPatchRef.current = null;
+    onResetSettings(guildId);
+    setConfirmingServerReset(false);
+    setServerBackupStatus({
+      type: "success",
+      message: "Server settings reset to factory defaults.",
+    });
+  }, [guildId, onResetSettings]);
+
+  const handleExportFullBackup = useCallback(async () => {
+    setSysExportError(null);
+    setSysExporting(true);
+    try {
+      const includeCreds = isBotOwner && sysExportIncludeCredentials;
+      const url = resolveApiUrl(
+        `/api/system/export?includeHistory=${sysExportIncludeHistory ? "1" : "0"}&includeCredentials=${includeCreds ? "1" : "0"}&download=1`
+      );
+      const res = await fetch(url, { headers: getActivityHeaders() });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = `cadence-backup-${getDateStamp()}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+    } catch (error) {
+      setSysExportError(error instanceof Error ? error.message : "Failed to export backup.");
+    } finally {
+      setSysExporting(false);
+    }
+  }, [isBotOwner, sysExportIncludeCredentials, sysExportIncludeHistory]);
+
+  const handleSelectSystemBackupFile = useCallback(async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setSysImportError(null);
+    setSysImportResult(null);
+    setSysImportBundle(null);
+    setSysImportSummary(null);
+    setSysImportFileName(file.name);
+    setSysImportIncludeCredentials(false);
+    setSysImportIncludeHistory(true);
+    setSysImportMode("merge");
+    try {
+      const text = await file.text();
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        setSysImportError("Selected file is not valid JSON.");
+        return;
+      }
+      const validated = validateBackupBundle(parsed);
+      if (!validated.ok) {
+        setSysImportError(validated.error);
+        return;
+      }
+      const summary = summarizeBackupBundle(validated.bundle);
+      setSysImportBundle(validated.bundle);
+      setSysImportSummary(summary);
+      setSysImportIncludeHistory(summary.playHistory > 0);
+      setSysImportIncludeCredentials(false);
+    } catch {
+      setSysImportError("Failed to read backup file.");
+    }
+  }, []);
+
+  const handleImportFullBackup = useCallback(async () => {
+    if (!sysImportBundle || !sysImportSummary) return;
+    setSysImportError(null);
+    setSysImportResult(null);
+    setSysImporting(true);
+    const shouldIncludeHistory = sysImportIncludeHistory && sysImportSummary.playHistory > 0;
+    const shouldIncludeCreds =
+      isBotOwner && sysImportIncludeCredentials && sysImportSummary.hasCredentials;
+    try {
+      const res = await fetch(resolveApiUrl("/api/system/import"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...getActivityHeaders() },
+        body: JSON.stringify({
+          bundle: sysImportBundle,
+          mode: sysImportMode,
+          includeHistory: shouldIncludeHistory,
+          includeCredentials: shouldIncludeCreds,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as BackupImportResultDTO & {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      setSysImportResult({
+        mode: data.mode,
+        imported: data.imported,
+        prefill: data.prefill,
+      });
+      if (guildId) {
+        onLoadSettings(guildId);
+      }
+      void loadSystemLogs();
+    } catch (error) {
+      setSysImportError(error instanceof Error ? error.message : "Failed to import backup.");
+    } finally {
+      setSysImporting(false);
+    }
+  }, [
+    guildId,
+    isBotOwner,
+    loadSystemLogs,
+    onLoadSettings,
+    sysImportBundle,
+    sysImportIncludeCredentials,
+    sysImportIncludeHistory,
+    sysImportMode,
+    sysImportSummary,
+  ]);
+
   const availableTextChannels = settings?.textChannels ?? [];
-  const availableVoiceChannels =
-    (settings as (GuildSettingsDTO & { voiceChannels?: { id: string; name: string }[] }) | null)
-      ?.voiceChannels ?? [];
+  const availableVoiceChannels = settings?.voiceChannels ?? [];
   const extraTextChannelIds = allowedTextChannelIds.filter(
     (id) => !availableTextChannels.some((ch) => ch.id === id)
   );
@@ -910,29 +1260,7 @@ export function SettingsView({
       {/* APPEARANCE TAB */}
       {tab === "appearance" && (
         <div className="space-y-6">
-          {/* Ambience Mode */}
-          <section className="rounded-2xl border border-white/10 bg-[#121212] p-5">
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex items-start gap-3">
-                <div className="mt-0.5 rounded-lg bg-white/[0.08] p-2 text-zinc-200">
-                  <Sparkles className="h-4 w-4" />
-                </div>
-                <div>
-                  <h2 className="text-base font-semibold text-white">Ambience Mode</h2>
-                  <p className="mt-0.5 text-xs text-zinc-400">
-                    Subtle theme and album-art radial glow behind the top header and Now Playing deck.
-                  </p>
-                </div>
-              </div>
-              <ThemeSwitch
-                checked={preferences.ambienceMode}
-                onChange={(val) => onUpdatePreferences({ ambienceMode: val })}
-                label="Toggle Ambience Mode"
-              />
-            </div>
-          </section>
-
-          {/* Live Brand & Theme Accent Picker */}
+          {/* 1. Live Brand & Theme Accent Picker */}
           <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/8 pb-4">
               <div>
@@ -980,7 +1308,7 @@ export function SettingsView({
             </div>
           </section>
 
-          {/* Background Style + Advanced Custom Colors */}
+          {/* 2. Background Surface */}
           <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5">
             <div>
               <h2 className="text-base font-semibold text-white">Background Surface</h2>
@@ -1024,29 +1352,42 @@ export function SettingsView({
             </div>
           </section>
 
-          {/* Advanced · Custom Colors */}
+          {/* 3. Ambience Mode */}
           <section className="rounded-2xl border border-white/10 bg-[#121212] p-5">
-            <button
-              type="button"
-              onClick={() => setAdvancedColorsOpen((o) => !o)}
-              aria-expanded={advancedColorsOpen}
-              className="flex w-full items-center justify-between gap-4 text-left"
-            >
-              <div>
-                <h2 className="text-base font-semibold text-white">
-                  {t("appearance.customColors.title")}
-                </h2>
-                <p className="mt-0.5 text-xs text-zinc-400">{t("appearance.customColors.desc")}</p>
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="mt-0.5 rounded-lg bg-white/[0.08] p-2 text-zinc-200">
+                  <Sparkles className="h-4 w-4" />
+                </div>
+                <div>
+                  <h2 className="text-base font-semibold text-white">Ambience Mode</h2>
+                  <p className="mt-0.5 text-xs text-zinc-400">
+                    Subtle theme and album-art radial glow behind the top header and Now Playing deck.
+                  </p>
+                </div>
               </div>
-              <ChevronDown
-                className={`h-4 w-4 shrink-0 text-zinc-400 transition-transform ${
-                  advancedColorsOpen ? "rotate-180" : ""
-                }`}
+              <ThemeSwitch
+                checked={preferences.ambienceMode}
+                onChange={(val) => onUpdatePreferences({ ambienceMode: val })}
+                label="Toggle Ambience Mode"
               />
-            </button>
+            </div>
+          </section>
 
-            {advancedColorsOpen && (
-              <div className="mt-4 space-y-4 border-t border-white/10 pt-4">
+          {/* 4. Advanced - Custom Colors (collapsible) */}
+          <section className="rounded-2xl border border-white/10 bg-[#121212]">
+            <details open={hasInitialCustomColors || undefined} className="group">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-4 rounded-2xl p-5 text-left marker:content-none hover:bg-white/[0.02]">
+                <div>
+                  <h2 className="text-base font-semibold text-white">
+                    {t("appearance.customColors.title")}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-zinc-400">{t("appearance.customColors.desc")}</p>
+                </div>
+                <ChevronDown className="h-4 w-4 shrink-0 text-zinc-400 transition-transform group-open:rotate-180" />
+              </summary>
+
+              <div className="space-y-4 border-t border-white/10 px-5 pb-5 pt-4">
                 <div className="grid gap-3 sm:grid-cols-3">
                   {(
                     [
@@ -1160,10 +1501,10 @@ export function SettingsView({
                   </button>
                 </div>
               </div>
-            )}
+            </details>
           </section>
 
-          {/* Language */}
+          {/* 5. Language */}
           <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-start gap-3">
@@ -1203,106 +1544,85 @@ export function SettingsView({
               })}
             </div>
           </section>
+
+          {/* 6. Personal Settings Export, Import & Reset */}
+          <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5">
+            <div>
+              <h2 className="text-base font-semibold text-white">{t("playback.backup.title")}</h2>
+              <p className="mt-0.5 text-xs text-zinc-400">{t("playback.backup.desc")}</p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleExportPersonalSettings}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] px-3.5 py-2 text-xs font-medium text-white transition hover:bg-white/12"
+              >
+                <Download className="h-3.5 w-3.5" />
+                {t("playback.export.button")}
+              </button>
+
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] px-3.5 py-2 text-xs font-medium text-white transition hover:bg-white/12">
+                <Upload className="h-3.5 w-3.5" />
+                <span>{t("playback.import.button")}</span>
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={(e) => void handleImportPersonalSettings(e)}
+                  className="sr-only"
+                />
+              </label>
+
+              {!confirmingPersonalReset ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmingPersonalReset(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  {t("playback.reset.button")}
+                </button>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-100">
+                  <span>{t("playback.reset.confirm")}</span>
+                  <button
+                    type="button"
+                    onClick={handleResetPersonalSettings}
+                    className="rounded-lg bg-rose-500 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-rose-600"
+                  >
+                    {t("playback.reset.button")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingPersonalReset(false)}
+                    className="rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1 text-xs font-medium text-zinc-200 transition hover:bg-white/12"
+                  >
+                    {t("common.cancel")}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {personalBackupStatus && (
+              <div
+                role="status"
+                className={`rounded-xl border px-3.5 py-2 text-xs ${
+                  personalBackupStatus.type === "success"
+                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+                    : "border-rose-500/30 bg-rose-500/10 text-rose-200"
+                }`}
+              >
+                {personalBackupStatus.message}
+              </div>
+            )}
+          </section>
         </div>
       )}
 
       {/* PLAYBACK TAB */}
       {tab === "playback" && (
         <div className="space-y-6">
-          <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5">
-            <div>
-              <h2 className="text-base font-semibold text-white">Autoplay Song Click Behavior</h2>
-              <p className="mt-0.5 text-xs text-zinc-400">
-                Choose what happens when you click a suggested song inside the Autoplay queue list.
-              </p>
-            </div>
-
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              {AUTOPLAY_CLICK_OPTIONS.map((opt) => {
-                const selected = preferences.autoplayClickBehavior === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => onUpdatePreferences({ autoplayClickBehavior: opt.id })}
-                    className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition ${
-                      selected
-                        ? "border-white bg-white/10"
-                        : "border-white/10 bg-[#0b0b0b] hover:border-white/25 hover:bg-white/[0.05]"
-                    }`}
-                  >
-                    <span
-                      style={
-                        selected
-                          ? {
-                              borderColor: "var(--cadence-accent)",
-                              backgroundColor: "var(--cadence-accent)",
-                            }
-                          : undefined
-                      }
-                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
-                        selected ? "" : "border-zinc-500"
-                      }`}
-                    >
-                      {selected && (
-                        <span
-                          style={{ backgroundColor: "var(--cadence-accent-fg)" }}
-                          className="h-1.5 w-1.5 rounded-full"
-                        />
-                      )}
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-white">{opt.title}</p>
-                      <p className="mt-0.5 text-xs text-zinc-400">{opt.description}</p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5">
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <h2 className="text-base font-semibold text-white">
-                  Now Playing Thumbnail ±{preferences.artworkSeekSeconds}s Seek Overlay
-                </h2>
-                <p className="mt-0.5 text-xs text-zinc-400">
-                  Show rewind {preferences.artworkSeekSeconds}s and forward{" "}
-                  {preferences.artworkSeekSeconds}s buttons beside play/pause when hovering the Now Playing cover.
-                </p>
-              </div>
-              <ThemeSwitch
-                checked={preferences.artworkSeekButtons}
-                onChange={(val) => onUpdatePreferences({ artworkSeekButtons: val })}
-                label="Toggle Artwork Seek Buttons"
-              />
-            </div>
-
-            <div
-              className={`space-y-2 rounded-xl border border-white/8 bg-[#0b0b0b] p-4 transition-opacity ${
-                preferences.artworkSeekButtons ? "opacity-100" : "opacity-45"
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-white">Seek Jump Interval</span>
-                <span className="rounded-md bg-white/10 px-2 py-0.5 text-xs font-semibold tabular-nums text-white">
-                  {preferences.artworkSeekSeconds}s
-                </span>
-              </div>
-              <NumericSlider
-                value={preferences.artworkSeekSeconds}
-                min={5}
-                max={30}
-                step={5}
-                suffix="s"
-                disabled={!preferences.artworkSeekButtons}
-                ariaLabel="Seek jump interval seconds"
-                onChange={(next) => onUpdatePreferences({ artworkSeekSeconds: next })}
-              />
-            </div>
-          </section>
-
+          {/* 1. Default Search Provider */}
           <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5">
             <div>
               <h2 className="text-base font-semibold text-white">Default Search Provider (Personal)</h2>
@@ -1355,6 +1675,103 @@ export function SettingsView({
             </div>
           </section>
 
+          {/* 2. Autoplay Song Click Behavior */}
+          <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5">
+            <div>
+              <h2 className="text-base font-semibold text-white">Autoplay Song Click Behavior</h2>
+              <p className="mt-0.5 text-xs text-zinc-400">
+                Choose what happens when you click a suggested song inside the Autoplay queue list.
+              </p>
+            </div>
+
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {AUTOPLAY_CLICK_OPTIONS.map((opt) => {
+                const selected = preferences.autoplayClickBehavior === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdatePreferences({ autoplayClickBehavior: opt.id })}
+                    className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition ${
+                      selected
+                        ? "border-white bg-white/10"
+                        : "border-white/10 bg-[#0b0b0b] hover:border-white/25 hover:bg-white/[0.05]"
+                    }`}
+                  >
+                    <span
+                      style={
+                        selected
+                          ? {
+                              borderColor: "var(--cadence-accent)",
+                              backgroundColor: "var(--cadence-accent)",
+                            }
+                          : undefined
+                      }
+                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                        selected ? "" : "border-zinc-500"
+                      }`}
+                    >
+                      {selected && (
+                        <span
+                          style={{ backgroundColor: "var(--cadence-accent-fg)" }}
+                          className="h-1.5 w-1.5 rounded-full"
+                        />
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-white">{opt.title}</p>
+                      <p className="mt-0.5 text-xs text-zinc-400">{opt.description}</p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* 3. Thumbnail Seek Overlay */}
+          <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <h2 className="text-base font-semibold text-white">
+                  Now Playing Thumbnail ±{preferences.artworkSeekSeconds}s Seek Overlay
+                </h2>
+                <p className="mt-0.5 text-xs text-zinc-400">
+                  Show rewind {preferences.artworkSeekSeconds}s and forward{" "}
+                  {preferences.artworkSeekSeconds}s buttons beside play/pause when hovering the Now Playing cover.
+                </p>
+              </div>
+              <ThemeSwitch
+                checked={preferences.artworkSeekButtons}
+                onChange={(val) => onUpdatePreferences({ artworkSeekButtons: val })}
+                label="Toggle Artwork Seek Buttons"
+              />
+            </div>
+
+            <div
+              className={`space-y-2 rounded-xl border border-white/8 bg-[#0b0b0b] p-4 transition-opacity ${
+                preferences.artworkSeekButtons ? "opacity-100" : "opacity-45"
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-medium text-white">Seek Jump Interval</span>
+                <span className="rounded-md bg-white/10 px-2 py-0.5 text-xs font-semibold tabular-nums text-white">
+                  {preferences.artworkSeekSeconds}s
+                </span>
+              </div>
+              <NumericSlider
+                value={preferences.artworkSeekSeconds}
+                min={5}
+                max={30}
+                step={5}
+                suffix="s"
+                disabled={!preferences.artworkSeekButtons}
+                ariaLabel="Seek jump interval seconds"
+                onChange={(next) => onUpdatePreferences({ artworkSeekSeconds: next })}
+              />
+            </div>
+          </section>
+
+          {/* 4. Lyrics Auto-Scroll */}
           <section className="rounded-2xl border border-white/10 bg-[#121212] p-5">
             <div className="flex items-center justify-between gap-4">
               <div>
@@ -1370,10 +1787,72 @@ export function SettingsView({
               />
             </div>
           </section>
+
+          {/* 5. Default Playlist Sort Order */}
+          <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5">
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 rounded-lg bg-white/[0.08] p-2 text-zinc-200">
+                <ListOrdered className="h-4 w-4" />
+              </div>
+              <div>
+                <h2 className="text-base font-semibold text-white">
+                  {t("playback.playlistSort.title")}
+                </h2>
+                <p className="mt-0.5 text-xs text-zinc-400">{t("playback.playlistSort.desc")}</p>
+              </div>
+            </div>
+
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {PLAYLIST_SORT_OPTIONS.map((mode) => {
+                const selected = preferences.playlistSort === mode;
+                const label = t(`playback.playlistSort.${mode}` as const);
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => onUpdatePreferences({ playlistSort: mode })}
+                    className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-left text-sm transition ${
+                      selected
+                        ? "border-white bg-white/10 font-medium text-white"
+                        : "border-white/10 bg-[#0b0b0b] text-zinc-300 hover:border-white/25 hover:bg-white/[0.05]"
+                    }`}
+                  >
+                    <span className="truncate">{label}</span>
+                    {selected && <Check className="h-4 w-4 shrink-0 text-white" />}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* 6. Monthly Personal Wrapped DM */}
+          <section className="rounded-2xl border border-white/10 bg-[#121212] p-5">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="mt-0.5 rounded-lg bg-white/[0.08] p-2 text-zinc-200">
+                  <Mail className="h-4 w-4" />
+                </div>
+                <div>
+                  <h2 className="text-base font-semibold text-white">
+                    {t("playback.monthlyWrappedDm.title")}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-zinc-400">
+                    {t("playback.monthlyWrappedDm.desc")}
+                  </p>
+                </div>
+              </div>
+              <ThemeSwitch
+                checked={Boolean(preferences.monthlyWrappedDm)}
+                onChange={(val) => onUpdatePreferences({ monthlyWrappedDm: val })}
+                label={t("playback.monthlyWrappedDm.title")}
+              />
+            </div>
+          </section>
         </div>
       )}
 
-      {/* SERVER TAB */}
+      {/* ACCESSIBILITY TAB */}
       {tab === "accessibility" && (
         <div className="space-y-6">
           <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5">
@@ -1522,177 +2001,234 @@ export function SettingsView({
               Select a Discord server from the top right first.
             </div>
           ) : (
-            <div className="space-y-6 rounded-2xl border border-white/10 bg-[#121212] p-6">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/8 pb-4">
-                <div>
-                  <h2 className="text-base font-semibold text-white">{guildName}</h2>
-                  <p className="mt-0.5 text-xs text-zinc-400">
-                    Applied immediately across Discord slash/text commands and all web listeners.
-                  </p>
-                </div>
-                <span
-                  aria-live="polite"
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition ${
-                    saveStatus === "saving"
-                      ? "border-white/15 bg-white/[0.06] text-zinc-300"
-                      : saveStatus === "saved"
-                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                        : "border-white/10 bg-white/[0.04] text-zinc-400"
-                  }`}
-                >
-                  {saveStatus === "saving" ? (
-                    <>
-                      <Loader2 className="h-3 w-3 animate-spin" />
-                      Saving...
-                    </>
-                  ) : saveStatus === "saved" ? (
-                    <>
-                      <Check className="h-3 w-3" />
-                      Auto-saved
-                    </>
-                  ) : (
-                    <>
-                      <Check className="h-3 w-3 opacity-60" />
-                      Changes auto-save
-                    </>
-                  )}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/8 bg-[#0b0b0b] px-4 py-3">
-                <div className="min-w-0">
-                  <label
-                    htmlFor="server-command-prefix"
-                    className="block text-sm font-medium text-white"
+            <div className="space-y-6">
+              {/* Server Header & Auto-Save Status */}
+              <div className="space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-semibold text-white">{guildName}</h2>
+                    <p className="mt-0.5 text-xs text-zinc-400">
+                      Applied immediately across Discord slash/text commands and all web listeners.
+                    </p>
+                  </div>
+                  <span
+                    aria-live="polite"
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition ${
+                      saveStatus === "saving"
+                        ? "border-white/15 bg-white/[0.06] text-zinc-300"
+                        : saveStatus === "saved"
+                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                          : "border-white/10 bg-white/[0.04] text-zinc-400"
+                    }`}
                   >
-                    Text Command Prefix
-                  </label>
-                  <p className="text-xs text-zinc-400">
-                    Used for message commands like{" "}
-                    <code className="font-mono text-zinc-200">{prefix.trim() || "?"}play</code> and{" "}
-                    <code className="font-mono text-zinc-200">{prefix.trim() || "?"}playnext</code>.
-                  </p>
-                </div>
-                <input
-                  id="server-command-prefix"
-                  type="text"
-                  maxLength={5}
-                  value={prefix}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setPrefix(next);
-                    const normalized = next.trim();
-                    if (normalized) {
-                      commitServerPatch({ prefix: normalized }, { debounce: true });
-                    }
-                  }}
-                  onBlur={() => {
-                    const normalized = prefix.trim() || "?";
-                    if (normalized !== prefix) {
-                      setPrefix(normalized);
-                    }
-                    commitServerPatch({ prefix: normalized });
-                  }}
-                  aria-label="Text Command Prefix"
-                  className="w-24 shrink-0 rounded-lg border border-white/15 bg-[#161616] px-3 py-1.5 text-center font-mono text-sm font-semibold text-white outline-none transition focus:border-white/40"
-                />
-              </div>
-
-              <div className="space-y-2 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium text-white">Default Starting Volume</span>
-                  <span className="text-sm font-semibold tabular-nums text-white">
-                    {defaultVolume}%
+                    {saveStatus === "saving" ? (
+                      <>
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        Saving...
+                      </>
+                    ) : saveStatus === "saved" ? (
+                      <>
+                        <Check className="h-3 w-3" />
+                        Auto-saved
+                      </>
+                    ) : (
+                      <>
+                        <Check className="h-3 w-3 opacity-60" />
+                        Changes auto-save
+                      </>
+                    )}
                   </span>
                 </div>
-                <NumericSlider
-                  value={defaultVolume}
-                  min={0}
-                  max={100}
-                  step={1}
-                  suffix="%"
-                  ariaLabel="Default Starting Volume"
-                  onChange={(next, source) => {
-                    setDefaultVolume(next);
-                    commitServerPatch({ defaultVolume: next }, { debounce: source === "slider" });
-                  }}
-                />
+
+                {/* Quick-jump section anchor pills */}
+                <nav
+                  aria-label="Server settings sections"
+                  className="flex flex-wrap gap-1.5 border-t border-white/8 pt-3"
+                >
+                  {(
+                    [
+                      { id: "settings-server-general", label: t("server.nav.general") },
+                      { id: "settings-server-queue", label: t("server.nav.queue") },
+                      { id: "settings-server-voice", label: t("server.nav.voice") },
+                      { id: "settings-server-audio", label: t("server.nav.audio") },
+                      { id: "settings-server-channels", label: t("server.nav.channels") },
+                      { id: "settings-server-access", label: t("server.nav.access") },
+                      { id: "settings-server-backup", label: t("server.nav.backup") },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => scrollToSection(item.id)}
+                      className="rounded-full border border-white/12 bg-white/[0.04] px-3 py-1 text-xs font-medium text-zinc-300 transition hover:border-white/25 hover:bg-white/10 hover:text-white"
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </nav>
               </div>
 
-              <div className="space-y-2 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
-                <div className="flex items-center justify-between gap-4">
-                  <div>
-                    <p className="text-sm font-medium text-white">{t("server.maxHistory.title")}</p>
-                    <p className="text-xs text-zinc-400">{t("server.maxHistory.desc")}</p>
-                  </div>
-                  <span className="rounded-md bg-white/10 px-2 py-0.5 text-xs font-semibold tabular-nums text-white">
-                    {maxHistory === 0 ? "Unlimited" : maxHistory}
-                  </span>
+              {/* 1. General & Defaults */}
+              <section
+                id="settings-server-general"
+                className="scroll-mt-4 space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5"
+              >
+                <div className="flex items-center gap-2 border-b border-white/8 pb-3">
+                  <Server className="h-4 w-4 text-zinc-400" />
+                  <h3 className="text-sm font-semibold text-white">
+                    {t("server.section.general")}
+                  </h3>
                 </div>
-                <NumericSlider
-                  value={maxHistory}
-                  min={0}
-                  max={5000}
-                  step={50}
-                  zeroLabel="Unlimited (No Pruning)"
-                  ariaLabel={t("server.maxHistory.title")}
-                  onChange={(next, source) => {
-                    setMaxHistory(next);
-                    commitServerPatch({ maxHistory: next }, { debounce: source === "slider" });
-                  }}
-                />
-              </div>
 
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between rounded-xl border border-white/8 bg-[#0b0b0b] px-4 py-3">
-                  <div>
-                    <p className="text-sm font-medium text-white">24/7 Mode</p>
+                <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/8 bg-[#0b0b0b] px-4 py-3">
+                  <div className="min-w-0">
+                    <label
+                      htmlFor="server-command-prefix"
+                      className="block text-sm font-medium text-white"
+                    >
+                      Text Command Prefix
+                    </label>
                     <p className="text-xs text-zinc-400">
-                      Keep Cadence in voice channel without auto-disconnecting when idle.
+                      Used for message commands like{" "}
+                      <code className="font-mono text-zinc-200">{prefix.trim() || "?"}play</code> and{" "}
+                      <code className="font-mono text-zinc-200">{prefix.trim() || "?"}playnext</code>.
                     </p>
                   </div>
-                  <ThemeSwitch
-                    checked={stay247}
-                    onChange={(next) => {
-                      setStay247(next);
-                      commitServerPatch({ stay247: next });
+                  <input
+                    id="server-command-prefix"
+                    type="text"
+                    maxLength={5}
+                    value={prefix}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setPrefix(next);
+                      const normalized = next.trim();
+                      if (normalized) {
+                        commitServerPatch({ prefix: normalized }, { debounce: true });
+                      }
                     }}
-                    label="Toggle 24/7 Mode"
+                    onBlur={() => {
+                      const normalized = prefix.trim() || "?";
+                      if (normalized !== prefix) {
+                        setPrefix(normalized);
+                      }
+                      commitServerPatch({ prefix: normalized });
+                    }}
+                    aria-label="Text Command Prefix"
+                    className="w-24 shrink-0 rounded-lg border border-white/15 bg-[#161616] px-3 py-1.5 text-center font-mono text-sm font-semibold text-white outline-none transition focus:border-white/40"
                   />
                 </div>
 
-                <div className="flex items-center justify-between rounded-xl border border-white/8 bg-[#0b0b0b] px-4 py-3">
-                  <div>
-                    <p className="text-sm font-medium text-white">Default Autoplay</p>
-                    <p className="text-xs text-zinc-400">
-                      Automatically queue similar tracks when the queue finishes.
-                    </p>
+                <div className="space-y-2 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-medium text-white">Default Starting Volume</span>
+                    <span className="text-sm font-semibold tabular-nums text-white">
+                      {defaultVolume}%
+                    </span>
                   </div>
-                  <ThemeSwitch
-                    checked={autoplay}
-                    onChange={(next) => {
-                      setAutoplay(next);
-                      commitServerPatch({ autoplay: next });
+                  <NumericSlider
+                    value={defaultVolume}
+                    min={0}
+                    max={100}
+                    step={1}
+                    suffix="%"
+                    ariaLabel="Default Starting Volume"
+                    onChange={(next, source) => {
+                      setDefaultVolume(next);
+                      commitServerPatch({ defaultVolume: next }, { debounce: source === "slider" });
                     }}
-                    label="Toggle Default Autoplay"
                   />
                 </div>
 
-                <div className="flex items-center justify-between rounded-xl border border-white/8 bg-[#0b0b0b] px-4 py-3">
-                  <div>
-                    <p className="text-sm font-medium text-white">Allow Duplicate Tracks</p>
-                    <p className="text-xs text-zinc-400">
-                      Allow adding a song that is already playing or queued.
-                    </p>
+                {/* Server Timezone */}
+                {(() => {
+                  const browserTz =
+                    typeof Intl !== "undefined"
+                      ? normalizeTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone, "UTC")
+                      : "UTC";
+                  const tzOptions = getTimezoneOptions(serverTimezone);
+                  return (
+                    <div className="space-y-2.5 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
+                      <div className="flex items-start gap-2.5">
+                        <Clock className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                        <div>
+                          <label
+                            htmlFor="server-timezone-select"
+                            className="block text-sm font-medium text-white"
+                          >
+                            {t("server.timezone.title")}
+                          </label>
+                          <p className="text-xs text-zinc-400">{t("server.timezone.desc")}</p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          id="server-timezone-select"
+                          aria-label={t("server.timezone.title")}
+                          value={serverTimezone}
+                          onChange={(e) => {
+                            const nextTz = normalizeTimeZone(e.target.value, "UTC");
+                            setServerTimezone(nextTz);
+                            commitServerPatch({ timezone: nextTz });
+                          }}
+                          className="min-w-0 flex-1 rounded-xl border border-white/15 bg-[#121212] px-3 py-2 text-xs text-white outline-none focus:border-white/40"
+                        >
+                          {tzOptions.map((tz) => (
+                            <option key={tz.id} value={tz.id} className="bg-[#181818] text-white">
+                              {tz.label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setServerTimezone(browserTz);
+                            commitServerPatch({ timezone: browserTz });
+                          }}
+                          className="shrink-0 rounded-xl border border-white/15 bg-white/[0.06] px-3 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/12 hover:text-white"
+                        >
+                          Use My Timezone ({browserTz})
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                <div className="space-y-2 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <p className="text-sm font-medium text-white">{t("server.maxHistory.title")}</p>
+                      <p className="text-xs text-zinc-400">{t("server.maxHistory.desc")}</p>
+                    </div>
+                    <span className="rounded-md bg-white/10 px-2 py-0.5 text-xs font-semibold tabular-nums text-white">
+                      {maxHistory === 0 ? "Unlimited" : maxHistory}
+                    </span>
                   </div>
-                  <ThemeSwitch
-                    checked={allowDuplicates}
-                    onChange={(next) => {
-                      setAllowDuplicates(next);
-                      commitServerPatch({ allowDuplicates: next });
+                  <NumericSlider
+                    value={maxHistory}
+                    min={0}
+                    max={5000}
+                    step={50}
+                    zeroLabel="Unlimited (No Pruning)"
+                    ariaLabel={t("server.maxHistory.title")}
+                    onChange={(next, source) => {
+                      setMaxHistory(next);
+                      commitServerPatch({ maxHistory: next }, { debounce: source === "slider" });
                     }}
-                    label="Toggle Allow Duplicate Tracks"
                   />
+                </div>
+              </section>
+
+              {/* 2. Queue & Playback */}
+              <section
+                id="settings-server-queue"
+                className="scroll-mt-4 space-y-3 rounded-2xl border border-white/10 bg-[#121212] p-5"
+              >
+                <div className="flex items-center gap-2 border-b border-white/8 pb-3">
+                  <Play className="h-4 w-4 text-zinc-400" />
+                  <h3 className="text-sm font-semibold text-white">
+                    {t("server.section.queue")}
+                  </h3>
                 </div>
 
                 <div className="flex items-center justify-between rounded-xl border border-white/8 bg-[#0b0b0b] px-4 py-3">
@@ -1755,6 +2291,295 @@ export function SettingsView({
                       Play Next
                     </button>
                   </div>
+                </div>
+
+                <div className="flex items-center justify-between rounded-xl border border-white/8 bg-[#0b0b0b] px-4 py-3">
+                  <div>
+                    <p className="text-sm font-medium text-white">Default Autoplay</p>
+                    <p className="text-xs text-zinc-400">
+                      Automatically queue similar tracks when the queue finishes.
+                    </p>
+                  </div>
+                  <ThemeSwitch
+                    checked={autoplay}
+                    onChange={(next) => {
+                      setAutoplay(next);
+                      commitServerPatch({ autoplay: next });
+                    }}
+                    label="Toggle Default Autoplay"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between rounded-xl border border-white/8 bg-[#0b0b0b] px-4 py-3">
+                  <div>
+                    <p className="text-sm font-medium text-white">Allow Duplicate Tracks</p>
+                    <p className="text-xs text-zinc-400">
+                      Allow adding a song that is already playing or queued.
+                    </p>
+                  </div>
+                  <ThemeSwitch
+                    checked={allowDuplicates}
+                    onChange={(next) => {
+                      setAllowDuplicates(next);
+                      commitServerPatch({ allowDuplicates: next });
+                    }}
+                    label="Toggle Allow Duplicate Tracks"
+                  />
+                </div>
+
+                <div className="space-y-3 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <p className="text-sm font-medium text-white">
+                        Queue Fairness (Round-Robin Mode)
+                      </p>
+                      <p className="text-xs text-zinc-400">
+                        Automatically interleave queued tracks by requester so one person queuing many songs does not block others.
+                      </p>
+                    </div>
+                    <ThemeSwitch
+                      checked={fairQueue}
+                      onChange={(next) => {
+                        setFairQueue(next);
+                        commitServerPatch({ fairQueue: next });
+                      }}
+                      label="Toggle Queue Fairness Round-Robin Mode"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5 border-t border-white/8 pt-3">
+                    <div className="flex items-center justify-between text-xs">
+                      <div>
+                        <span className="font-medium text-zinc-200">
+                          Max Queued Tracks per User
+                        </span>
+                        <p className="text-[11px] text-zinc-500">
+                          Caps simultaneous queued tracks for non-DJ listeners (0 = Unlimited).
+                        </p>
+                      </div>
+                      <span className="rounded-md bg-white/10 px-2 py-0.5 font-semibold tabular-nums text-white">
+                        {maxTracksPerUser === 0 ? "Unlimited" : maxTracksPerUser}
+                      </span>
+                    </div>
+                    <NumericSlider
+                      value={maxTracksPerUser}
+                      min={0}
+                      max={100}
+                      step={1}
+                      zeroLabel="Unlimited"
+                      ariaLabel="Max Queued Tracks per User"
+                      onChange={(next, source) => {
+                        setMaxTracksPerUser(next);
+                        commitServerPatch(
+                          { maxTracksPerUser: next },
+                          { debounce: source === "slider" }
+                        );
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {/* Vote Controls */}
+                <div className="space-y-3 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex items-start gap-2.5">
+                      <SkipForward className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                      <div>
+                        <p className="text-sm font-medium text-white">
+                          {t("server.voteControls.title")}
+                        </p>
+                        <p className="text-xs text-zinc-400">
+                          {t("server.voteControls.desc")}
+                        </p>
+                      </div>
+                    </div>
+                    <ThemeSwitch
+                      checked={voteSkipEnabled}
+                      onChange={(next) => {
+                        setVoteSkipEnabled(next);
+                        commitServerPatch({ voteSkipEnabled: next });
+                      }}
+                      label={t("server.voteControls.title")}
+                    />
+                  </div>
+                  <div
+                    className={`space-y-1.5 pl-6 transition-opacity ${
+                      voteSkipEnabled ? "opacity-100" : "opacity-45"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-zinc-300">Vote Threshold</span>
+                      <span className="rounded-md bg-white/10 px-2 py-0.5 font-semibold tabular-nums text-white">
+                        {voteSkipPercent}%
+                      </span>
+                    </div>
+                    <NumericSlider
+                      value={voteSkipPercent}
+                      min={10}
+                      max={100}
+                      step={5}
+                      suffix="%"
+                      disabled={!voteSkipEnabled}
+                      ariaLabel="Vote Threshold Percentage"
+                      onChange={(next, source) => {
+                        setVoteSkipPercent(next);
+                        commitServerPatch(
+                          { voteSkipPercent: next },
+                          { debounce: source === "slider" }
+                        );
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {/* Queue Guardrails */}
+                <div className="space-y-4 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
+                  <div className="flex items-start gap-2.5">
+                    <Ban className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                    <div>
+                      <p className="text-sm font-medium text-white">
+                        Queue Guardrails (Max Duration &amp; Song Blacklist)
+                      </p>
+                      <p className="text-xs text-zinc-400">
+                        Prevent overly long tracks (like 10-hour loops) or blocked track IDs, channels, and keywords from entering the queue or Autoplay.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <div>
+                        <span className="font-medium text-zinc-200">Max Single-Track Duration</span>
+                        <p className="text-[11px] text-zinc-500">
+                          Reject tracks longer than this limit (0 = Unlimited, up to 360 minutes).
+                        </p>
+                      </div>
+                      <span className="rounded-md bg-white/10 px-2 py-0.5 font-semibold tabular-nums text-white">
+                        {maxTrackDurationMinutes === 0
+                          ? "Unlimited"
+                          : `${maxTrackDurationMinutes}m`}
+                      </span>
+                    </div>
+                    <NumericSlider
+                      value={maxTrackDurationMinutes}
+                      min={0}
+                      max={360}
+                      step={5}
+                      suffix="m"
+                      zeroLabel="Unlimited"
+                      ariaLabel="Max Single-Track Duration in Minutes"
+                      onChange={(next, source) => {
+                        setMaxTrackDurationMinutes(next);
+                        commitServerPatch(
+                          { maxTrackDurationMinutes: next },
+                          { debounce: source === "slider" }
+                        );
+                      }}
+                    />
+                  </div>
+
+                  <div className="space-y-2.5 border-t border-white/8 pt-3">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-zinc-200">
+                        Blacklisted Tracks, Channels &amp; Keywords
+                      </span>
+                      <span className="text-[11px] text-zinc-500">
+                        {blacklistedTerms.length} / 50
+                      </span>
+                    </div>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const clean = blacklistInput.trim().slice(0, 100);
+                        if (!clean || blacklistedTerms.length >= 50) return;
+                        if (blacklistedTerms.some((t) => t.toLowerCase() === clean.toLowerCase())) {
+                          setBlacklistInput("");
+                          return;
+                        }
+                        const next = [...blacklistedTerms, clean];
+                        setBlacklistedTerms(next);
+                        setBlacklistInput("");
+                        commitServerPatch({ blacklistedTerms: next });
+                      }}
+                      className="flex items-center gap-2"
+                    >
+                      <input
+                        type="text"
+                        value={blacklistInput}
+                        onChange={(e) => setBlacklistInput(e.target.value)}
+                        placeholder="Track ID, artist/channel name, or keyword..."
+                        maxLength={100}
+                        className="min-w-0 flex-1 rounded-lg border border-white/15 bg-[#121212] px-3 py-2 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/40"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!blacklistInput.trim() || blacklistedTerms.length >= 50}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/15 bg-white/[0.08] px-3 py-2 text-xs font-medium text-white transition hover:bg-white/15 disabled:opacity-40"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Add
+                      </button>
+                    </form>
+
+                    {blacklistedTerms.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {blacklistedTerms.map((term) => (
+                          <span
+                            key={term}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/25 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-100"
+                          >
+                            <span className="max-w-[200px] truncate">{term}</span>
+                            <button
+                              type="button"
+                              aria-label={`Remove ${term} from blacklist`}
+                              onClick={() => {
+                                const next = blacklistedTerms.filter((t) => t !== term);
+                                setBlacklistedTerms(next);
+                                commitServerPatch({ blacklistedTerms: next });
+                              }}
+                              className="rounded-full p-0.5 text-rose-200/80 transition hover:bg-rose-500/25 hover:text-white"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-zinc-500">
+                        No blacklisted terms configured.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </section>
+
+              {/* 3. Voice & Presence */}
+              <section
+                id="settings-server-voice"
+                className="scroll-mt-4 space-y-3 rounded-2xl border border-white/10 bg-[#121212] p-5"
+              >
+                <div className="flex items-center gap-2 border-b border-white/8 pb-3">
+                  <Radio className="h-4 w-4 text-zinc-400" />
+                  <h3 className="text-sm font-semibold text-white">
+                    {t("server.section.voice")}
+                  </h3>
+                </div>
+
+                <div className="flex items-center justify-between rounded-xl border border-white/8 bg-[#0b0b0b] px-4 py-3">
+                  <div>
+                    <p className="text-sm font-medium text-white">24/7 Mode</p>
+                    <p className="text-xs text-zinc-400">
+                      Keep Cadence in voice channel without auto-disconnecting when idle.
+                    </p>
+                  </div>
+                  <ThemeSwitch
+                    checked={stay247}
+                    onChange={(next) => {
+                      setStay247(next);
+                      commitServerPatch({ stay247: next });
+                    }}
+                    label="Toggle 24/7 Mode"
+                  />
                 </div>
 
                 <div className="space-y-4 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
@@ -1873,263 +2698,9 @@ export function SettingsView({
                     />
                   </div>
                 </div>
-              </div>
 
-              {/* Live Synced Lyrics, YouTube Music Filter, Vote-Skip, Queue Fairness & Request Limits */}
-              <div className="space-y-3 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-4">
-                    <div className="flex items-start gap-2.5">
-                      <Mic2 className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
-                      <div>
-                        <p className="text-sm font-medium text-white">
-                          Live Synced Lyrics in Discord Chat
-                        </p>
-                        <p className="text-xs text-zinc-400">
-                          Automatically display synced line-by-line lyrics in Discord chat and clean them up when the track finishes.
-                        </p>
-                      </div>
-                    </div>
-                    <ThemeSwitch
-                      checked={liveLyricsInChat}
-                      onChange={(next) => {
-                        setLiveLyricsInChat(next);
-                        commitServerPatch({ liveLyricsInChat: next });
-                      }}
-                      label="Toggle Live Synced Lyrics in Discord Chat"
-                    />
-                  </div>
-                  <div
-                    className={`flex items-center justify-between gap-4 pl-6 transition-opacity ${
-                      liveLyricsInChat ? "opacity-100" : "opacity-45"
-                    }`}
-                  >
-                    <div>
-                      <p className="text-xs font-medium text-zinc-200">
-                        Keep Lyrics as Newest Message
-                      </p>
-                      <p className="text-[11px] text-zinc-400">
-                        When someone chats after the lyrics embed, delete the older lyrics message and post a fresh one at the bottom on the next line update.
-                      </p>
-                    </div>
-                    <ThemeSwitch
-                      checked={liveLyricsRepostNewest}
-                      onChange={(next) => {
-                        setLiveLyricsRepostNewest(next);
-                        commitServerPatch({ liveLyricsRepostNewest: next });
-                      }}
-                      label="Keep Live Synced Lyrics as Newest Message"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between gap-4 border-t border-white/8 pt-3">
-                  <div className="flex items-start gap-2.5">
-                    <Film className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
-                    <div>
-                      <p className="text-sm font-medium text-white">
-                        Hide Official / Music Videos on YouTube Music
-                      </p>
-                      <p className="text-xs text-zinc-400">
-                        Filter out Official Video, Music Video, and MV uploads when searching or autoplaying from YouTube Music. Artist Popular songs still display them.
-                      </p>
-                    </div>
-                  </div>
-                  <ThemeSwitch
-                    checked={ytmHideMusicVideos}
-                    onChange={(next) => {
-                      setYtmHideMusicVideos(next);
-                      commitServerPatch({ ytmHideMusicVideos: next });
-                    }}
-                    label="Hide Official Video and Music Video on YouTube Music"
-                  />
-                </div>
-
-                <div className="space-y-3 border-t border-white/8 pt-3">
-                  <div className="flex items-center justify-between gap-4">
-                    <div className="flex items-start gap-2.5">
-                      <SkipForward className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
-                      <div>
-                        <p className="text-sm font-medium text-white">Listener Vote-Skip</p>
-                        <p className="text-xs text-zinc-400">
-                          Allow non-DJ voice channel listeners to vote to skip the current track once the threshold is reached.
-                        </p>
-                      </div>
-                    </div>
-                    <ThemeSwitch
-                      checked={voteSkipEnabled}
-                      onChange={(next) => {
-                        setVoteSkipEnabled(next);
-                        commitServerPatch({ voteSkipEnabled: next });
-                      }}
-                      label="Toggle Listener Vote-Skip"
-                    />
-                  </div>
-                  <div className={`space-y-1.5 pl-6 transition-opacity ${voteSkipEnabled ? "opacity-100" : "opacity-45"}`}>
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-zinc-300">Vote-Skip Threshold</span>
-                      <span className="rounded-md bg-white/10 px-2 py-0.5 font-semibold tabular-nums text-white">
-                        {voteSkipPercent}%
-                      </span>
-                    </div>
-                    <NumericSlider
-                      value={voteSkipPercent}
-                      min={10}
-                      max={100}
-                      step={5}
-                      suffix="%"
-                      disabled={!voteSkipEnabled}
-                      ariaLabel="Vote-Skip Threshold Percentage"
-                      onChange={(next, source) => {
-                        setVoteSkipPercent(next);
-                        commitServerPatch(
-                          { voteSkipPercent: next },
-                          { debounce: source === "slider" }
-                        );
-                      }}
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-3 border-t border-white/8 pt-3">
-                  <div className="flex items-center justify-between gap-4">
-                    <div>
-                      <p className="text-sm font-medium text-white">
-                        Queue Fairness (Round-Robin Mode)
-                      </p>
-                      <p className="text-xs text-zinc-400">
-                        Automatically interleave queued tracks by requester so one person queuing many songs does not block others.
-                      </p>
-                    </div>
-                    <ThemeSwitch
-                      checked={fairQueue}
-                      onChange={(next) => {
-                        setFairQueue(next);
-                        commitServerPatch({ fairQueue: next });
-                      }}
-                      label="Toggle Queue Fairness Round-Robin Mode"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <div>
-                        <span className="font-medium text-zinc-200">
-                          Max Queued Tracks per User
-                        </span>
-                        <p className="text-[11px] text-zinc-500">
-                          Caps simultaneous queued tracks for non-DJ listeners (0 = Unlimited).
-                        </p>
-                      </div>
-                      <span className="rounded-md bg-white/10 px-2 py-0.5 font-semibold tabular-nums text-white">
-                        {maxTracksPerUser === 0 ? "Unlimited" : maxTracksPerUser}
-                      </span>
-                    </div>
-                    <NumericSlider
-                      value={maxTracksPerUser}
-                      min={0}
-                      max={100}
-                      step={1}
-                      zeroLabel="Unlimited"
-                      ariaLabel="Max Queued Tracks per User"
-                      onChange={(next, source) => {
-                        setMaxTracksPerUser(next);
-                        commitServerPatch(
-                          { maxTracksPerUser: next },
-                          { debounce: source === "slider" }
-                        );
-                      }}
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-3 border-t border-white/8 pt-3">
-                  <div className="flex items-center justify-between gap-4">
-                    <div className="flex items-start gap-2.5">
-                      <BarChart3 className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
-                      <div>
-                        <p className="text-sm font-medium text-white">
-                          Scheduled Monthly Server Wrapped
-                        </p>
-                        <p className="text-xs text-zinc-400">
-                          Automatically generate and post a Server Wrapped PNG card on the 1st of each month (09:00 server timezone) and DM opted-in listeners.
-                        </p>
-                      </div>
-                    </div>
-                    <ThemeSwitch
-                      checked={monthlyWrappedEnabled}
-                      onChange={(next) => {
-                        setMonthlyWrappedEnabled(next);
-                        commitServerPatch({ monthlyWrappedEnabled: next });
-                      }}
-                      label="Toggle Scheduled Monthly Server Wrapped"
-                    />
-                  </div>
-                  <div className={`pl-6 transition-opacity ${monthlyWrappedEnabled ? "opacity-100" : "opacity-45"}`}>
-                    <label className="mb-1 block text-xs text-zinc-300">
-                      Wrapped Announcement Channel
-                    </label>
-                    <select
-                      aria-label="Monthly Wrapped channel"
-                      disabled={!monthlyWrappedEnabled}
-                      value={monthlyWrappedChannelId}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setMonthlyWrappedChannelId(val);
-                        commitServerPatch({ monthlyWrappedChannelId: val || null });
-                      }}
-                      className="w-full rounded-lg border border-white/15 bg-[#121212] px-3 py-2 text-xs text-white outline-none focus:border-white/40 disabled:opacity-50"
-                    >
-                      <option value="" className="bg-[#181818] text-zinc-300">
-                        None (DM opted-in users only)
-                      </option>
-                      {(settings?.textChannels ?? []).map((ch) => (
-                        <option key={ch.id} value={ch.id} className="bg-[#181818] text-white">
-                          #{ch.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              </div>
-
-              {/* Dedicated Music Request Channel */}
-              <div className="space-y-3 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
-                <div className="flex items-start gap-2.5">
-                  <Hash className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
-                  <div>
-                    <p className="text-sm font-medium text-white">
-                      Dedicated Music Request Channel
-                    </p>
-                    <p className="text-xs text-zinc-400">
-                      Designate a channel where typing any song title or URL queues it directly without a slash command or prefix. User messages are auto-cleaned and the Music Controller stays pinned at the bottom.
-                    </p>
-                  </div>
-                </div>
-                <select
-                  aria-label="Dedicated music request channel"
-                  value={requestChannelId}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setRequestChannelId(val);
-                    commitServerPatch({ requestChannelId: val || null });
-                  }}
-                  className="w-full rounded-lg border border-white/15 bg-[#121212] px-3 py-2 text-xs text-white outline-none focus:border-white/40"
-                >
-                  <option value="" className="bg-[#181818] text-zinc-300">
-                    Disabled (use slash or prefix commands)
-                  </option>
-                  {(settings?.textChannels ?? []).map((ch) => (
-                    <option key={ch.id} value={ch.id} className="bg-[#181818] text-white">
-                      #{ch.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Voice Channel Status, Announcements & TTS */}
-              <div className="space-y-3 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
-                <div className="space-y-2.5">
+                {/* Voice Channel Status */}
+                <div className="space-y-2.5 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
                   <div className="flex items-center justify-between gap-4">
                     <div className="flex items-start gap-2.5">
                       <Radio className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
@@ -2193,8 +2764,114 @@ export function SettingsView({
                     />
                   </div>
                 </div>
+              </section>
 
-                <div className="flex items-center justify-between gap-4 border-t border-white/8 pt-3">
+              {/* 4. Audio & Announcements */}
+              <section
+                id="settings-server-audio"
+                className="scroll-mt-4 space-y-3 rounded-2xl border border-white/10 bg-[#121212] p-5"
+              >
+                <div className="flex items-center gap-2 border-b border-white/8 pb-3">
+                  <Volume2 className="h-4 w-4 text-zinc-400" />
+                  <h3 className="text-sm font-semibold text-white">
+                    {t("server.section.audio")}
+                  </h3>
+                </div>
+
+                {/* SponsorBlock Auto-Skip */}
+                <div className="space-y-3 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex items-start gap-2.5">
+                      <Scissors className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                      <div>
+                        <p className="text-sm font-medium text-white">
+                          {t("server.sponsorBlock.title")}
+                        </p>
+                        <p className="text-xs text-zinc-400">
+                          {t("server.sponsorBlock.desc")}
+                        </p>
+                      </div>
+                    </div>
+                    <ThemeSwitch
+                      checked={sponsorBlockEnabled}
+                      onChange={(next) => {
+                        setSponsorBlockEnabled(next);
+                        commitServerPatch({ sponsorBlockEnabled: next });
+                      }}
+                      label={t("server.sponsorBlock.title")}
+                    />
+                  </div>
+
+                  <div
+                    className={`space-y-2 border-t border-white/8 pt-3 transition-opacity ${
+                      sponsorBlockEnabled ? "opacity-100" : "opacity-45"
+                    }`}
+                  >
+                    <div>
+                      <p className="text-xs font-medium text-zinc-200">
+                        {t("server.sponsorBlockSegments.title")}
+                      </p>
+                      <p className="text-[11px] text-zinc-400">
+                        {t("server.sponsorBlockSegments.desc")}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {SPONSORBLOCK_SEGMENTS.map((seg) => {
+                        const selected = sponsorBlockSegments.includes(seg.id);
+                        return (
+                          <button
+                            key={seg.id}
+                            type="button"
+                            disabled={!sponsorBlockEnabled}
+                            aria-pressed={selected}
+                            onClick={() => toggleSponsorBlockSegment(seg.id)}
+                            style={
+                              selected
+                                ? {
+                                    backgroundColor: "var(--cadence-accent)",
+                                    color: "var(--cadence-accent-fg)",
+                                    borderColor: "transparent",
+                                  }
+                                : undefined
+                            }
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition disabled:cursor-not-allowed ${
+                              selected
+                                ? ""
+                                : "border-white/12 bg-white/[0.04] text-zinc-300 hover:border-white/25 hover:text-white"
+                            }`}
+                          >
+                            {selected && <Check className="h-3 w-3" />}
+                            {seg.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-4 rounded-xl border border-white/8 bg-[#0b0b0b] px-4 py-3">
+                  <div className="flex items-start gap-2.5">
+                    <Film className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                    <div>
+                      <p className="text-sm font-medium text-white">
+                        Hide Official / Music Videos on YouTube Music
+                      </p>
+                      <p className="text-xs text-zinc-400">
+                        Filter out Official Video, Music Video, and MV uploads when searching or autoplaying from YouTube Music. Artist Popular songs still display them.
+                      </p>
+                    </div>
+                  </div>
+                  <ThemeSwitch
+                    checked={ytmHideMusicVideos}
+                    onChange={(next) => {
+                      setYtmHideMusicVideos(next);
+                      commitServerPatch({ ytmHideMusicVideos: next });
+                    }}
+                    label="Hide Official Video and Music Video on YouTube Music"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-4 rounded-xl border border-white/8 bg-[#0b0b0b] px-4 py-3">
                   <div className="flex items-start gap-2.5">
                     <MessageSquare className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
                     <div>
@@ -2216,7 +2893,7 @@ export function SettingsView({
                   />
                 </div>
 
-                <div className="flex items-center justify-between gap-4 border-t border-white/8 pt-3">
+                <div className="flex items-center justify-between gap-4 rounded-xl border border-white/8 bg-[#0b0b0b] px-4 py-3">
                   <div className="flex items-start gap-2.5">
                     <Volume2 className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
                     <div>
@@ -2237,384 +2914,347 @@ export function SettingsView({
                     label={t("server.tts.title")}
                   />
                 </div>
-              </div>
+              </section>
 
-              {/* SponsorBlock Auto-Skip */}
-              <div className="space-y-3 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
-                <div className="flex items-center justify-between gap-4">
+              {/* 5. Channels & Wrapped */}
+              <section
+                id="settings-server-channels"
+                className="scroll-mt-4 space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5"
+              >
+                <div className="flex items-center gap-2 border-b border-white/8 pb-3">
+                  <Hash className="h-4 w-4 text-zinc-400" />
+                  <h3 className="text-sm font-semibold text-white">
+                    {t("server.section.channels")}
+                  </h3>
+                </div>
+
+                {/* Dedicated Music Request Channel */}
+                <div className="space-y-3 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
                   <div className="flex items-start gap-2.5">
-                    <Scissors className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                    <Hash className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
                     <div>
                       <p className="text-sm font-medium text-white">
-                        {t("server.sponsorBlock.title")}
+                        Dedicated Music Request Channel
                       </p>
                       <p className="text-xs text-zinc-400">
-                        {t("server.sponsorBlock.desc")}
+                        Designate a channel where typing any song title or URL queues it directly without a slash command or prefix. User messages are auto-cleaned and the Music Controller stays pinned at the bottom.
                       </p>
                     </div>
                   </div>
-                  <ThemeSwitch
-                    checked={sponsorBlockEnabled}
-                    onChange={(next) => {
-                      setSponsorBlockEnabled(next);
-                      commitServerPatch({ sponsorBlockEnabled: next });
+                  <select
+                    aria-label="Dedicated music request channel"
+                    value={requestChannelId}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setRequestChannelId(val);
+                      commitServerPatch({ requestChannelId: val || null });
                     }}
-                    label={t("server.sponsorBlock.title")}
-                  />
-                </div>
-
-                <div
-                  className={`space-y-2 border-t border-white/8 pt-3 transition-opacity ${
-                    sponsorBlockEnabled ? "opacity-100" : "opacity-45"
-                  }`}
-                >
-                  <div>
-                    <p className="text-xs font-medium text-zinc-200">
-                      {t("server.sponsorBlockSegments.title")}
-                    </p>
-                    <p className="text-[11px] text-zinc-400">
-                      {t("server.sponsorBlockSegments.desc")}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {SPONSORBLOCK_SEGMENTS.map((seg) => {
-                      const selected = sponsorBlockSegments.includes(seg.id);
-                      return (
-                        <button
-                          key={seg.id}
-                          type="button"
-                          disabled={!sponsorBlockEnabled}
-                          aria-pressed={selected}
-                          onClick={() => toggleSponsorBlockSegment(seg.id)}
-                          style={
-                            selected
-                              ? {
-                                  backgroundColor: "var(--cadence-accent)",
-                                  color: "var(--cadence-accent-fg)",
-                                  borderColor: "transparent",
-                                }
-                              : undefined
-                          }
-                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition disabled:cursor-not-allowed ${
-                            selected
-                              ? ""
-                              : "border-white/12 bg-white/[0.04] text-zinc-300 hover:border-white/25 hover:text-white"
-                          }`}
-                        >
-                          {selected && <Check className="h-3 w-3" />}
-                          {seg.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              {/* Allowed Text & Voice Channels */}
-              <div className="space-y-4 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
-                <div className="flex items-start gap-2.5 border-b border-white/8 pb-3">
-                  <Hash className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
-                  <div>
-                    <p className="text-sm font-medium text-white">
-                      {t("server.channelRestrict.title")}
-                    </p>
-                    <p className="text-xs text-zinc-400">
-                      {t("server.channelRestrict.desc")}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Allowed Text Channels */}
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
-                        {t("server.allowedText.title")}
-                      </p>
-                      <p className="text-xs text-zinc-400">
-                        {allowedTextChannelIds.length === 0
-                          ? t("server.allowedText.desc")
-                          : `${allowedTextChannelIds.length} text channel${allowedTextChannelIds.length === 1 ? "" : "s"} selected.`}
-                      </p>
-                    </div>
-                    {allowedTextChannelIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAllowedTextChannelIds([]);
-                          commitServerPatch({ allowedTextChannelIds: [] });
-                        }}
-                        className="rounded-full border border-white/12 px-3 py-1 text-[11px] font-medium text-zinc-300 transition hover:bg-white/10 hover:text-white"
-                      >
-                        Allow All
-                      </button>
-                    )}
-                  </div>
-
-                  {availableTextChannels.length > 0 || extraTextChannelIds.length > 0 ? (
-                    <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto pt-1">
-                      {availableTextChannels.map((ch) => {
-                        const selected = allowedTextChannelIds.includes(ch.id);
-                        return (
-                          <button
-                            key={ch.id}
-                            type="button"
-                            aria-pressed={selected}
-                            onClick={() => toggleAllowedTextChannel(ch.id)}
-                            style={
-                              selected
-                                ? {
-                                    backgroundColor: "var(--cadence-accent)",
-                                    color: "var(--cadence-accent-fg)",
-                                    borderColor: "transparent",
-                                  }
-                                : undefined
-                            }
-                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
-                              selected
-                                ? ""
-                                : "border-white/12 bg-white/[0.04] text-zinc-300 hover:border-white/25 hover:text-white"
-                            }`}
-                          >
-                            {selected && <Check className="h-3 w-3" />}
-                            #{ch.name}
-                          </button>
-                        );
-                      })}
-                      {extraTextChannelIds.map((id) => (
-                        <button
-                          key={id}
-                          type="button"
-                          onClick={() => toggleAllowedTextChannel(id)}
-                          style={{
-                            backgroundColor: "var(--cadence-accent)",
-                            color: "var(--cadence-accent-fg)",
-                            borderColor: "transparent",
-                          }}
-                          className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition"
-                        >
-                          <Check className="h-3 w-3" />
-                          <span>#{id}</span>
-                          <X className="h-3 w-3 opacity-80" />
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-xs text-zinc-500">
-                      No selectable text channels found for this server.
-                    </p>
-                  )}
-                </div>
-
-                {/* Allowed Voice Channels */}
-                <div className="space-y-2 border-t border-white/8 pt-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
-                        {t("server.allowedVoice.title")}
-                      </p>
-                      <p className="text-xs text-zinc-400">
-                        {allowedVoiceChannelIds.length === 0
-                          ? t("server.allowedVoice.desc")
-                          : `${allowedVoiceChannelIds.length} voice channel${allowedVoiceChannelIds.length === 1 ? "" : "s"} selected.`}
-                      </p>
-                    </div>
-                    {allowedVoiceChannelIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAllowedVoiceChannelIds([]);
-                          commitServerPatch({ allowedVoiceChannelIds: [] });
-                        }}
-                        className="rounded-full border border-white/12 px-3 py-1 text-[11px] font-medium text-zinc-300 transition hover:bg-white/10 hover:text-white"
-                      >
-                        Allow All
-                      </button>
-                    )}
-                  </div>
-
-                  {availableVoiceChannels.length > 0 || extraVoiceChannelIds.length > 0 ? (
-                    <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto pt-1">
-                      {availableVoiceChannels.map((ch) => {
-                        const selected = allowedVoiceChannelIds.includes(ch.id);
-                        return (
-                          <button
-                            key={ch.id}
-                            type="button"
-                            aria-pressed={selected}
-                            onClick={() => toggleAllowedVoiceChannel(ch.id)}
-                            style={
-                              selected
-                                ? {
-                                    backgroundColor: "var(--cadence-accent)",
-                                    color: "var(--cadence-accent-fg)",
-                                    borderColor: "transparent",
-                                  }
-                                : undefined
-                            }
-                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
-                              selected
-                                ? ""
-                                : "border-white/12 bg-white/[0.04] text-zinc-300 hover:border-white/25 hover:text-white"
-                            }`}
-                          >
-                            {selected && <Check className="h-3 w-3" />}
-                            {ch.name}
-                          </button>
-                        );
-                      })}
-                      {extraVoiceChannelIds.map((id) => (
-                        <button
-                          key={id}
-                          type="button"
-                          onClick={() => toggleAllowedVoiceChannel(id)}
-                          style={{
-                            backgroundColor: "var(--cadence-accent)",
-                            color: "var(--cadence-accent-fg)",
-                            borderColor: "transparent",
-                          }}
-                          className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition"
-                        >
-                          <Check className="h-3 w-3" />
-                          <span>{id}</span>
-                          <X className="h-3 w-3 opacity-80" />
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-xs text-zinc-500">
-                      No selectable voice channels found for this server.
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              {/* Queue Guardrails: Max Track Duration & Song Blacklist */}
-              <div className="space-y-4 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
-                <div className="flex items-start gap-2.5">
-                  <Ban className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
-                  <div>
-                    <p className="text-sm font-medium text-white">
-                      Queue Guardrails (Max Duration &amp; Song Blacklist)
-                    </p>
-                    <p className="text-xs text-zinc-400">
-                      Prevent overly long tracks (like 10-hour loops) or blocked track IDs, channels, and keywords from entering the queue or Autoplay.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <div>
-                      <span className="font-medium text-zinc-200">Max Single-Track Duration</span>
-                      <p className="text-[11px] text-zinc-500">
-                        Reject tracks longer than this limit (0 = Unlimited, up to 360 minutes).
-                      </p>
-                    </div>
-                    <span className="rounded-md bg-white/10 px-2 py-0.5 font-semibold tabular-nums text-white">
-                      {maxTrackDurationMinutes === 0
-                        ? "Unlimited"
-                        : `${maxTrackDurationMinutes}m`}
-                    </span>
-                  </div>
-                  <NumericSlider
-                    value={maxTrackDurationMinutes}
-                    min={0}
-                    max={360}
-                    step={5}
-                    suffix="m"
-                    zeroLabel="Unlimited"
-                    ariaLabel="Max Single-Track Duration in Minutes"
-                    onChange={(next, source) => {
-                      setMaxTrackDurationMinutes(next);
-                      commitServerPatch(
-                        { maxTrackDurationMinutes: next },
-                        { debounce: source === "slider" }
-                      );
-                    }}
-                  />
-                </div>
-
-                <div className="space-y-2.5 border-t border-white/8 pt-3">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-zinc-200">
-                      Blacklisted Tracks, Channels &amp; Keywords
-                    </span>
-                    <span className="text-[11px] text-zinc-500">
-                      {blacklistedTerms.length} / 50
-                    </span>
-                  </div>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const clean = blacklistInput.trim().slice(0, 100);
-                      if (!clean || blacklistedTerms.length >= 50) return;
-                      if (blacklistedTerms.some((t) => t.toLowerCase() === clean.toLowerCase())) {
-                        setBlacklistInput("");
-                        return;
-                      }
-                      const next = [...blacklistedTerms, clean];
-                      setBlacklistedTerms(next);
-                      setBlacklistInput("");
-                      commitServerPatch({ blacklistedTerms: next });
-                    }}
-                    className="flex items-center gap-2"
+                    className="w-full rounded-lg border border-white/15 bg-[#121212] px-3 py-2 text-xs text-white outline-none focus:border-white/40"
                   >
-                    <input
-                      type="text"
-                      value={blacklistInput}
-                      onChange={(e) => setBlacklistInput(e.target.value)}
-                      placeholder="Track ID, artist/channel name, or keyword..."
-                      maxLength={100}
-                      className="min-w-0 flex-1 rounded-lg border border-white/15 bg-[#121212] px-3 py-2 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/40"
-                    />
-                    <button
-                      type="submit"
-                      disabled={!blacklistInput.trim() || blacklistedTerms.length >= 50}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/15 bg-white/[0.08] px-3 py-2 text-xs font-medium text-white transition hover:bg-white/15 disabled:opacity-40"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      Add
-                    </button>
-                  </form>
-
-                  {blacklistedTerms.length > 0 ? (
-                    <div className="flex flex-wrap gap-1.5">
-                      {blacklistedTerms.map((term) => (
-                        <span
-                          key={term}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/25 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-100"
-                        >
-                          <span className="max-w-[200px] truncate">{term}</span>
-                          <button
-                            type="button"
-                            aria-label={`Remove ${term} from blacklist`}
-                            onClick={() => {
-                              const next = blacklistedTerms.filter((t) => t !== term);
-                              setBlacklistedTerms(next);
-                              commitServerPatch({ blacklistedTerms: next });
-                            }}
-                            className="rounded-full p-0.5 text-rose-200/80 transition hover:bg-rose-500/25 hover:text-white"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-[11px] text-zinc-500">
-                      No blacklisted terms configured.
-                    </p>
-                  )}
+                    <option value="" className="bg-[#181818] text-zinc-300">
+                      Disabled (use slash or prefix commands)
+                    </option>
+                    {availableTextChannels.map((ch) => (
+                      <option key={ch.id} value={ch.id} className="bg-[#181818] text-white">
+                        #{ch.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-              </div>
 
-              {/* Discord Role-Based Access Tiers */}
-              <div className="space-y-4 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
+                {/* Allowed Text & Voice Channels */}
+                <div className="space-y-4 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
+                  <div className="flex items-start gap-2.5 border-b border-white/8 pb-3">
+                    <Hash className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                    <div>
+                      <p className="text-sm font-medium text-white">
+                        {t("server.channelRestrict.title")}
+                      </p>
+                      <p className="text-xs text-zinc-400">
+                        {t("server.channelRestrict.desc")}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Allowed Text Channels */}
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
+                          {t("server.allowedText.title")}
+                        </p>
+                        <p className="text-xs text-zinc-400">
+                          {allowedTextChannelIds.length === 0
+                            ? t("server.allowedText.desc")
+                            : `${allowedTextChannelIds.length} text channel${allowedTextChannelIds.length === 1 ? "" : "s"} selected.`}
+                        </p>
+                      </div>
+                      {allowedTextChannelIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAllowedTextChannelIds([]);
+                            commitServerPatch({ allowedTextChannelIds: [] });
+                          }}
+                          className="rounded-full border border-white/12 px-3 py-1 text-[11px] font-medium text-zinc-300 transition hover:bg-white/10 hover:text-white"
+                        >
+                          Allow All
+                        </button>
+                      )}
+                    </div>
+
+                    {availableTextChannels.length > 0 || extraTextChannelIds.length > 0 ? (
+                      <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto pt-1">
+                        {availableTextChannels.map((ch) => {
+                          const selected = allowedTextChannelIds.includes(ch.id);
+                          return (
+                            <button
+                              key={ch.id}
+                              type="button"
+                              aria-pressed={selected}
+                              onClick={() => toggleAllowedTextChannel(ch.id)}
+                              style={
+                                selected
+                                  ? {
+                                      backgroundColor: "var(--cadence-accent)",
+                                      color: "var(--cadence-accent-fg)",
+                                      borderColor: "transparent",
+                                    }
+                                  : undefined
+                              }
+                              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                                selected
+                                  ? ""
+                                  : "border-white/12 bg-white/[0.04] text-zinc-300 hover:border-white/25 hover:text-white"
+                              }`}
+                            >
+                              {selected && <Check className="h-3 w-3" />}
+                              #{ch.name}
+                            </button>
+                          );
+                        })}
+                        {extraTextChannelIds.map((id) => (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => toggleAllowedTextChannel(id)}
+                            style={{
+                              backgroundColor: "var(--cadence-accent)",
+                              color: "var(--cadence-accent-fg)",
+                              borderColor: "transparent",
+                            }}
+                            className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition"
+                          >
+                            <Check className="h-3 w-3" />
+                            <span>#{id}</span>
+                            <X className="h-3 w-3 opacity-80" />
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-zinc-500">
+                        No selectable text channels found for this server.
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Allowed Voice Channels */}
+                  <div className="space-y-2 border-t border-white/8 pt-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
+                          {t("server.allowedVoice.title")}
+                        </p>
+                        <p className="text-xs text-zinc-400">
+                          {allowedVoiceChannelIds.length === 0
+                            ? t("server.allowedVoice.desc")
+                            : `${allowedVoiceChannelIds.length} voice channel${allowedVoiceChannelIds.length === 1 ? "" : "s"} selected.`}
+                        </p>
+                      </div>
+                      {allowedVoiceChannelIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAllowedVoiceChannelIds([]);
+                            commitServerPatch({ allowedVoiceChannelIds: [] });
+                          }}
+                          className="rounded-full border border-white/12 px-3 py-1 text-[11px] font-medium text-zinc-300 transition hover:bg-white/10 hover:text-white"
+                        >
+                          Allow All
+                        </button>
+                      )}
+                    </div>
+
+                    {availableVoiceChannels.length > 0 || extraVoiceChannelIds.length > 0 ? (
+                      <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto pt-1">
+                        {availableVoiceChannels.map((ch) => {
+                          const selected = allowedVoiceChannelIds.includes(ch.id);
+                          return (
+                            <button
+                              key={ch.id}
+                              type="button"
+                              aria-pressed={selected}
+                              onClick={() => toggleAllowedVoiceChannel(ch.id)}
+                              style={
+                                selected
+                                  ? {
+                                      backgroundColor: "var(--cadence-accent)",
+                                      color: "var(--cadence-accent-fg)",
+                                      borderColor: "transparent",
+                                    }
+                                  : undefined
+                              }
+                              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                                selected
+                                  ? ""
+                                  : "border-white/12 bg-white/[0.04] text-zinc-300 hover:border-white/25 hover:text-white"
+                              }`}
+                            >
+                              {selected && <Check className="h-3 w-3" />}
+                              <Volume2 className="h-3 w-3 opacity-75" />
+                              {ch.name}
+                            </button>
+                          );
+                        })}
+                        {extraVoiceChannelIds.map((id) => (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => toggleAllowedVoiceChannel(id)}
+                            style={{
+                              backgroundColor: "var(--cadence-accent)",
+                              color: "var(--cadence-accent-fg)",
+                              borderColor: "transparent",
+                            }}
+                            className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition"
+                          >
+                            <Check className="h-3 w-3" />
+                            <span>{id}</span>
+                            <X className="h-3 w-3 opacity-80" />
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-zinc-500">
+                        No selectable voice channels found for this server.
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Live Synced Chat Lyrics */}
+                <div className="space-y-2.5 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex items-start gap-2.5">
+                      <Mic2 className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                      <div>
+                        <p className="text-sm font-medium text-white">
+                          Live Synced Lyrics in Discord Chat
+                        </p>
+                        <p className="text-xs text-zinc-400">
+                          Automatically display synced line-by-line lyrics in Discord chat and clean them up when the track finishes.
+                        </p>
+                      </div>
+                    </div>
+                    <ThemeSwitch
+                      checked={liveLyricsInChat}
+                      onChange={(next) => {
+                        setLiveLyricsInChat(next);
+                        commitServerPatch({ liveLyricsInChat: next });
+                      }}
+                      label="Toggle Live Synced Lyrics in Discord Chat"
+                    />
+                  </div>
+                  <div
+                    className={`flex items-center justify-between gap-4 pl-6 transition-opacity ${
+                      liveLyricsInChat ? "opacity-100" : "opacity-45"
+                    }`}
+                  >
+                    <div>
+                      <p className="text-xs font-medium text-zinc-200">
+                        Keep Lyrics as Newest Message
+                      </p>
+                      <p className="text-[11px] text-zinc-400">
+                        When someone chats after the lyrics embed, delete the older lyrics message and post a fresh one at the bottom on the next line update.
+                      </p>
+                    </div>
+                    <ThemeSwitch
+                      checked={liveLyricsRepostNewest}
+                      onChange={(next) => {
+                        setLiveLyricsRepostNewest(next);
+                        commitServerPatch({ liveLyricsRepostNewest: next });
+                      }}
+                      label="Keep Live Synced Lyrics as Newest Message"
+                    />
+                  </div>
+                </div>
+
+                {/* Scheduled Monthly Server Wrapped */}
+                <div className="space-y-3 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex items-start gap-2.5">
+                      <BarChart3 className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                      <div>
+                        <p className="text-sm font-medium text-white">
+                          Scheduled Monthly Server Wrapped
+                        </p>
+                        <p className="text-xs text-zinc-400">
+                          Automatically generate and post a Server Wrapped PNG card on the 1st of each month (09:00 server timezone) and DM opted-in listeners.
+                        </p>
+                      </div>
+                    </div>
+                    <ThemeSwitch
+                      checked={monthlyWrappedEnabled}
+                      onChange={(next) => {
+                        setMonthlyWrappedEnabled(next);
+                        commitServerPatch({ monthlyWrappedEnabled: next });
+                      }}
+                      label="Toggle Scheduled Monthly Server Wrapped"
+                    />
+                  </div>
+                  <div
+                    className={`pl-6 transition-opacity ${
+                      monthlyWrappedEnabled ? "opacity-100" : "opacity-45"
+                    }`}
+                  >
+                    <label className="mb-1 block text-xs text-zinc-300">
+                      Wrapped Announcement Channel
+                    </label>
+                    <select
+                      aria-label="Monthly Wrapped channel"
+                      disabled={!monthlyWrappedEnabled}
+                      value={monthlyWrappedChannelId}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setMonthlyWrappedChannelId(val);
+                        commitServerPatch({ monthlyWrappedChannelId: val || null });
+                      }}
+                      className="w-full rounded-lg border border-white/15 bg-[#121212] px-3 py-2 text-xs text-white outline-none focus:border-white/40 disabled:opacity-50"
+                    >
+                      <option value="" className="bg-[#181818] text-zinc-300">
+                        None (DM opted-in users only)
+                      </option>
+                      {availableTextChannels.map((ch) => (
+                        <option key={ch.id} value={ch.id} className="bg-[#181818] text-white">
+                          #{ch.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </section>
+
+              {/* 6. Access & Roles */}
+              <section
+                id="settings-server-access"
+                className="scroll-mt-4 space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5"
+              >
                 <div className="flex items-center gap-2 border-b border-white/8 pb-3">
                   <Users className="h-4 w-4 text-zinc-400" />
                   <div>
-                    <p className="text-sm font-medium text-white">Discord Role-Based Access Tiers</p>
+                    <h3 className="text-sm font-semibold text-white">
+                      {t("server.section.access")}
+                    </h3>
                     <p className="text-xs text-zinc-400">
                       Permissions cascade upward: User → DJ → Admin → Server / Bot Owner.
                     </p>
@@ -2622,7 +3262,7 @@ export function SettingsView({
                 </div>
 
                 {/* Tier 1: Basic User Access */}
-                <div className="space-y-2">
+                <div className="space-y-2 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <p className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
@@ -2686,7 +3326,7 @@ export function SettingsView({
                 </div>
 
                 {/* Tier 2: DJ Role */}
-                <div className="space-y-2 border-t border-white/8 pt-3">
+                <div className="space-y-2 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <p className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
@@ -2754,7 +3394,7 @@ export function SettingsView({
                 </div>
 
                 {/* Tier 3: Admin Roles */}
-                <div className="space-y-2 border-t border-white/8 pt-3">
+                <div className="space-y-2 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <p className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
@@ -2814,13 +3454,109 @@ export function SettingsView({
                 </div>
 
                 {/* Tier 4: Owners */}
-                <div className="border-t border-white/8 pt-3 text-xs text-zinc-400">
+                <div className="rounded-xl border border-white/8 bg-[#0b0b0b] px-4 py-3 text-xs text-zinc-400">
                   <span className="font-semibold uppercase tracking-wider text-zinc-300">
                     Tier 4 · Server Owner &amp; Bot Owner
                   </span>{" "}
                   - Full access to all playback controls, Server Settings, and System diagnostics &amp; debug logs.
                 </div>
-              </div>
+              </section>
+
+              {/* 7. Backup & Reset */}
+              <section
+                id="settings-server-backup"
+                className="scroll-mt-4 space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5"
+              >
+                <div className="flex items-center gap-2 border-b border-white/8 pb-3">
+                  <Download className="h-4 w-4 text-zinc-400" />
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">
+                      {t("server.section.backup")}
+                    </h3>
+                    <p className="text-xs text-zinc-400">{t("server.backup.desc")}</p>
+                  </div>
+                </div>
+
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-white/8 bg-[#0b0b0b] px-4 py-3 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={serverBackupIncludeIds}
+                    onChange={(e) => setServerBackupIncludeIds(e.target.checked)}
+                    className="mt-0.5 h-3.5 w-3.5 rounded border-white/20 bg-[#121212] accent-[var(--cadence-accent)]"
+                  />
+                  <span>
+                    <span className="block font-medium text-white">
+                      {t("server.backup.includeIds")}
+                    </span>
+                    <span className="text-zinc-400">{t("server.backup.includeIdsDesc")}</span>
+                  </span>
+                </label>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={!settings}
+                    onClick={handleExportServerSettings}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] px-3.5 py-2 text-xs font-medium text-white transition hover:bg-white/12 disabled:opacity-45"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    {t("server.export.button")}
+                  </button>
+
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] px-3.5 py-2 text-xs font-medium text-white transition hover:bg-white/12">
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>{t("server.import.button")}</span>
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={(e) => void handleImportServerSettings(e)}
+                      className="sr-only"
+                    />
+                  </label>
+
+                  {!confirmingServerReset ? (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingServerReset(true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      {t("server.reset.button")}
+                    </button>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-100">
+                      <span>{t("server.reset.confirm")}</span>
+                      <button
+                        type="button"
+                        onClick={handleResetServerSettingsConfirmed}
+                        className="rounded-lg bg-rose-500 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-rose-600"
+                      >
+                        {t("server.reset.button")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmingServerReset(false)}
+                        className="rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1 text-xs font-medium text-zinc-200 transition hover:bg-white/12"
+                      >
+                        {t("common.cancel")}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {serverBackupStatus && (
+                  <div
+                    role="status"
+                    className={`rounded-xl border px-3.5 py-2 text-xs ${
+                      serverBackupStatus.type === "success"
+                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+                        : "border-rose-500/30 bg-rose-500/10 text-rose-200"
+                    }`}
+                  >
+                    {serverBackupStatus.message}
+                  </div>
+                )}
+              </section>
             </div>
           )}
         </>
@@ -2829,70 +3565,98 @@ export function SettingsView({
       {/* SYSTEM & DEBUG TAB */}
       {tab === "system" && canAccessSystemSettings && (
         <div className="space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#121212] p-5">
-            <div>
-              <h2 className="text-base font-semibold text-white">System &amp; Dependencies</h2>
-              <p className="mt-0.5 text-xs text-zinc-400">
-                Inspect runtime versions, Lavalink plugins, package dependencies, and server debug logs.
-              </p>
+          <div className="space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-white">System &amp; Dependencies</h2>
+                <p className="mt-0.5 text-xs text-zinc-400">
+                  Inspect runtime versions, Lavalink plugins, backups, package dependencies, and server debug logs.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={sysLoading}
+                  onClick={() => void loadSystemLogs()}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/10 disabled:opacity-45"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${sysLoading ? "animate-spin" : ""}`} />
+                  Refresh
+                </button>
+                <button
+                  type="button"
+                  disabled={!sysInfo && !sysText}
+                  onClick={async () => {
+                    const bundle = [
+                      `# Cadence Debug Report`,
+                      sysInfo ? JSON.stringify(sysInfo, null, 2) : "",
+                      "",
+                      sysText || "(no logs captured yet)",
+                    ]
+                      .filter(Boolean)
+                      .join("\n");
+                    try {
+                      await navigator.clipboard.writeText(bundle);
+                      setCopiedLogs(true);
+                      setTimeout(() => setCopiedLogs(false), 2000);
+                    } catch {
+                      // Ignore clipboard permission denials
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/10 disabled:opacity-45"
+                >
+                  {copiedLogs ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      Copy Debug Report
+                    </>
+                  )}
+                </button>
+                <a
+                  href={resolveApiUrl("/api/system/logs?download=1")}
+                  download
+                  style={{
+                    backgroundColor: "var(--cadence-accent)",
+                    color: "var(--cadence-accent-fg)",
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold shadow-sm transition hover:brightness-110"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Download .txt
+                </a>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={sysLoading}
-                onClick={() => void loadSystemLogs()}
-                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/10 disabled:opacity-45"
+
+            {sysInfo && (
+              <nav
+                aria-label="System settings sections"
+                className="flex flex-wrap gap-1.5 border-t border-white/8 pt-3"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${sysLoading ? "animate-spin" : ""}`} />
-                Refresh
-              </button>
-              <button
-                type="button"
-                disabled={!sysInfo && !sysText}
-                onClick={async () => {
-                  const bundle = [
-                    `# Cadence Debug Report`,
-                    sysInfo ? JSON.stringify(sysInfo, null, 2) : "",
-                    "",
-                    sysText || "(no logs captured yet)",
-                  ]
-                    .filter(Boolean)
-                    .join("\n");
-                  try {
-                    await navigator.clipboard.writeText(bundle);
-                    setCopiedLogs(true);
-                    setTimeout(() => setCopiedLogs(false), 2000);
-                  } catch {
-                    // Ignore clipboard permission denials
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/10 disabled:opacity-45"
-              >
-                {copiedLogs ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-emerald-400" />
-                    Copied
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5" />
-                    Copy Debug Report
-                  </>
-                )}
-              </button>
-              <a
-                href={resolveApiUrl("/api/system/logs?download=1")}
-                download
-                style={{
-                  backgroundColor: "var(--cadence-accent)",
-                  color: "var(--cadence-accent-fg)",
-                }}
-                className="inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold shadow-sm transition hover:brightness-110"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Download .txt
-              </a>
-            </div>
+                {(
+                  [
+                    { id: "settings-system-status", label: t("system.nav.status") },
+                    { id: "settings-system-domain", label: t("system.nav.domain") },
+                    { id: "settings-system-audio", label: t("system.nav.audio") },
+                    { id: "settings-system-backup", label: t("system.nav.backup") },
+                    { id: "settings-system-logs", label: t("system.nav.logs") },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => scrollToSection(item.id)}
+                    className="rounded-full border border-white/12 bg-white/[0.04] px-3 py-1 text-xs font-medium text-zinc-300 transition hover:border-white/25 hover:bg-white/10 hover:text-white"
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </nav>
+            )}
           </div>
 
           {sysError && (
@@ -2909,499 +3673,778 @@ export function SettingsView({
           ) : (
             sysInfo && (
               <>
-                <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
-                      <Globe className="h-4 w-4 text-zinc-400" />
-                      <div>
-                        <h3 className="text-sm font-semibold text-white">
-                          Public Domain &amp; Dashboard URL
-                        </h3>
-                        <p className="text-xs text-zinc-400">
-                          Used for Discord OAuth2 callbacks, secure cookies, and embed links.
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDomainInput(window.location.origin);
-                        setDomainStatus(null);
-                      }}
-                      className="rounded-full border border-white/12 bg-white/[0.04] px-3 py-1 text-[11px] font-medium text-zinc-300 transition hover:bg-white/10 hover:text-white"
-                    >
-                      Use Current URL
-                    </button>
-                  </div>
-
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    <input
-                      type="url"
-                      value={domainInput}
-                      onChange={(e) => {
-                        setDomainInput(e.target.value);
-                        if (domainStatus) setDomainStatus(null);
-                      }}
-                      placeholder="https://music.example.com"
-                      aria-label="Public Domain or Dashboard URL"
-                      className="min-w-0 flex-1 rounded-xl border border-white/12 bg-[#0b0b0b] px-3.5 py-2 font-mono text-xs text-white outline-none transition focus:border-white/40"
-                    />
-                    <button
-                      type="button"
-                      disabled={domainSaving}
-                      onClick={() => void handleSaveDomain()}
-                      style={{
-                        backgroundColor: "var(--cadence-accent)",
-                        color: "var(--cadence-accent-fg)",
-                      }}
-                      className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold shadow-sm transition hover:brightness-110 disabled:opacity-50"
-                    >
-                      {domainSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                      {domainSaving ? "Saving..." : "Save Domain"}
-                    </button>
-                  </div>
-
-                  {domainStatus && (
-                    <div
-                      className={`rounded-xl border px-3.5 py-2 text-xs ${
-                        domainStatus.type === "success"
-                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
-                          : "border-rose-500/30 bg-rose-500/10 text-rose-200"
-                      }`}
-                    >
-                      {domainStatus.message}
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/8 bg-[#0b0b0b] px-3.5 py-2.5 text-xs">
-                    <div className="min-w-0">
-                      <span className="text-zinc-400">Discord OAuth2 Redirect URI: </span>
-                      <code className="break-all font-mono text-zinc-200">
-                        {(domainInput.trim().replace(/\/+$/, "") ||
-                          sysInfo.domain?.dashboardUrl ||
-                          window.location.origin) + "/api/auth/callback"}
-                      </code>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const uri =
-                          (domainInput.trim().replace(/\/+$/, "") ||
-                            sysInfo.domain?.dashboardUrl ||
-                            window.location.origin) + "/api/auth/callback";
-                        try {
-                          await navigator.clipboard.writeText(uri);
-                          setCopiedRedirect(true);
-                          setTimeout(() => setCopiedRedirect(false), 1800);
-                        } catch {
-                          // Ignore clipboard denial
-                        }
-                      }}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition hover:bg-white/10 hover:text-white"
-                    >
-                      {copiedRedirect ? (
-                        <>
-                          <Check className="h-3 w-3 text-emerald-400" />
-                          Copied
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3 w-3" />
-                          Copy URI
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </section>
-
-                {/* Stuck-Track Recovery Timeout */}
-                <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <h3 className="text-sm font-semibold text-white">
-                        {t("system.timeout.title")}
-                      </h3>
-                      <p className="text-xs text-zinc-400">{t("system.timeout.desc")}</p>
-                    </div>
-                    <span className="rounded-md bg-white/10 px-2 py-0.5 text-xs font-semibold tabular-nums text-white">
-                      {stuckTimeoutSec}s ({stuckTimeoutSec * 1000}ms)
-                    </span>
-                  </div>
-
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                    <div className="min-w-0 flex-1">
-                      <NumericSlider
-                        value={stuckTimeoutSec}
-                        min={5}
-                        max={60}
-                        step={5}
-                        suffix="s"
-                        ariaLabel={t("system.timeout.title")}
-                        onChange={(next) => {
-                          setStuckTimeoutSec(next);
-                          if (timeoutStatus) setTimeoutStatus(null);
-                        }}
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      disabled={timeoutSaving}
-                      onClick={() => void handleSaveTimeout()}
-                      style={{
-                        backgroundColor: "var(--cadence-accent)",
-                        color: "var(--cadence-accent-fg)",
-                      }}
-                      className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold shadow-sm transition hover:brightness-110 disabled:opacity-50"
-                    >
-                      {timeoutSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                      {timeoutSaving ? "Saving..." : "Save Timeout"}
-                    </button>
-                  </div>
-
-                  {timeoutStatus && (
-                    <div
-                      className={`rounded-xl border px-3.5 py-2 text-xs ${
-                        timeoutStatus.type === "success"
-                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
-                          : "border-rose-500/30 bg-rose-500/10 text-rose-200"
-                      }`}
-                    >
-                      {timeoutStatus.message}
-                    </div>
-                  )}
-                </section>
-
-                {/* System Timezone & Live Clock */}
-                {(() => {
-                  const zonedNow = getZonedDateTime(new Date(clockTick), systemTimezone);
-                  const browserTz =
-                    typeof Intl !== "undefined"
-                      ? normalizeTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone, "UTC")
-                      : "UTC";
-                  const tzOptions = COMMON_TIMEZONES.some((z) => z.id === systemTimezone)
-                    ? COMMON_TIMEZONES
-                    : [{ id: systemTimezone, label: systemTimezone }, ...COMMON_TIMEZONES];
-                  return (
-                    <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex items-start gap-2.5">
-                          <Clock className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
-                          <div>
-                            <h3 className="text-sm font-semibold text-white">
-                              System Timezone &amp; Live Clock
-                            </h3>
-                            <p className="text-xs text-zinc-400">
-                              Default timezone for Cadence date/time displays, Wrapped periods, and scheduled monthly summaries.
-                            </p>
-                          </div>
-                        </div>
-                        <div className="rounded-lg border border-white/10 bg-[#0b0b0b] px-3 py-1.5 text-right">
-                          <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                            System Date &amp; Time
-                          </p>
-                          <p className="text-xs font-semibold tabular-nums text-white">
-                            {zonedNow.dateStr} • {zonedNow.timeStr}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <select
-                          aria-label="System timezone"
-                          value={systemTimezone}
-                          onChange={(e) => {
-                            const nextTz = normalizeTimeZone(e.target.value, "UTC");
-                            setSystemTimezone(nextTz);
-                            if (timezoneStatus) setTimezoneStatus(null);
-                          }}
-                          className="min-w-0 flex-1 rounded-xl border border-white/15 bg-[#0b0b0b] px-3 py-2 text-xs text-white outline-none focus:border-white/40"
-                        >
-                          {tzOptions.map((tz) => (
-                            <option key={tz.id} value={tz.id} className="bg-[#181818] text-white">
-                              {tz.label}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          disabled={timezoneSaving}
-                          onClick={() => {
-                            setSystemTimezone(browserTz);
-                            void handleSaveTimezone(browserTz);
-                          }}
-                          className="shrink-0 rounded-xl border border-white/15 bg-white/[0.06] px-3 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/12 hover:text-white disabled:opacity-50"
-                        >
-                          Use My Timezone ({browserTz})
-                        </button>
-                        <button
-                          type="button"
-                          disabled={timezoneSaving}
-                          onClick={() => void handleSaveTimezone()}
-                          style={{
-                            backgroundColor: "var(--cadence-accent)",
-                            color: "var(--cadence-accent-fg)",
-                          }}
-                          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold shadow-sm transition hover:brightness-110 disabled:opacity-50"
-                        >
-                          {timezoneSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                          {timezoneSaving ? "Saving..." : "Save Timezone"}
-                        </button>
-                      </div>
-
-                      {timezoneStatus && (
-                        <div
-                          className={`rounded-xl border px-3.5 py-2 text-xs ${
-                            timezoneStatus.type === "success"
-                              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
-                              : "border-rose-500/30 bg-rose-500/10 text-rose-200"
-                          }`}
-                        >
-                          {timezoneStatus.message}
-                        </div>
-                      )}
-                    </section>
-                  );
-                })()}
-
-                {/* Server Invite Restriction (Bot Owner Only) */}
-                <section className="space-y-3 rounded-2xl border border-white/10 bg-[#121212] p-5">
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="flex items-start gap-2.5">
-                      <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-sm font-semibold text-white">
-                            Bot Owner-Only Server Invites
-                          </h3>
-                          {!isBotOwner && (
-                            <span className="rounded-full border border-white/15 bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium text-zinc-300">
-                              Bot Owner Only
-                            </span>
-                          )}
-                        </div>
-                        <p className="mt-0.5 text-xs text-zinc-400">
-                          Restrict inviting Cadence to other Discord servers so only the Bot Owner can add it. Hides dashboard invite links for everyone else and automatically leaves unauthorized servers on join.
-                        </p>
-                      </div>
-                    </div>
-                    <ThemeSwitch
-                      checked={ownerOnlyInvites}
-                      disabled={!isBotOwner || invitesSaving}
-                      onChange={(next) => {
-                        if (!isBotOwner || invitesSaving) return;
-                        void handleToggleOwnerOnlyInvites(next);
-                      }}
-                      label="Restrict inviting Cadence to other Discord servers to Bot Owner only"
-                    />
-                  </div>
-
-                  <p className="text-[11px] text-zinc-500">
-                    Tip: For an additional hard block on Discord&apos;s own authorization screen, you can also toggle off <strong>Public Bot</strong> in the Discord Developer Portal under <strong>Bot</strong>.
-                  </p>
-
-                  {invitesStatus && (
-                    <div
-                      className={`rounded-xl border px-3.5 py-2 text-xs ${
-                        invitesStatus.type === "success"
-                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
-                          : "border-rose-500/30 bg-rose-500/10 text-rose-200"
-                      }`}
-                    >
-                      {invitesStatus.message}
-                    </div>
-                  )}
-                </section>
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <section className="space-y-3 rounded-2xl border border-white/10 bg-[#121212] p-5">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-sm font-semibold text-white">Runtime</h3>
-                      <button
-                        type="button"
-                        onClick={handleCheckUpdates}
-                        disabled={updateChecking}
-                        className="rounded-full border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-white/10 disabled:opacity-50"
-                      >
-                        {updateChecking ? "Checking..." : "Check for updates"}
-                      </button>
-                    </div>
-                    <dl className="grid grid-cols-2 gap-y-2 text-xs">
-                      <dt className="text-zinc-400">Cadence</dt>
-                      <dd className="text-right font-mono text-white">v{sysInfo.appVersion}</dd>
-                      <dt className="text-zinc-400">Updates</dt>
-                      <dd className="text-right font-mono">
-                        {updateChecking || sysInfo.update?.status === "checking" ? (
-                          <span className="text-zinc-400">Checking...</span>
-                        ) : sysInfo.update?.updateAvailable && sysInfo.update.latestVersion ? (
-                          sysInfo.update.releaseUrl ? (
-                            <a
-                              href={sysInfo.update.releaseUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300 transition hover:bg-emerald-500/25"
-                            >
-                              Update v{sysInfo.update.latestVersion}
-                            </a>
-                          ) : (
-                            <span className="inline-flex items-center rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
-                              Update v{sysInfo.update.latestVersion}
-                            </span>
-                          )
-                        ) : sysInfo.update?.status === "up_to_date" ? (
-                          <span className="text-emerald-300">Up to date</span>
-                        ) : sysInfo.update?.status === "error" ? (
-                          <span className="text-rose-300" title={sysInfo.update.error || undefined}>
-                            Check failed
-                          </span>
-                        ) : (
-                          <span className="text-zinc-400">Idle</span>
-                        )}
-                      </dd>
-                      <dt className="text-zinc-400">Runtime</dt>
-                      <dd className="text-right font-mono text-white">
-                        {sysInfo.runtime.name} v{sysInfo.runtime.version}
-                      </dd>
-                      <dt className="text-zinc-400">Platform</dt>
-                      <dd className="text-right font-mono text-zinc-200">
-                        {sysInfo.runtime.platform}/{sysInfo.runtime.arch}
-                      </dd>
-                      <dt className="text-zinc-400">Uptime</dt>
-                      <dd className="text-right font-mono text-zinc-200">
-                        {Math.floor(sysInfo.runtime.uptimeSeconds / 3600)}h{" "}
-                        {Math.floor((sysInfo.runtime.uptimeSeconds % 3600) / 60)}m{" "}
-                        {sysInfo.runtime.uptimeSeconds % 60}s
-                      </dd>
-                      <dt className="text-zinc-400">Memory RSS</dt>
-                      <dd className="text-right font-mono text-zinc-200">
-                        {sysInfo.runtime.memoryRssMb} MB
-                      </dd>
-                    </dl>
-                  </section>
-
-                  <section className="space-y-3 rounded-2xl border border-white/10 bg-[#121212] p-5">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-sm font-semibold text-white">Audio Engine (Lavalink)</h3>
+                {/* 1. Status & Runtime */}
+                <section id="settings-system-status" className="scroll-mt-4 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-white">
+                      {t("system.section.status")}
+                    </h3>
+                    <div className="flex flex-wrap items-center gap-2">
                       <span
-                        className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                          sysInfo.lavalink.connected
-                            ? "bg-emerald-500/15 text-emerald-300"
-                            : "bg-rose-500/15 text-rose-300"
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+                          sysInfo.discordActivityEnabled
+                            ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-300"
+                            : "border-white/10 bg-white/[0.04] text-zinc-400"
                         }`}
                       >
                         <span
                           className={`h-1.5 w-1.5 rounded-full ${
-                            sysInfo.lavalink.connected ? "bg-emerald-400" : "bg-rose-400"
+                            sysInfo.discordActivityEnabled ? "bg-emerald-400" : "bg-zinc-500"
                           }`}
                         />
-                        {sysInfo.lavalink.connected ? "Online" : "Offline"}
+                        {t("system.badge.discordActivity")}:{" "}
+                        {sysInfo.discordActivityEnabled ? "Enabled" : "Disabled"}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.05] px-2.5 py-0.5 text-[11px] font-medium text-zinc-200">
+                        {t("system.badge.multiBotWorkers")}:{" "}
+                        <strong className="font-mono text-white">
+                          {sysInfo.multiBotCount ?? 0}
+                        </strong>
                       </span>
                     </div>
-                    <dl className="grid grid-cols-2 gap-y-2 text-xs">
-                      <dt className="text-zinc-400">Lavalink</dt>
-                      <dd className="text-right font-mono text-white">
-                        {sysInfo.lavalink.version || "-"}
-                      </dd>
-                      <dt className="text-zinc-400">Lavaplayer</dt>
-                      <dd className="text-right font-mono text-zinc-200">
-                        {sysInfo.lavalink.lavaplayer || "-"}
-                      </dd>
-                      <dt className="text-zinc-400">JVM</dt>
-                      <dd className="text-right font-mono text-zinc-200">
-                        {sysInfo.lavalink.jvm || "-"}
-                      </dd>
-                    </dl>
-                    {sysInfo.lavalink.plugins.length > 0 && (
-                      <div className="border-t border-white/8 pt-2.5">
-                        <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                          Lavalink Plugins
-                        </p>
-                        <div className="flex flex-wrap gap-1.5">
-                          {sysInfo.lavalink.plugins.map((p) => (
-                            <span
-                              key={p.name}
-                              className="rounded-md border border-white/10 bg-[#0b0b0b] px-2 py-0.5 font-mono text-[11px] text-zinc-200"
-                            >
-                              {p.name} {p.version}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </section>
-                </div>
+                  </div>
 
-                <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5">
-                  <h3 className="text-sm font-semibold text-white">Package Dependencies</h3>
                   <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                        Dependencies
-                      </p>
-                      <div className="divide-y divide-white/[0.06] rounded-xl border border-white/8 bg-[#0b0b0b] px-3">
-                        {Object.entries(sysInfo.dependencies).map(([name, ver]) => (
-                          <div
-                            key={name}
-                            className="flex items-center justify-between py-2 text-xs"
-                          >
-                            <span className="font-mono text-zinc-200">{name}</span>
-                            <span className="font-mono text-zinc-400">{ver}</span>
-                          </div>
-                        ))}
+                    <section className="space-y-3 rounded-2xl border border-white/10 bg-[#121212] p-5">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-sm font-semibold text-white">Runtime</h4>
+                        <button
+                          type="button"
+                          onClick={handleCheckUpdates}
+                          disabled={updateChecking}
+                          className="rounded-full border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-white/10 disabled:opacity-50"
+                        >
+                          {updateChecking ? "Checking..." : "Check for updates"}
+                        </button>
                       </div>
-                    </div>
-                    <div>
-                      <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                        Dev &amp; Build Toolchain
-                      </p>
-                      <div className="divide-y divide-white/[0.06] rounded-xl border border-white/8 bg-[#0b0b0b] px-3">
-                        {Object.entries(sysInfo.devDependencies).map(([name, ver]) => (
-                          <div
-                            key={name}
-                            className="flex items-center justify-between py-2 text-xs"
-                          >
-                            <span className="font-mono text-zinc-200">{name}</span>
-                            <span className="font-mono text-zinc-400">{ver}</span>
-                          </div>
-                        ))}
+                      <dl className="grid grid-cols-2 gap-y-2 text-xs">
+                        <dt className="text-zinc-400">Cadence</dt>
+                        <dd className="text-right font-mono text-white">v{sysInfo.appVersion}</dd>
+                        <dt className="text-zinc-400">Updates</dt>
+                        <dd className="text-right font-mono">
+                          {updateChecking || sysInfo.update?.status === "checking" ? (
+                            <span className="text-zinc-400">Checking...</span>
+                          ) : sysInfo.update?.updateAvailable && sysInfo.update.latestVersion ? (
+                            sysInfo.update.releaseUrl ? (
+                              <a
+                                href={sysInfo.update.releaseUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300 transition hover:bg-emerald-500/25"
+                              >
+                                Update v{sysInfo.update.latestVersion}
+                              </a>
+                            ) : (
+                              <span className="inline-flex items-center rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                                Update v{sysInfo.update.latestVersion}
+                              </span>
+                            )
+                          ) : sysInfo.update?.status === "up_to_date" ? (
+                            <span className="text-emerald-300">Up to date</span>
+                          ) : sysInfo.update?.status === "error" ? (
+                            <span className="text-rose-300" title={sysInfo.update.error || undefined}>
+                              Check failed
+                            </span>
+                          ) : (
+                            <span className="text-zinc-400">Idle</span>
+                          )}
+                        </dd>
+                        <dt className="text-zinc-400">Runtime</dt>
+                        <dd className="text-right font-mono text-white">
+                          {sysInfo.runtime.name} v{sysInfo.runtime.version}
+                        </dd>
+                        <dt className="text-zinc-400">Platform</dt>
+                        <dd className="text-right font-mono text-zinc-200">
+                          {sysInfo.runtime.platform}/{sysInfo.runtime.arch}
+                        </dd>
+                        <dt className="text-zinc-400">Uptime</dt>
+                        <dd className="text-right font-mono text-zinc-200">
+                          {Math.floor(sysInfo.runtime.uptimeSeconds / 3600)}h{" "}
+                          {Math.floor((sysInfo.runtime.uptimeSeconds % 3600) / 60)}m{" "}
+                          {sysInfo.runtime.uptimeSeconds % 60}s
+                        </dd>
+                        <dt className="text-zinc-400">Memory RSS</dt>
+                        <dd className="text-right font-mono text-zinc-200">
+                          {sysInfo.runtime.memoryRssMb} MB
+                        </dd>
+                      </dl>
+                    </section>
+
+                    <section className="space-y-3 rounded-2xl border border-white/10 bg-[#121212] p-5">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-sm font-semibold text-white">Audio Engine (Lavalink)</h4>
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            sysInfo.lavalink.connected
+                              ? "bg-emerald-500/15 text-emerald-300"
+                              : "bg-rose-500/15 text-rose-300"
+                          }`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              sysInfo.lavalink.connected ? "bg-emerald-400" : "bg-rose-400"
+                            }`}
+                          />
+                          {sysInfo.lavalink.connected ? "Online" : "Offline"}
+                        </span>
                       </div>
-                    </div>
+                      <dl className="grid grid-cols-2 gap-y-2 text-xs">
+                        <dt className="text-zinc-400">Lavalink</dt>
+                        <dd className="text-right font-mono text-white">
+                          {sysInfo.lavalink.version || "-"}
+                        </dd>
+                        <dt className="text-zinc-400">Lavaplayer</dt>
+                        <dd className="text-right font-mono text-zinc-200">
+                          {sysInfo.lavalink.lavaplayer || "-"}
+                        </dd>
+                        <dt className="text-zinc-400">JVM</dt>
+                        <dd className="text-right font-mono text-zinc-200">
+                          {sysInfo.lavalink.jvm || "-"}
+                        </dd>
+                      </dl>
+                      {sysInfo.lavalink.plugins.length > 0 && (
+                        <div className="border-t border-white/8 pt-2.5">
+                          <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                            Lavalink Plugins
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {sysInfo.lavalink.plugins.map((p) => (
+                              <span
+                                key={p.name}
+                                className="rounded-md border border-white/10 bg-[#0b0b0b] px-2 py-0.5 font-mono text-[11px] text-zinc-200"
+                              >
+                                {p.name} {p.version}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </section>
                   </div>
                 </section>
 
-                <section className="space-y-3 rounded-2xl border border-white/10 bg-[#121212] p-5">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-semibold text-white">
-                      Recent Server Logs ({sysLogs.length} / {sysInfo.logCount} buffered)
-                    </h3>
-                    <span className="text-[11px] text-zinc-500">Secrets redacted automatically</span>
-                  </div>
-                  <div className="max-h-80 overflow-y-auto rounded-xl border border-white/10 bg-[#080808] p-3 font-mono text-[11px] leading-relaxed">
-                    {sysLogs.length === 0 ? (
-                      <p className="text-zinc-500">No log lines captured yet.</p>
-                    ) : (
-                      sysLogs.map((entry, idx) => (
-                        <div key={`${entry.ts}-${idx}`} className="flex gap-2 border-b border-white/[0.03] py-0.5 last:border-b-0">
-                          <span className="shrink-0 text-zinc-600">
-                            {new Date(entry.ts).toISOString().slice(11, 19)}
-                          </span>
-                          <span
-                            className={`w-12 shrink-0 uppercase ${
-                              entry.level === "error"
-                                ? "text-rose-400"
-                                : entry.level === "warn"
-                                  ? "text-amber-300"
-                                  : "text-zinc-400"
+                {/* 2. Domain & Security */}
+                <section id="settings-system-domain" className="scroll-mt-4 space-y-4">
+                  <h3 className="text-sm font-semibold text-white">
+                    {t("system.section.domain")}
+                  </h3>
+
+                  <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <Globe className="h-4 w-4 text-zinc-400" />
+                        <div>
+                          <h4 className="text-sm font-semibold text-white">
+                            Public Domain &amp; Dashboard URL
+                          </h4>
+                          <p className="text-xs text-zinc-400">
+                            Used for Discord OAuth2 callbacks, secure cookies, and embed links.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDomainInput(window.location.origin);
+                          setDomainStatus(null);
+                        }}
+                        className="rounded-full border border-white/12 bg-white/[0.04] px-3 py-1 text-[11px] font-medium text-zinc-300 transition hover:bg-white/10 hover:text-white"
+                      >
+                        Use Current URL
+                      </button>
+                    </div>
+
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <input
+                        type="url"
+                        value={domainInput}
+                        onChange={(e) => {
+                          setDomainInput(e.target.value);
+                          if (domainStatus) setDomainStatus(null);
+                        }}
+                        placeholder="https://music.example.com"
+                        aria-label="Public Domain or Dashboard URL"
+                        className="min-w-0 flex-1 rounded-xl border border-white/12 bg-[#0b0b0b] px-3.5 py-2 font-mono text-xs text-white outline-none transition focus:border-white/40"
+                      />
+                      <button
+                        type="button"
+                        disabled={domainSaving}
+                        onClick={() => void handleSaveDomain()}
+                        style={{
+                          backgroundColor: "var(--cadence-accent)",
+                          color: "var(--cadence-accent-fg)",
+                        }}
+                        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold shadow-sm transition hover:brightness-110 disabled:opacity-50"
+                      >
+                        {domainSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        {domainSaving ? "Saving..." : "Save Domain"}
+                      </button>
+                    </div>
+
+                    {domainStatus && (
+                      <div
+                        className={`rounded-xl border px-3.5 py-2 text-xs ${
+                          domainStatus.type === "success"
+                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+                            : "border-rose-500/30 bg-rose-500/10 text-rose-200"
+                        }`}
+                      >
+                        {domainStatus.message}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/8 bg-[#0b0b0b] px-3.5 py-2.5 text-xs">
+                      <div className="min-w-0">
+                        <span className="text-zinc-400">Discord OAuth2 Redirect URI: </span>
+                        <code className="break-all font-mono text-zinc-200">
+                          {(domainInput.trim().replace(/\/+$/, "") ||
+                            sysInfo.domain?.dashboardUrl ||
+                            window.location.origin) + "/api/auth/callback"}
+                        </code>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const uri =
+                            (domainInput.trim().replace(/\/+$/, "") ||
+                              sysInfo.domain?.dashboardUrl ||
+                              window.location.origin) + "/api/auth/callback";
+                          try {
+                            await navigator.clipboard.writeText(uri);
+                            setCopiedRedirect(true);
+                            setTimeout(() => setCopiedRedirect(false), 1800);
+                          } catch {
+                            // Ignore clipboard denial
+                          }
+                        }}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition hover:bg-white/10 hover:text-white"
+                      >
+                        {copiedRedirect ? (
+                          <>
+                            <Check className="h-3 w-3 text-emerald-400" />
+                            Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" />
+                            Copy URI
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </section>
+
+                  {/* Server Invite Restriction (Bot Owner Only) */}
+                  <section className="space-y-3 rounded-2xl border border-white/10 bg-[#121212] p-5">
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="flex items-start gap-2.5">
+                        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h4 className="text-sm font-semibold text-white">
+                              Bot Owner-Only Server Invites
+                            </h4>
+                            {!isBotOwner && (
+                              <span className="rounded-full border border-white/15 bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium text-zinc-300">
+                                Bot Owner Only
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-xs text-zinc-400">
+                            Restrict inviting Cadence to other Discord servers so only the Bot Owner can add it. Hides dashboard invite links for everyone else and automatically leaves unauthorized servers on join.
+                          </p>
+                        </div>
+                      </div>
+                      <ThemeSwitch
+                        checked={ownerOnlyInvites}
+                        disabled={!isBotOwner || invitesSaving}
+                        onChange={(next) => {
+                          if (!isBotOwner || invitesSaving) return;
+                          void handleToggleOwnerOnlyInvites(next);
+                        }}
+                        label="Restrict inviting Cadence to other Discord servers to Bot Owner only"
+                      />
+                    </div>
+
+                    <p className="text-[11px] text-zinc-500">
+                      Tip: For an additional hard block on Discord&apos;s own authorization screen, you can also toggle off <strong>Public Bot</strong> in the Discord Developer Portal under <strong>Bot</strong>.
+                    </p>
+
+                    {invitesStatus && (
+                      <div
+                        className={`rounded-xl border px-3.5 py-2 text-xs ${
+                          invitesStatus.type === "success"
+                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+                            : "border-rose-500/30 bg-rose-500/10 text-rose-200"
+                        }`}
+                      >
+                        {invitesStatus.message}
+                      </div>
+                    )}
+                  </section>
+                </section>
+
+                {/* 3. Audio & Runtime Tuning */}
+                <section id="settings-system-audio" className="scroll-mt-4 space-y-4">
+                  <h3 className="text-sm font-semibold text-white">
+                    {t("system.section.audio")}
+                  </h3>
+
+                  {/* Stuck-Track Recovery Timeout */}
+                  <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h4 className="text-sm font-semibold text-white">
+                          {t("system.timeout.title")}
+                        </h4>
+                        <p className="text-xs text-zinc-400">{t("system.timeout.desc")}</p>
+                      </div>
+                      <span className="rounded-md bg-white/10 px-2 py-0.5 text-xs font-semibold tabular-nums text-white">
+                        {stuckTimeoutSec}s ({stuckTimeoutSec * 1000}ms)
+                      </span>
+                    </div>
+
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                      <div className="min-w-0 flex-1">
+                        <NumericSlider
+                          value={stuckTimeoutSec}
+                          min={5}
+                          max={60}
+                          step={5}
+                          suffix="s"
+                          ariaLabel={t("system.timeout.title")}
+                          onChange={(next) => {
+                            setStuckTimeoutSec(next);
+                            if (timeoutStatus) setTimeoutStatus(null);
+                          }}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={timeoutSaving}
+                        onClick={() => void handleSaveTimeout()}
+                        style={{
+                          backgroundColor: "var(--cadence-accent)",
+                          color: "var(--cadence-accent-fg)",
+                        }}
+                        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold shadow-sm transition hover:brightness-110 disabled:opacity-50"
+                      >
+                        {timeoutSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        {timeoutSaving ? "Saving..." : "Save Timeout"}
+                      </button>
+                    </div>
+
+                    {timeoutStatus && (
+                      <div
+                        className={`rounded-xl border px-3.5 py-2 text-xs ${
+                          timeoutStatus.type === "success"
+                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+                            : "border-rose-500/30 bg-rose-500/10 text-rose-200"
+                        }`}
+                      >
+                        {timeoutStatus.message}
+                      </div>
+                    )}
+                  </section>
+
+                  {/* System Timezone & Live Clock */}
+                  {(() => {
+                    const zonedNow = getZonedDateTime(new Date(clockTick), systemTimezone);
+                    const browserTz =
+                      typeof Intl !== "undefined"
+                        ? normalizeTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone, "UTC")
+                        : "UTC";
+                    const tzOptions = getTimezoneOptions(systemTimezone);
+                    return (
+                      <section className="space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-start gap-2.5">
+                            <Clock className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                            <div>
+                              <h4 className="text-sm font-semibold text-white">
+                                System Timezone &amp; Live Clock
+                              </h4>
+                              <p className="text-xs text-zinc-400">
+                                Default timezone for Cadence date/time displays, Wrapped periods, and scheduled monthly summaries.
+                              </p>
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-white/10 bg-[#0b0b0b] px-3 py-1.5 text-right">
+                            <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                              System Date &amp; Time
+                            </p>
+                            <p className="text-xs font-semibold tabular-nums text-white">
+                              {zonedNow.dateStr} • {zonedNow.timeStr}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select
+                            aria-label="System timezone"
+                            value={systemTimezone}
+                            onChange={(e) => {
+                              const nextTz = normalizeTimeZone(e.target.value, "UTC");
+                              setSystemTimezone(nextTz);
+                              if (timezoneStatus) setTimezoneStatus(null);
+                            }}
+                            className="min-w-0 flex-1 rounded-xl border border-white/15 bg-[#0b0b0b] px-3 py-2 text-xs text-white outline-none focus:border-white/40"
+                          >
+                            {tzOptions.map((tz) => (
+                              <option key={tz.id} value={tz.id} className="bg-[#181818] text-white">
+                                {tz.label}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={timezoneSaving}
+                            onClick={() => {
+                              setSystemTimezone(browserTz);
+                              void handleSaveTimezone(browserTz);
+                            }}
+                            className="shrink-0 rounded-xl border border-white/15 bg-white/[0.06] px-3 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/12 hover:text-white disabled:opacity-50"
+                          >
+                            Use My Timezone ({browserTz})
+                          </button>
+                          <button
+                            type="button"
+                            disabled={timezoneSaving}
+                            onClick={() => void handleSaveTimezone()}
+                            style={{
+                              backgroundColor: "var(--cadence-accent)",
+                              color: "var(--cadence-accent-fg)",
+                            }}
+                            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold shadow-sm transition hover:brightness-110 disabled:opacity-50"
+                          >
+                            {timezoneSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                            {timezoneSaving ? "Saving..." : "Save Timezone"}
+                          </button>
+                        </div>
+
+                        {timezoneStatus && (
+                          <div
+                            className={`rounded-xl border px-3.5 py-2 text-xs ${
+                              timezoneStatus.type === "success"
+                                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+                                : "border-rose-500/30 bg-rose-500/10 text-rose-200"
                             }`}
                           >
-                            [{entry.level}]
+                            {timezoneStatus.message}
+                          </div>
+                        )}
+                      </section>
+                    );
+                  })()}
+                </section>
+
+                {/* 4. Full Install Backup & Migration */}
+                <section
+                  id="settings-system-backup"
+                  className="scroll-mt-4 space-y-4 rounded-2xl border border-white/10 bg-[#121212] p-5"
+                >
+                  <div className="border-b border-white/8 pb-3">
+                    <h3 className="text-sm font-semibold text-white">
+                      {t("system.section.backup")}
+                    </h3>
+                    <p className="mt-0.5 text-xs text-zinc-400">{t("system.backup.desc")}</p>
+                  </div>
+
+                  {/* Export sub-card */}
+                  <div className="space-y-3 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
+                    <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
+                      {t("system.backup.exportButton")}
+                    </h4>
+
+                    <div className="space-y-2 text-xs">
+                      <label className="flex cursor-pointer items-center gap-2 text-zinc-200">
+                        <input
+                          type="checkbox"
+                          checked={sysExportIncludeHistory}
+                          onChange={(e) => setSysExportIncludeHistory(e.target.checked)}
+                          className="h-3.5 w-3.5 rounded border-white/20 bg-[#121212] accent-[var(--cadence-accent)]"
+                        />
+                        <span>{t("system.backup.includeHistory")}</span>
+                      </label>
+
+                      {isBotOwner && (
+                        <label className="flex cursor-pointer items-center gap-2 text-amber-200">
+                          <input
+                            type="checkbox"
+                            checked={sysExportIncludeCredentials}
+                            onChange={(e) => setSysExportIncludeCredentials(e.target.checked)}
+                            className="h-3.5 w-3.5 rounded border-white/20 bg-[#121212] accent-[var(--cadence-accent)]"
+                          />
+                          <span>{t("system.backup.includeCredentials")}</span>
+                        </label>
+                      )}
+                    </div>
+
+                    {isBotOwner && sysExportIncludeCredentials && (
+                      <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-200">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                        <span>{t("system.backup.includeCredentialsWarn")}</span>
+                      </div>
+                    )}
+
+                    {sysExportError && (
+                      <div
+                        role="alert"
+                        className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+                      >
+                        {sysExportError}
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={sysExporting}
+                      onClick={() => void handleExportFullBackup()}
+                      style={{
+                        backgroundColor: "var(--cadence-accent)",
+                        color: "var(--cadence-accent-fg)",
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold shadow-sm transition hover:brightness-110 disabled:opacity-50"
+                    >
+                      {sysExporting ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Download className="h-3.5 w-3.5" />
+                      )}
+                      {t("system.backup.exportButton")}
+                    </button>
+                  </div>
+
+                  {/* Import sub-card */}
+                  <div className="space-y-3 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
+                    <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
+                      {t("system.backup.importButton")}
+                    </h4>
+
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] px-3.5 py-2 text-xs font-medium text-white transition hover:bg-white/12">
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>Choose Backup JSON</span>
+                        <input
+                          type="file"
+                          accept=".json,application/json"
+                          onChange={(e) => void handleSelectSystemBackupFile(e)}
+                          className="sr-only"
+                        />
+                      </label>
+                      {sysImportFileName && (
+                        <span className="truncate font-mono text-[11px] text-zinc-300">
+                          {sysImportFileName}
+                        </span>
+                      )}
+                    </div>
+
+                    {sysImportError && (
+                      <div
+                        role="alert"
+                        className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+                      >
+                        {sysImportError}
+                      </div>
+                    )}
+
+                    {sysImportSummary && (
+                      <div className="space-y-3 rounded-lg border border-white/10 bg-[#121212] p-3.5 text-xs">
+                        <p className="text-zinc-200">
+                          {t("system.backup.summary", {
+                            guilds: sysImportSummary.guildSettings,
+                            playlists: sysImportSummary.playlists,
+                            community: sysImportSummary.guildPlaylists,
+                            pins: sysImportSummary.pinnedTracks,
+                            prefs: sysImportSummary.userPreferences,
+                            history: sysImportSummary.playHistory,
+                          })}
+                        </p>
+
+                        <div className="flex flex-wrap gap-2 text-[11px]">
+                          <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-zinc-300">
+                            App Config: {sysImportSummary.hasAppConfig ? "Yes" : "No"}
                           </span>
-                          <span className="min-w-0 whitespace-pre-wrap break-words text-zinc-200">
-                            {entry.message}
+                          <span
+                            className={`rounded-full border px-2 py-0.5 ${
+                              sysImportSummary.hasCredentials
+                                ? "border-amber-500/30 bg-amber-500/10 text-amber-200"
+                                : "border-white/10 bg-white/[0.04] text-zinc-400"
+                            }`}
+                          >
+                            Credentials: {sysImportSummary.hasCredentials ? "Included" : "No"}
                           </span>
                         </div>
-                      ))
+
+                        <div className="space-y-2 border-t border-white/8 pt-2.5">
+                          <label className="flex cursor-pointer items-center gap-2 text-zinc-200">
+                            <input
+                              type="radio"
+                              name="system-backup-import-mode"
+                              checked={sysImportMode === "merge"}
+                              onChange={() => setSysImportMode("merge")}
+                              className="h-3.5 w-3.5 accent-[var(--cadence-accent)]"
+                            />
+                            <span>{t("system.backup.modeMerge")}</span>
+                          </label>
+                          <label className="flex cursor-pointer items-center gap-2 text-rose-200">
+                            <input
+                              type="radio"
+                              name="system-backup-import-mode"
+                              checked={sysImportMode === "replace"}
+                              onChange={() => setSysImportMode("replace")}
+                              className="h-3.5 w-3.5 accent-[var(--cadence-accent)]"
+                            />
+                            <span>{t("system.backup.modeReplace")}</span>
+                          </label>
+                        </div>
+
+                        <div className="space-y-2 border-t border-white/8 pt-2.5">
+                          {sysImportSummary.playHistory > 0 && (
+                            <label className="flex cursor-pointer items-center gap-2 text-zinc-200">
+                              <input
+                                type="checkbox"
+                                checked={sysImportIncludeHistory}
+                                onChange={(e) => setSysImportIncludeHistory(e.target.checked)}
+                                className="h-3.5 w-3.5 rounded border-white/20 bg-[#0b0b0b] accent-[var(--cadence-accent)]"
+                              />
+                              <span>{t("system.backup.includeHistory")}</span>
+                            </label>
+                          )}
+                          {isBotOwner && sysImportSummary.hasCredentials && (
+                            <label className="flex cursor-pointer items-center gap-2 text-amber-200">
+                              <input
+                                type="checkbox"
+                                checked={sysImportIncludeCredentials}
+                                onChange={(e) => setSysImportIncludeCredentials(e.target.checked)}
+                                className="h-3.5 w-3.5 rounded border-white/20 bg-[#0b0b0b] accent-[var(--cadence-accent)]"
+                              />
+                              <span>{t("system.backup.includeCredentials")}</span>
+                            </label>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={sysImporting}
+                          onClick={() => void handleImportFullBackup()}
+                          style={{
+                            backgroundColor: "var(--cadence-accent)",
+                            color: "var(--cadence-accent-fg)",
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold shadow-sm transition hover:brightness-110 disabled:opacity-50"
+                        >
+                          {sysImporting ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Upload className="h-3.5 w-3.5" />
+                          )}
+                          {sysImporting ? "Importing..." : t("system.backup.importButton")}
+                        </button>
+                      </div>
+                    )}
+
+                    {sysImportResult && (
+                      <div
+                        role="status"
+                        className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200"
+                      >
+                        Imported ({sysImportResult.mode}):{" "}
+                        {sysImportResult.imported.guildSettings} servers,{" "}
+                        {sysImportResult.imported.playlists} playlists,{" "}
+                        {sysImportResult.imported.guildPlaylists} community playlists,{" "}
+                        {sysImportResult.imported.pinnedTracks} pinned tracks,{" "}
+                        {sysImportResult.imported.userPreferences} profiles,{" "}
+                        {sysImportResult.imported.playHistory} history entries.
+                      </div>
                     )}
                   </div>
+                </section>
+
+                {/* 5. Diagnostics & Logs */}
+                <section id="settings-system-logs" className="scroll-mt-4 space-y-4">
+                  <h3 className="text-sm font-semibold text-white">
+                    {t("system.section.logs")}
+                  </h3>
+
+                  <section className="rounded-2xl border border-white/10 bg-[#121212]">
+                    <details className="group">
+                      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-2xl p-5 text-sm font-semibold text-white marker:content-none hover:bg-white/[0.02]">
+                        <span>{t("system.dependencies.toggle")}</span>
+                        <ChevronDown className="h-4 w-4 shrink-0 text-zinc-400 transition-transform group-open:rotate-180" />
+                      </summary>
+                      <div className="grid gap-4 border-t border-white/8 px-5 pb-5 pt-4 sm:grid-cols-2">
+                        <div>
+                          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                            Dependencies
+                          </p>
+                          <div className="divide-y divide-white/[0.06] rounded-xl border border-white/8 bg-[#0b0b0b] px-3">
+                            {Object.entries(sysInfo.dependencies).map(([name, ver]) => (
+                              <div
+                                key={name}
+                                className="flex items-center justify-between py-2 text-xs"
+                              >
+                                <span className="font-mono text-zinc-200">{name}</span>
+                                <span className="font-mono text-zinc-400">{ver}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                        <div>
+                          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                            Dev &amp; Build Toolchain
+                          </p>
+                          <div className="divide-y divide-white/[0.06] rounded-xl border border-white/8 bg-[#0b0b0b] px-3">
+                            {Object.entries(sysInfo.devDependencies).map(([name, ver]) => (
+                              <div
+                                key={name}
+                                className="flex items-center justify-between py-2 text-xs"
+                              >
+                                <span className="font-mono text-zinc-200">{name}</span>
+                                <span className="font-mono text-zinc-400">{ver}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </details>
+                  </section>
+
+                  <section className="space-y-3 rounded-2xl border border-white/10 bg-[#121212] p-5">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-sm font-semibold text-white">
+                        Recent Server Logs ({sysLogs.length} / {sysInfo.logCount} buffered)
+                      </h4>
+                      <span className="text-[11px] text-zinc-500">Secrets redacted automatically</span>
+                    </div>
+                    <div className="max-h-80 overflow-y-auto rounded-xl border border-white/10 bg-[#080808] p-3 font-mono text-[11px] leading-relaxed">
+                      {sysLogs.length === 0 ? (
+                        <p className="text-zinc-500">No log lines captured yet.</p>
+                      ) : (
+                        sysLogs.map((entry, idx) => (
+                          <div key={`${entry.ts}-${idx}`} className="flex gap-2 border-b border-white/[0.03] py-0.5 last:border-b-0">
+                            <span className="shrink-0 text-zinc-600">
+                              {new Date(entry.ts).toISOString().slice(11, 19)}
+                            </span>
+                            <span
+                              className={`w-12 shrink-0 uppercase ${
+                                entry.level === "error"
+                                  ? "text-rose-400"
+                                  : entry.level === "warn"
+                                    ? "text-amber-300"
+                                    : "text-zinc-400"
+                              }`}
+                            >
+                              [{entry.level}]
+                            </span>
+                            <span className="min-w-0 whitespace-pre-wrap break-words text-zinc-200">
+                              {entry.message}
+                            </span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </section>
                 </section>
               </>
             )

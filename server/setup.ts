@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import type { Context, Hono } from "hono";
+import { validateBackupBundle } from "@shared/backup";
 import type {
   SearchSource,
   SetupCompletePayload,
@@ -93,6 +94,8 @@ export async function verifyDiscordBotToken(rawToken: string): Promise<TokenTest
     messageContentIntentEnabled,
   };
 }
+
+const MAX_SETUP_IMPORT_BYTES = 25 * 1024 * 1024;
 
 function verifySetupGuard(c: Context, bodySetupToken?: string): Response | null {
   if (!config.needsSetup) {
@@ -263,6 +266,74 @@ export function registerSetupRoutes(
     return c.json({
       ok: true,
       meta: bot.getBotMeta(probe),
+    });
+  });
+
+  app.post("/api/setup/import", async (c) => {
+    if (!config.needsSetup) {
+      return c.json({ error: "Cadence is already configured." }, 403);
+    }
+
+    const contentLength = Number.parseInt(c.req.header("content-length") || "0", 10);
+    if (Number.isFinite(contentLength) && contentLength > MAX_SETUP_IMPORT_BYTES) {
+      return c.json({ error: "Backup file is too large (max 25 MB)." }, 413);
+    }
+
+    let rawText = "";
+    try {
+      rawText = await c.req.text();
+    } catch {
+      return c.json({ error: "Failed to read request body." }, 400);
+    }
+    if (Buffer.byteLength(rawText, "utf8") > MAX_SETUP_IMPORT_BYTES) {
+      return c.json({ error: "Backup file is too large (max 25 MB)." }, 413);
+    }
+
+    let body: {
+      setupToken?: unknown;
+      bundle?: unknown;
+      includeCredentials?: unknown;
+      includeHistory?: unknown;
+      format?: unknown;
+    };
+    try {
+      const parsed = JSON.parse(rawText);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return c.json({ error: "Invalid JSON request body." }, 400);
+      }
+      body = parsed as typeof body;
+    } catch {
+      return c.json({ error: "Invalid JSON request body." }, 400);
+    }
+
+    const blocked = verifySetupGuard(
+      c,
+      typeof body.setupToken === "string" ? body.setupToken : undefined
+    );
+    if (blocked) return blocked;
+
+    const rawBundle =
+      body.bundle !== undefined
+        ? body.bundle
+        : body.format === "cadence-backup"
+          ? body
+          : undefined;
+    const validated = validateBackupBundle(rawBundle);
+    if (!validated.ok) {
+      return c.json({ error: validated.error }, 400);
+    }
+
+    const result = db.importFullBackup(validated.bundle, {
+      mode: "merge",
+      includeCredentials: Boolean(body.includeCredentials),
+      includeHistory: body.includeHistory !== false,
+      skipSetupCompleted: true,
+    });
+    applyStoredConfig(db.getAppConfig());
+
+    return c.json({
+      ok: true,
+      ...result,
     });
   });
 }

@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ChangeEvent } from "react";
 import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
   Database,
   Disc3,
@@ -20,14 +21,20 @@ import {
   Server,
   ShieldCheck,
   Sparkles,
+  Upload,
 } from "lucide-react";
+import { summarizeBackupBundle, validateBackupBundle } from "@shared/backup";
 import type {
   AppMetaDTO,
+  BackupImportResultDTO,
+  BackupImportSummaryDTO,
+  CadenceBackupBundleDTO,
   SearchSource,
   SetupStatusDTO,
   TokenTestResultDTO,
   UserPreferencesDTO,
 } from "@shared/types";
+import { useI18n } from "../i18n";
 import {
   BACKGROUND_MODES,
   THEME_ACCENTS,
@@ -108,6 +115,7 @@ APPLE_MUSIC_TOKEN=
 OWNER_USER_ID=`;
 
 export function OnboardingWizard({ onComplete }: Props) {
+  const { t } = useI18n();
   const [step, setStep] = useState<Step>(1);
   const [statusLoading, setStatusLoading] = useState(true);
   const [setupStatus, setSetupStatus] = useState<SetupStatusDTO | null>(null);
@@ -134,6 +142,14 @@ export function OnboardingWizard({ onComplete }: Props) {
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [completedMeta, setCompletedMeta] = useState<AppMetaDTO | null>(null);
+  const [migrationBundle, setMigrationBundle] = useState<CadenceBackupBundleDTO | null>(null);
+  const [migrationSummary, setMigrationSummary] = useState<BackupImportSummaryDTO | null>(null);
+  const [migrationFileName, setMigrationFileName] = useState("");
+  const [migrationIncludeHistory, setMigrationIncludeHistory] = useState(true);
+  const [migrationIncludeCredentials, setMigrationIncludeCredentials] = useState(false);
+  const [migrationError, setMigrationError] = useState<string | null>(null);
+  const [migrationImporting, setMigrationImporting] = useState(false);
+  const [migrationResult, setMigrationResult] = useState<BackupImportResultDTO | null>(null);
   const [themePrefs, setThemePrefs] = useState<UserPreferencesDTO>(() =>
     loadCachedPreferences()
   );
@@ -274,6 +290,116 @@ export function OnboardingWizard({ onComplete }: Props) {
       setErrorMsg("Network error while launching Cadence.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleMigrationFileSelect = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setMigrationError(null);
+    setMigrationResult(null);
+    setMigrationBundle(null);
+    setMigrationSummary(null);
+    setMigrationFileName(file.name);
+    setMigrationIncludeCredentials(false);
+    setMigrationIncludeHistory(true);
+
+    try {
+      const text = await file.text();
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        setMigrationError("Selected file is not valid JSON.");
+        return;
+      }
+      const validated = validateBackupBundle(parsed);
+      if (!validated.ok) {
+        setMigrationError(validated.error);
+        return;
+      }
+      const summary = summarizeBackupBundle(validated.bundle);
+      setMigrationBundle(validated.bundle);
+      setMigrationSummary(summary);
+      setMigrationIncludeHistory(summary.playHistory > 0);
+      setMigrationIncludeCredentials(false);
+    } catch {
+      setMigrationError("Failed to read backup file.");
+    }
+  };
+
+  const handleImportMigrationBackup = async () => {
+    if (!migrationBundle || !migrationSummary) return;
+    if (setupStatus?.setupTokenRequired && !setupToken.trim()) {
+      setMigrationError("Enter the Setup Passcode below before importing a backup.");
+      return;
+    }
+
+    setMigrationError(null);
+    setMigrationImporting(true);
+    const shouldIncludeHistory = migrationIncludeHistory && migrationSummary.playHistory > 0;
+    const shouldIncludeCreds = migrationIncludeCredentials && migrationSummary.hasCredentials;
+
+    try {
+      const res = await fetch("/api/setup/import", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(setupToken.trim() ? { "x-setup-token": setupToken.trim() } : {}),
+        },
+        body: JSON.stringify({
+          bundle: migrationBundle,
+          setupToken: setupToken.trim() || undefined,
+          includeCredentials: shouldIncludeCreds,
+          includeHistory: shouldIncludeHistory,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as BackupImportResultDTO & {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        setMigrationError(data.error || `Failed to import backup (HTTP ${res.status}).`);
+        return;
+      }
+      setMigrationResult({
+        mode: data.mode,
+        imported: data.imported,
+        prefill: data.prefill,
+      });
+
+      if (data.prefill) {
+        if (typeof data.prefill.dashboardUrl === "string" && data.prefill.dashboardUrl.trim()) {
+          setDashboardUrl(data.prefill.dashboardUrl.trim());
+        }
+        if (typeof data.prefill.botPrefix === "string" && data.prefill.botPrefix.trim()) {
+          setBotPrefix(data.prefill.botPrefix.trim());
+        }
+        if (data.prefill.defaultSearchSource) {
+          setDefaultSearchSource(data.prefill.defaultSearchSource);
+        }
+        if (shouldIncludeCreds) {
+          if (typeof data.prefill.clientId === "string" && data.prefill.clientId.trim()) {
+            setDiscordClientId(data.prefill.clientId.trim());
+          }
+          if (
+            typeof data.prefill.clientSecret === "string" &&
+            data.prefill.clientSecret.trim()
+          ) {
+            setDiscordClientSecret(data.prefill.clientSecret.trim());
+          }
+          if (typeof data.prefill.botToken === "string" && data.prefill.botToken.trim()) {
+            setDiscordToken(data.prefill.botToken.trim());
+            setTokenResult(null);
+            setTokenError(null);
+          }
+        }
+      }
+    } catch {
+      setMigrationError("Network error while importing backup.");
+    } finally {
+      setMigrationImporting(false);
     }
   };
 
@@ -427,6 +553,132 @@ export function OnboardingWizard({ onComplete }: Props) {
                 </p>
               )}
             </div>
+
+            <details className="group rounded-xl border border-white/10 bg-[#0b0b0b]/80">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-medium text-white marker:content-none hover:bg-white/[0.03]">
+                <span className="flex items-center gap-2">
+                  <Upload className="h-4 w-4 text-zinc-400" />
+                  {t("setup.migration.title")}
+                </span>
+                <ChevronDown className="h-4 w-4 shrink-0 text-zinc-400 transition-transform group-open:rotate-180" />
+              </summary>
+              <div className="space-y-3 border-t border-white/8 px-4 py-3.5 text-xs">
+                <p className="text-zinc-400">{t("setup.migration.desc")}</p>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-white/12">
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>{t("setup.migration.importButton")}</span>
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={(e) => void handleMigrationFileSelect(e)}
+                      className="sr-only"
+                    />
+                  </label>
+                  {migrationFileName && (
+                    <span className="truncate font-mono text-[11px] text-zinc-300">
+                      {migrationFileName}
+                    </span>
+                  )}
+                </div>
+
+                {migrationError && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-200"
+                  >
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                    <span>{migrationError}</span>
+                  </div>
+                )}
+
+                {migrationSummary && !migrationResult && (
+                  <div className="space-y-3 rounded-lg border border-white/10 bg-[#121212] p-3">
+                    <div className="grid grid-cols-2 gap-1.5 text-[11px] text-zinc-300 sm:grid-cols-3">
+                      <span>Servers: <strong className="text-white">{migrationSummary.guildSettings}</strong></span>
+                      <span>Playlists: <strong className="text-white">{migrationSummary.playlists}</strong></span>
+                      <span>Community: <strong className="text-white">{migrationSummary.guildPlaylists}</strong></span>
+                      <span>Pinned Tracks: <strong className="text-white">{migrationSummary.pinnedTracks}</strong></span>
+                      <span>Preferences: <strong className="text-white">{migrationSummary.userPreferences}</strong></span>
+                      <span>History: <strong className="text-white">{migrationSummary.playHistory}</strong></span>
+                      <span>App Config: <strong className="text-white">{migrationSummary.hasAppConfig ? "Yes" : "No"}</strong></span>
+                      <span>Credentials: <strong className={migrationSummary.hasCredentials ? "text-amber-300" : "text-zinc-400"}>{migrationSummary.hasCredentials ? "Included" : "No"}</strong></span>
+                    </div>
+
+                    <div className="space-y-2 border-t border-white/8 pt-2.5">
+                      {migrationSummary.playHistory > 0 && (
+                        <label className="flex cursor-pointer items-center gap-2 text-xs text-zinc-200">
+                          <input
+                            type="checkbox"
+                            checked={migrationIncludeHistory}
+                            onChange={(e) => setMigrationIncludeHistory(e.target.checked)}
+                            className="h-3.5 w-3.5 rounded border-white/20 bg-[#0b0b0b] accent-[var(--cadence-accent)]"
+                          />
+                          <span>{t("setup.migration.includeHistory")}</span>
+                        </label>
+                      )}
+                      {migrationSummary.hasCredentials && (
+                        <label className="flex cursor-pointer items-center gap-2 text-xs text-amber-200">
+                          <input
+                            type="checkbox"
+                            checked={migrationIncludeCredentials}
+                            onChange={(e) => setMigrationIncludeCredentials(e.target.checked)}
+                            className="h-3.5 w-3.5 rounded border-white/20 bg-[#0b0b0b] accent-[var(--cadence-accent)]"
+                          />
+                          <span>{t("setup.migration.includeCredentials")}</span>
+                        </label>
+                      )}
+                    </div>
+
+                    {setupStatus?.setupTokenRequired && !setupToken.trim() && (
+                      <p className="text-[11px] text-amber-300">
+                        Enter the Setup Passcode below before clicking Import Backup.
+                      </p>
+                    )}
+
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={
+                          migrationImporting ||
+                          Boolean(setupStatus?.setupTokenRequired && !setupToken.trim())
+                        }
+                        onClick={() => void handleImportMigrationBackup()}
+                        style={{
+                          backgroundColor: "var(--cadence-accent)",
+                          color: "var(--cadence-accent-fg)",
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition hover:brightness-110 disabled:opacity-50"
+                      >
+                        {migrationImporting ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Upload className="h-3.5 w-3.5" />
+                        )}
+                        {migrationImporting ? "Importing..." : "Import Backup"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {migrationResult && (
+                  <div
+                    role="status"
+                    className="flex items-start gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-200"
+                  >
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                    <span>
+                      {t("setup.migration.success", {
+                        guilds: migrationResult.imported.guildSettings,
+                        playlists: migrationResult.imported.playlists,
+                        history: migrationResult.imported.playHistory,
+                      })}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </details>
 
             <div>
               <p className="text-xs font-medium text-zinc-400">

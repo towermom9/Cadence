@@ -4,26 +4,40 @@ on:
   # 1. Manual trigger ("Run workflow" button in GitHub Actions tab)
   workflow_dispatch:
     inputs:
+      build_cadence:
+        description: "Build and push Cadence app image"
+        required: false
+        default: true
+        type: boolean
+      build_lavalink:
+        description: "Build and push Lavalink audio image"
+        required: false
+        default: false
+        type: boolean
+      platforms:
+        description: "Target platforms (e.g. linux/amd64 or linux/amd64,linux/arm64)"
+        required: false
+        default: "linux/amd64"
+        type: string
       tag:
         description: "Custom image tag (leave empty to use package.json version)"
         required: false
         default: ""
-      platforms:
-        description: "Target platforms"
-        required: false
-        default: "linux/amd64"
-        type: choice
-        options:
-          - linux/amd64
-          - linux/amd64,linux/arm64
+        type: string
 
-  # 2. Trigger automatically when package.json or lavalink config changes on main, or on v*.*.* tags
+  # 2. Trigger automatically on relevant changes on main, or on v*.*.* release tags
   push:
     branches:
       - main
     paths:
-      - "package.json"
+      - "server/**"
+      - "shared/**"
+      - "web/**"
       - "lavalink/**"
+      - "Dockerfile"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/docker-publish.yml"
     tags:
       - "v*.*.*"
 
@@ -37,7 +51,78 @@ env:
   LAVALINK_IMAGE_NAME: ${{ github.repository }}-lavalink
 
 jobs:
+  detect-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      build_cadence: ${{ steps.detect.outputs.build_cadence }}
+      build_lavalink: ${{ steps.detect.outputs.build_lavalink }}
+      platforms: ${{ steps.detect.outputs.platforms }}
+    steps:
+      - name: Checkout repository history
+        if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Determine images to build
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+          INPUT_CADENCE: ${{ inputs.build_cadence }}
+          INPUT_LAVALINK: ${{ inputs.build_lavalink }}
+          INPUT_PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          PLATFORMS="$(echo "${INPUT_PLATFORMS:-linux/amd64}" | xargs)"
+          if [ -z "$PLATFORMS" ]; then
+            PLATFORMS="linux/amd64"
+          fi
+
+          BUILD_CADENCE="false"
+          BUILD_LAVALINK="false"
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$INPUT_CADENCE" = "true" ]; then
+              BUILD_CADENCE="true"
+            fi
+            if [ "$INPUT_LAVALINK" = "true" ]; then
+              BUILD_LAVALINK="true"
+            fi
+          elif [[ "$REF" == refs/tags/* ]]; then
+            BUILD_CADENCE="true"
+            BUILD_LAVALINK="true"
+          else
+            ZERO_SHA="0000000000000000000000000000000000000000"
+            if [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = "$ZERO_SHA" ]; then
+              echo "Initial push or missing before SHA; building both images."
+              BUILD_CADENCE="true"
+              BUILD_LAVALINK="true"
+            elif ! CHANGED_FILES="$(git diff --name-only "$BEFORE_SHA" "$AFTER_SHA" 2>/dev/null)"; then
+              echo "git diff failed (force push or shallow history); building both images."
+              BUILD_CADENCE="true"
+              BUILD_LAVALINK="true"
+            else
+              echo "Changed files between $BEFORE_SHA and $AFTER_SHA:"
+              echo "$CHANGED_FILES"
+              if echo "$CHANGED_FILES" | grep -qE '^(server/|shared/|web/|Dockerfile|package\.json|bun\.lock|\.github/workflows/docker-publish\.yml)'; then
+                BUILD_CADENCE="true"
+              fi
+              if echo "$CHANGED_FILES" | grep -qE '^(lavalink/|\.github/workflows/docker-publish\.yml)'; then
+                BUILD_LAVALINK="true"
+              fi
+            fi
+          fi
+
+          echo "build_cadence=$BUILD_CADENCE" >> "$GITHUB_OUTPUT"
+          echo "build_lavalink=$BUILD_LAVALINK" >> "$GITHUB_OUTPUT"
+          echo "platforms=$PLATFORMS" >> "$GITHUB_OUTPUT"
+          echo "Selected: build_cadence=$BUILD_CADENCE build_lavalink=$BUILD_LAVALINK platforms=$PLATFORMS"
+
   verify:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.build_cadence == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -60,7 +145,8 @@ jobs:
         run: bun run verify
 
   build-cadence:
-    needs: verify
+    needs: [detect-changes, verify]
+    if: needs.detect-changes.outputs.build_cadence == 'true' && needs.verify.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -77,7 +163,7 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU (for multi-arch builds)
-        if: ${{ contains(inputs.platforms, 'arm64') }}
+        if: ${{ contains(needs.detect-changes.outputs.platforms, 'arm64') }}
         uses: docker/setup-qemu-action@v4
 
       - name: Set up Docker Buildx
@@ -107,7 +193,7 @@ jobs:
         with:
           context: .
           file: ./Dockerfile
-          platforms: ${{ inputs.platforms || 'linux/amd64' }}
+          platforms: ${{ needs.detect-changes.outputs.platforms || 'linux/amd64' }}
           push: true
           provenance: false
           sbom: false
@@ -117,7 +203,8 @@ jobs:
           cache-to: type=gha,mode=max,scope=cadence
 
   build-lavalink:
-    needs: verify
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.build_lavalink == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -134,7 +221,7 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU (for multi-arch builds)
-        if: ${{ contains(inputs.platforms, 'arm64') }}
+        if: ${{ contains(needs.detect-changes.outputs.platforms, 'arm64') }}
         uses: docker/setup-qemu-action@v4
 
       - name: Set up Docker Buildx
@@ -164,7 +251,7 @@ jobs:
         with:
           context: ./lavalink
           file: ./lavalink/Dockerfile
-          platforms: ${{ inputs.platforms || 'linux/amd64' }}
+          platforms: ${{ needs.detect-changes.outputs.platforms || 'linux/amd64' }}
           push: true
           provenance: false
           sbom: false

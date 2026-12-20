@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ApplicationIntegrationType,
+  ChannelType,
   InteractionContextType,
   MessageFlags,
   PermissionFlagsBits,
@@ -755,5 +756,52 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
       0
     );
     expect(totalCount).toBeLessThanOrEqual(40);
+  });
+
+  test("getGuildVoiceChannels returns sorted voice and stage channels only", () => {
+    const guildId = "guild-vc-filter";
+    const channels = [
+      { id: "c-text", name: "general", type: ChannelType.GuildText },
+      { id: "c-cat", name: "Voice Channels", type: ChannelType.GuildCategory },
+      { id: "c-voice-z", name: "Zen Lounge", type: ChannelType.GuildVoice },
+      { id: "c-stage", name: "Acoustic Stage", type: ChannelType.GuildStageVoice },
+      { id: "c-voice-m", name: "Music Room", type: ChannelType.GuildVoice },
+    ];
+    const mockGuild = {
+      id: guildId,
+      channels: {
+        cache: {
+          filter: (fn: (ch: (typeof channels)[number]) => boolean) => {
+            const matched = channels.filter(fn);
+            return {
+              sort: (cmp: (a: (typeof channels)[number], b: (typeof channels)[number]) => number) =>
+                matched.slice().sort(cmp),
+            };
+          },
+        },
+      },
+    };
+
+    const internal = bot as unknown as {
+      client: {
+        guilds: {
+          cache: {
+            get: (id: string) => typeof mockGuild | undefined;
+          };
+        };
+      };
+    };
+    const prevGet = internal.client.guilds.cache.get;
+    try {
+      internal.client.guilds.cache.get = (id: string) => (id === guildId ? mockGuild : undefined);
+      expect(bot.getGuildVoiceChannels(guildId)).toEqual([
+        { id: "c-stage", name: "Acoustic Stage" },
+        { id: "c-voice-m", name: "Music Room" },
+        { id: "c-voice-z", name: "Zen Lounge" },
+      ]);
+      expect(bot.getGuildVoiceChannels("unknown-guild")).toEqual([]);
+    } finally {
+      internal.client.guilds.cache.get = prevGet;
+    }
   });
 });

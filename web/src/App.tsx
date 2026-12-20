@@ -1433,6 +1433,7 @@ export function App() {
                     onUpdatePreferences={socket.updatePreferences}
                     onLoadSettings={socket.requestSettings}
                     onSaveSettings={socket.updateSettings}
+                    onResetSettings={socket.resetSettings}
                   />
                 )}
                 </Suspense>
