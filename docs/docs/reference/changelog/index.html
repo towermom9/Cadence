@@ -72,7 +72,25 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-4-3">v0.4.3 <span class="release-badge">Latest</span> <span class="release-date">2026-12-21</span></h2>
+        <h2 id="v0-4-4">v0.4.4 <span class="release-badge">Latest</span> <span class="release-date">2026-12-21</span></h2>
+        <ul>
+          <li>Fixed <strong>Mobile Menus &amp; Popup Sheets</strong> (<code>web/src/components/MobilePopupSheet.tsx</code>, <code>web/src/index.css</code>, <code>NowPlayingView.tsx</code>, <code>LibraryView.tsx</code>, <code>TopBar.tsx</code>, <code>ContextMenu.tsx</code>):</li>
+          <li>Added reusable <code>MobilePopupSheet</code> built on native <code>&lt;dialog&gt;</code> (<code>showModal()</code>, <code>closedby=&quot;any&quot;</code> with Safari outside-pointer fallback, and <code>dialog:modal</code> / <code>dialog::backdrop</code> scroll containment without locking <code>html</code>/<code>body</code> overflow), styled to match the long-press <code>ContextMenu</code> floating bottom sheet (<code>rounded-2xl border border-white/10 bg-[#212121]</code>, dimmed <code>bg-black/65</code> backdrop, safe-area bottom inset, title + close button, scrollable body, and touch event isolation).</li>
+          <li>Unified mobile Audio Effects under <code>effectsOpen</code> so both the hero <code>FX</code> pill and the queue sheet sliders button open a <code>MobilePopupSheet</code> instead of overlapping dropdowns or inline panels; moved mobile Sleep Timer (with Pause/Disconnect action toggle, 5-90m grid, End of song, and Off button) into <code>MobilePopupSheet</code>.</li>
+          <li>Converted mobile Library <code>Sort by</code> and TopBar menus (<code>Listening</code>, <code>Server/Cast</code>, and <code>User</code>) to <code>MobilePopupSheet</code> while keeping desktop popovers intact.</li>
+          <li>Updated <code>ContextMenu</code> mobile bottom sheet with safe-area bottom inset and <code>overscroll-contain</code>.</li>
+          <li>Fixed <strong>Mobile Library Overflow &amp; Collapsed Sheet Header Spacing</strong> (<code>App.tsx</code>, <code>LibraryView.tsx</code>, <code>NowPlayingView.tsx</code>):</li>
+          <li>Added <code>overflow-x-hidden</code> on <code>&lt;main id=&quot;main-content&quot;&gt;</code> and <code>w-full min-w-0</code> on its inner wrapper.</li>
+          <li>Made Library tab pills horizontally scrollable (<code>no-scrollbar overflow-x-auto</code>) with <code>shrink-0 whitespace-nowrap</code>, and made Create Playlist inputs/forms flexible (<code>min-w-0 flex-1</code>) so nothing clips off-screen on narrow phones.</li>
+          <li>Tightened collapsed <code>64px</code> Now Playing peek-bar padding (<code>py-1.5</code> grab handle, <code>py-2</code> tabs, <code>ml-1 mr-0.5</code> sliders button) so controls sit centered without crowding the bottom-right corner.</li>
+          <li>Added <strong><code>DESIGN.md</code></strong> Design System Specification (<code>DESIGN.md</code>, <code>AGENTS.md</code>, <code>README.md</code>):</li>
+          <li>Documented brand principles, <code>--cadence-*</code> tokens, all 9 accents, 3 background modes, z-index/top-layer stacking, Desktop (Tauri v2 shell/splash, Cadence Manager, <code>&gt;= 1024px</code> web), Web (breakpoints, overflow containment, queue timeline, Settings, Onboarding, Discord Activity), Mobile (3-state GPU sheet + mandatory <code>MobilePopupSheet</code> standard), WCAG 2.2 accessibility, localization, and UI Do's &amp; Don'ts.</li>
+          <li>Linked <code>DESIGN.md</code> in <code>AGENTS.md</code> (with <code>MobilePopupSheet.tsx</code> guardrail) and <code>README.md</code>.</li>
+          <li>Added regression tests in <code>tests/mobileSheet.test.ts</code> guarding <code>DESIGN.md</code>, <code>MobilePopupSheet.tsx</code> native <code>&lt;dialog&gt;</code> usage, <code>LibraryView</code> / <code>&lt;main&gt;</code> overflow fixes, and <code>index.css</code> modal scroll containment.</li>
+          <li>Bumped version to <code>0.4.4</code> across <code>package.json</code>, <code>desktop/src-tauri/tauri.conf.json</code>, <code>desktop/src-tauri/Cargo.toml</code>, <code>desktop/splash/index.html</code>, and <code>windows/manager-ui.ts</code>.</li>
+        </ul>
+
+        <h2 id="v0-4-3">v0.4.3 <span class="release-date">2026-12-21</span></h2>
         <ul>
           <li>Added <strong>Full Install Backup &amp; Migration</strong> (<code>shared/backup.ts</code>, <code>server/db.ts</code>, <code>server/setup.ts</code>, <code>server/web.ts</code>, <code>OnboardingWizard.tsx</code>, <code>SettingsView.tsx</code>):</li>
           <li>Added versioned JSON backup bundles (<code>format: &quot;cadence-backup&quot;</code>, <code>schemaVersion: 1</code>) via <code>exportFullBackup</code> and atomic transactional <code>importFullBackup</code> (<code>merge</code> and <code>replace</code> modes; <code>replace</code> clears only backed-up tables while preserving active <code>sessions</code>).</li>

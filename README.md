@@ -14,6 +14,7 @@
   <a href="https://towermom9.github.io/Cadence/docs/guides/localization/">Localization</a> &middot;
   <a href="https://towermom9.github.io/Cadence/docs/reference/commands/">Commands</a> &middot;
   <a href="https://towermom9.github.io/Cadence/docs/reference/changelog/">Changelog</a> &middot;
+  <a href="./DESIGN.md">Design System</a> &middot;
   <a href="./SECURITY.md">Security</a>
 </p>
 

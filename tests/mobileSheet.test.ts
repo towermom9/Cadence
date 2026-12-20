@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   MOBILE_ART_BASE_RADIUS,
   MOBILE_SHEET_FULL_Y,
@@ -152,5 +154,50 @@ describe("web/src/utils/mobileSheet 3-state sheet geometry", () => {
     expect(computeSnapDurationMs(0, 0)).toBe(150);
     expect(computeSnapDurationMs(350, 0)).toBe(210);
     expect(computeSnapDurationMs(120, 2.0)).toBe(140);
+  });
+});
+
+const REPO_ROOT = join(import.meta.dir, "..");
+
+describe("DESIGN.md and mobile sheet/layout regressions", () => {
+  test("DESIGN.md documents Desktop, Web, and Mobile sections including MobilePopupSheet", () => {
+    const designPath = join(REPO_ROOT, "DESIGN.md");
+    expect(existsSync(designPath)).toBe(true);
+
+    const content = readFileSync(designPath, "utf8");
+    expect(content).toMatch(/^#{1,6}\s+.*Desktop/im);
+    expect(content).toMatch(/^#{1,6}\s+.*Web/im);
+    expect(content).toMatch(/^#{1,6}\s+.*Mobile/im);
+    expect(content).toContain("MobilePopupSheet");
+  });
+
+  test("MobilePopupSheet uses native <dialog> with showModal, closedby, and closedBy fallback", () => {
+    const sheetPath = join(REPO_ROOT, "web", "src", "components", "MobilePopupSheet.tsx");
+    expect(existsSync(sheetPath)).toBe(true);
+
+    const content = readFileSync(sheetPath, "utf8");
+    expect(content).toContain("<dialog");
+    expect(content).toContain("showModal");
+    expect(content).toContain("closedby");
+    expect(content).toContain("closedBy");
+  });
+
+  test("LibraryView tab strip scrolls horizontally with MobilePopupSheet and App <main> clips X overflow", () => {
+    const libraryContent = readFileSync(
+      join(REPO_ROOT, "web", "src", "components", "LibraryView.tsx"),
+      "utf8"
+    );
+    expect(libraryContent).toContain("overflow-x-auto");
+    expect(libraryContent).toContain("MobilePopupSheet");
+
+    const appContent = readFileSync(join(REPO_ROOT, "web", "src", "App.tsx"), "utf8");
+    expect(appContent).toMatch(/<main\b[^>]*overflow-x-hidden/s);
+  });
+
+  test("index.css styles dialog:modal with overscroll-behavior: contain and avoids body overflow: hidden locking", () => {
+    const cssContent = readFileSync(join(REPO_ROOT, "web", "src", "index.css"), "utf8");
+    expect(cssContent).toContain("dialog:modal");
+    expect(cssContent).toContain("overscroll-behavior: contain");
+    expect(cssContent).not.toMatch(/(?:^|[\s,}])body\s*\{[^}]*overflow\s*:\s*hidden/i);
   });
 });

@@ -804,7 +804,7 @@ export function ContextMenu({
           ref={menuRef}
           role="menu"
           data-context-menu="true"
-          className="animate-sheet-in mx-2.5 mb-2.5 max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-white/10 bg-[#212121] pb-2 text-zinc-100 shadow-2xl select-none"
+          className="animate-sheet-in mx-2.5 mb-[calc(0.625rem+env(safe-area-inset-bottom))] max-h-[82dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-white/10 bg-[#212121] pb-2 text-zinc-100 shadow-2xl select-none"
         >
           {menu.kind === "track" ? renderTrackMenuBody() : renderPlaylistMenuBody()}
         </div>

@@ -3,6 +3,23 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.4.4] - 2026-12-21
+
+- Fixed **Mobile Menus & Popup Sheets** (`web/src/components/MobilePopupSheet.tsx`, `web/src/index.css`, `NowPlayingView.tsx`, `LibraryView.tsx`, `TopBar.tsx`, `ContextMenu.tsx`):
+  - Added reusable `MobilePopupSheet` built on native `<dialog>` (`showModal()`, `closedby="any"` with Safari outside-pointer fallback, and `dialog:modal` / `dialog::backdrop` scroll containment without locking `html`/`body` overflow), styled to match the long-press `ContextMenu` floating bottom sheet (`rounded-2xl border border-white/10 bg-[#212121]`, dimmed `bg-black/65` backdrop, safe-area bottom inset, title + close button, scrollable body, and touch event isolation).
+  - Unified mobile Audio Effects under `effectsOpen` so both the hero `FX` pill and the queue sheet sliders button open a `MobilePopupSheet` instead of overlapping dropdowns or inline panels; moved mobile Sleep Timer (with Pause/Disconnect action toggle, 5-90m grid, End of song, and Off button) into `MobilePopupSheet`.
+  - Converted mobile Library `Sort by` and TopBar menus (`Listening`, `Server/Cast`, and `User`) to `MobilePopupSheet` while keeping desktop popovers intact.
+  - Updated `ContextMenu` mobile bottom sheet with safe-area bottom inset and `overscroll-contain`.
+- Fixed **Mobile Library Overflow & Collapsed Sheet Header Spacing** (`App.tsx`, `LibraryView.tsx`, `NowPlayingView.tsx`):
+  - Added `overflow-x-hidden` on `<main id="main-content">` and `w-full min-w-0` on its inner wrapper.
+  - Made Library tab pills horizontally scrollable (`no-scrollbar overflow-x-auto`) with `shrink-0 whitespace-nowrap`, and made Create Playlist inputs/forms flexible (`min-w-0 flex-1`) so nothing clips off-screen on narrow phones.
+  - Tightened collapsed `64px` Now Playing peek-bar padding (`py-1.5` grab handle, `py-2` tabs, `ml-1 mr-0.5` sliders button) so controls sit centered without crowding the bottom-right corner.
+- Added **`DESIGN.md`** Design System Specification (`DESIGN.md`, `AGENTS.md`, `README.md`):
+  - Documented brand principles, `--cadence-*` tokens, all 9 accents, 3 background modes, z-index/top-layer stacking, Desktop (Tauri v2 shell/splash, Cadence Manager, `>= 1024px` web), Web (breakpoints, overflow containment, queue timeline, Settings, Onboarding, Discord Activity), Mobile (3-state GPU sheet + mandatory `MobilePopupSheet` standard), WCAG 2.2 accessibility, localization, and UI Do's & Don'ts.
+  - Linked `DESIGN.md` in `AGENTS.md` (with `MobilePopupSheet.tsx` guardrail) and `README.md`.
+- Added regression tests in `tests/mobileSheet.test.ts` guarding `DESIGN.md`, `MobilePopupSheet.tsx` native `<dialog>` usage, `LibraryView` / `<main>` overflow fixes, and `index.css` modal scroll containment.
+- Bumped version to `0.4.4` across `package.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/splash/index.html`, and `windows/manager-ui.ts`.
+
 ## [0.4.3] - 2026-12-21
 
 - Added **Full Install Backup & Migration** (`shared/backup.ts`, `server/db.ts`, `server/setup.ts`, `server/web.ts`, `OnboardingWizard.tsx`, `SettingsView.tsx`):

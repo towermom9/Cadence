@@ -35,6 +35,7 @@ import { useShowKeyboardShortcuts } from "../utils/device";
 import { formatMs } from "../utils/format";
 import { loadUiPrefs, saveUiPrefs } from "../utils/theme";
 import { ArtistLinks } from "./ArtistLinks";
+import { MobilePopupSheet } from "./MobilePopupSheet";
 import { MobileMenuButton } from "./Sidebar";
 import { TrackArtwork } from "./TrackArtwork";
 
@@ -96,6 +97,9 @@ export function TopBar({
     return saved === "auto" ? defaultSearchSource : saved;
   });
   const [openMenu, setOpenMenu] = useState<"cast" | "listeners" | "user" | null>(null);
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth < 640 : false
+  );
 
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [suggestLoading, setSuggestLoading] = useState(false);
@@ -142,6 +146,16 @@ export function TopBar({
   }, []);
 
   useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(max-width: 639px)");
+    const update = () => setIsMobile(mq.matches);
+    update();
+    mq.addEventListener?.("change", update);
+    return () => mq.removeEventListener?.("change", update);
+  }, []);
+
+  useEffect(() => {
+    if (isMobile && openMenu !== null) return;
     const onDocClick = (e: globalThis.MouseEvent) => {
       const targetEl = e.target as HTMLElement | null;
       if (targetEl?.closest("[data-context-menu='true']")) {
@@ -154,7 +168,7 @@ export function TopBar({
     };
     document.addEventListener("mousedown", onDocClick);
     return () => document.removeEventListener("mousedown", onDocClick);
-  }, []);
+  }, [isMobile, openMenu]);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -544,7 +558,7 @@ export function TopBar({
         </button>
 
         {/* Active Listeners Presence Popover */}
-        {openMenu === "listeners" && listeners.length > 0 && (
+        {openMenu === "listeners" && listeners.length > 0 && !isMobile && (
           <div className="absolute right-12 top-11 z-30 w-64 rounded-xl border border-white/12 bg-[#212121] p-2 shadow-2xl">
             <div className="flex items-center justify-between border-b border-white/10 px-2.5 py-1.5">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-300">
@@ -590,7 +604,7 @@ export function TopBar({
         )}
 
         {/* Server / Cast Popover */}
-        {openMenu === "cast" && (
+        {openMenu === "cast" && !isMobile && (
           <div className="absolute right-10 top-11 z-30 w-72 rounded-xl border border-white/12 bg-[#212121] p-2 shadow-2xl">
             <div className="flex items-center justify-between px-2.5 py-1.5">
               <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
@@ -684,7 +698,7 @@ export function TopBar({
         )}
 
         {/* User Avatar Popover */}
-        {openMenu === "user" && (
+        {openMenu === "user" && !isMobile && (
           <div className="absolute right-0 top-11 z-30 w-56 rounded-xl border border-white/12 bg-[#212121] p-1.5 shadow-2xl">
             <div className="border-b border-white/10 px-3 py-2">
               <p className="truncate text-sm font-medium text-white">
@@ -727,6 +741,178 @@ export function TopBar({
             </button>
           </div>
         )}
+
+        {/* Mobile Bottom Sheet Menus */}
+        <MobilePopupSheet
+          open={openMenu === "listeners" && listeners.length > 0 && isMobile}
+          onClose={() => setOpenMenu(null)}
+          title={`Listening (${listeners.length})`}
+          subtitle={voiceChannelName ? `#${voiceChannelName}` : undefined}
+        >
+          <div className="space-y-1">
+            {listeners.map((l) => (
+              <div
+                key={l.id}
+                className="flex items-center justify-between gap-3 rounded-xl px-2 py-2.5 text-sm text-zinc-200"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  {l.avatarUrl ? (
+                    <img
+                      src={l.avatarUrl}
+                      alt={l.username}
+                      referrerPolicy="no-referrer"
+                      className="h-8 w-8 shrink-0 rounded-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-zinc-700 text-xs font-semibold text-white">
+                      {l.username.slice(0, 2).toUpperCase()}
+                    </div>
+                  )}
+                  <span className="truncate font-medium">{l.username}</span>
+                </div>
+                {l.deafened && (
+                  <span title="Deafened" className="shrink-0 text-zinc-500">
+                    <VolumeX className="h-4 w-4" />
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        </MobilePopupSheet>
+
+        <MobilePopupSheet
+          open={openMenu === "cast" && isMobile}
+          onClose={() => setOpenMenu(null)}
+          title={t("search.serverPill")}
+        >
+          <div className="space-y-1">
+            {botGuilds.length === 0 ? (
+              <p className="px-2 py-3 text-sm text-zinc-400">
+                {canInviteToServers
+                  ? "No mutual servers yet. Invite Cadence below."
+                  : "No mutual servers yet. Ask the bot owner to invite Cadence."}
+              </p>
+            ) : (
+              botGuilds.map((guild) => {
+                const selected = guild.id === selectedGuildId;
+                return (
+                  <button
+                    key={guild.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectGuild(guild.id);
+                      setOpenMenu(null);
+                    }}
+                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition ${
+                      selected ? "bg-white/12 text-white" : "text-zinc-200 hover:bg-white/[0.08]"
+                    }`}
+                  >
+                    {guild.iconUrl ? (
+                      <img
+                        src={guild.iconUrl}
+                        alt={guild.name}
+                        referrerPolicy="no-referrer"
+                        className="h-9 w-9 shrink-0 rounded-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-700 text-xs font-semibold text-white">
+                        {guild.name.slice(0, 2).toUpperCase()}
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium">{guild.name}</p>
+                      <p className="text-xs text-zinc-400">
+                        {guild.inVoice
+                          ? "You are in voice"
+                          : guild.hasActivePlayer
+                            ? "Playing now"
+                            : "Idle"}
+                      </p>
+                    </div>
+                    {guild.inVoice || guild.hasActivePlayer ? (
+                      <Volume2
+                        className={`h-4 w-4 shrink-0 ${
+                          guild.inVoice ? "text-emerald-400" : "text-white"
+                        }`}
+                      />
+                    ) : selected ? (
+                      <Check className="h-4 w-4 shrink-0 text-white" />
+                    ) : null}
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          {invitableGuilds.length > 0 && (
+            <div className="mt-3 border-t border-white/10 pt-3">
+              <p className="mb-1.5 px-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                Invite Cadence
+              </p>
+              <div className="space-y-1">
+                {invitableGuilds.slice(0, 5).map((guild) => (
+                  <a
+                    key={guild.id}
+                    href={buildInviteLink(guild.id)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-zinc-200 transition hover:bg-white/10 hover:text-white"
+                  >
+                    <PlusCircle className="h-4 w-4 shrink-0 text-zinc-400" />
+                    <span className="flex-1 truncate">{guild.name}</span>
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+        </MobilePopupSheet>
+
+        <MobilePopupSheet
+          open={openMenu === "user" && isMobile}
+          onClose={() => setOpenMenu(null)}
+          title={user.globalName || user.username}
+          subtitle={`@${user.username}`}
+        >
+          <div className="space-y-1">
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenu(null);
+                onOpenSettings();
+              }}
+              className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-[15px] font-medium text-zinc-100 transition hover:bg-white/10"
+            >
+              <Settings className="h-5 w-5 text-zinc-400" />
+              Settings
+            </button>
+            {showKeyboardShortcuts && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu(null);
+                  onOpenShortcuts();
+                }}
+                className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-[15px] font-medium text-zinc-100 transition hover:bg-white/10"
+              >
+                <Keyboard className="h-5 w-5 text-zinc-400" />
+                <span>Keyboard shortcuts</span>
+                <span className="ml-auto font-mono text-xs text-zinc-500">?</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenu(null);
+                onLogout();
+              }}
+              className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-[15px] font-medium text-zinc-100 transition hover:bg-white/10"
+            >
+              <LogOut className="h-5 w-5 text-zinc-400" />
+              Sign out
+            </button>
+          </div>
+        </MobilePopupSheet>
       </div>
     </header>
   );

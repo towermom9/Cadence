@@ -84,6 +84,7 @@ import {
 } from "../utils/queueDrag";
 import { ArtistLinks } from "./ArtistLinks";
 import type { TrackMenuContext } from "./ContextMenu";
+import { MobilePopupSheet } from "./MobilePopupSheet";
 import { SwipeableQueueRow } from "./SwipeableQueueRow";
 import { TrackArtwork } from "./TrackArtwork";
 
@@ -686,8 +687,11 @@ export function NowPlayingView({
   const isSheetOpen = mobileSheetState !== "collapsed";
   const [mobileVolumeOpen, setMobileVolumeOpen] = useState(false);
   const [mobileSleepOpen, setMobileSleepOpen] = useState(false);
-  const [mobileEffectsOpen, setMobileEffectsOpen] = useState(false);
+  const [sleepAction, setSleepAction] = useState<SleepTimerAction>("pause");
   const [effectsOpen, setEffectsOpen] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth < 1024 : false
+  );
   const effectsMenuRef = useRef<HTMLDivElement>(null);
   const [sleepNowMs, setSleepNowMs] = useState(() => Date.now());
   const [dragSource, setDragSource] = useState<DragTimelineItem | null>(null);
@@ -803,7 +807,16 @@ export function NowPlayingView({
   const hasActiveDsp = activeFilters.length > 0 || audioOutput !== "stereo";
 
   useEffect(() => {
-    if (!effectsOpen) return;
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(max-width: 1023px)");
+    const update = () => setIsMobileViewport(mq.matches);
+    update();
+    mq.addEventListener?.("change", update);
+    return () => mq.removeEventListener?.("change", update);
+  }, []);
+
+  useEffect(() => {
+    if (!effectsOpen || isMobileViewport) return;
     const onDocClick = (e: globalThis.MouseEvent) => {
       if (effectsMenuRef.current && !effectsMenuRef.current.contains(e.target as Node)) {
         setEffectsOpen(false);
@@ -820,7 +833,7 @@ export function NowPlayingView({
       document.removeEventListener("mousedown", onDocClick);
       document.removeEventListener("keydown", onKey);
     };
-  }, [effectsOpen]);
+  }, [effectsOpen, isMobileViewport]);
 
   const sleepTimerEndsAt =
     playerState?.sleepTimer?.mode === "duration" ? playerState.sleepTimer.endsAt : null;
@@ -1385,176 +1398,199 @@ export function NowPlayingView({
   };
   const primaryArtist = current ? splitArtists(current.author)[0] || current.author : "";
 
-  const renderDspPanel = (compact = false) => (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-300">
-            {t("player.audioEffects")}
-          </span>
-          {activeFilters.length > 0 && (
-            <span
-              style={{
-                backgroundColor: "var(--cadence-accent)",
-                color: "var(--cadence-accent-fg)",
-              }}
-              className="rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums"
-            >
-              {activeFilters.length}
-            </span>
-          )}
-        </div>
-        {hasActiveDsp && onClearFilters && (
-          <button
-            type="button"
-            disabled={!privileged}
-            onClick={() => onClearFilters()}
-            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/12 bg-white/[0.06] px-2 py-0.5 text-[11px] font-medium text-zinc-200 transition hover:bg-white/15 hover:text-white disabled:opacity-40"
-          >
-            <RotateCcw className="h-3 w-3" />
-            {t("dsp.filters.clearAll")}
-          </button>
+  const activeFilterBadge =
+    activeFilters.length > 0 ? (
+      <span
+        style={{
+          backgroundColor: "var(--cadence-accent)",
+          color: "var(--cadence-accent-fg)",
+        }}
+        className="rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums"
+      >
+        {activeFilters.length}
+      </span>
+    ) : null;
+
+  const clearAllFiltersButton =
+    hasActiveDsp && onClearFilters ? (
+      <button
+        type="button"
+        disabled={!privileged}
+        onClick={() => onClearFilters()}
+        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/12 bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-white/15 hover:text-white disabled:opacity-40"
+      >
+        <RotateCcw className="h-3 w-3" />
+        {t("dsp.filters.clearAll")}
+      </button>
+    ) : null;
+
+  const renderDspPanel = (mode: "desktop" | "sheet" = "desktop") => {
+    const isSheet = mode === "sheet";
+    return (
+      <div className="space-y-3">
+        {!isSheet && (
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-300">
+                {t("player.audioEffects")}
+              </span>
+              {activeFilterBadge}
+            </div>
+            {clearAllFiltersButton}
+          </div>
         )}
-      </div>
 
-      {activeFilters.length > 0 && (
-        <div className="space-y-1">
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-            {t("dsp.filters.active")}
-          </p>
-          <div className="flex flex-wrap gap-1">
-            {activeFilters.map((preset) => (
-              <button
-                key={`active-${preset}`}
-                type="button"
-                disabled={!privileged || !onToggleFilter}
-                onClick={() => onToggleFilter?.(preset)}
-                style={{
-                  backgroundColor: "rgba(var(--cadence-accent-rgb), 0.18)",
-                  borderColor: "var(--cadence-accent)",
-                }}
-                className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium text-white transition hover:brightness-110 disabled:opacity-40"
-              >
-                <span>{FILTER_LABEL_MAP.get(preset) ?? preset}</span>
-                <X className="h-2.5 w-2.5 opacity-80" />
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {onSetAudioOutput && (
-        <div className="space-y-1.5 border-t border-white/8 pt-2.5">
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-            {t("dsp.output.title")}
-          </p>
-          <div className="grid grid-cols-4 gap-1 rounded-lg border border-white/10 bg-[#111111] p-0.5">
-            {AUDIO_OUTPUT_OPTIONS.map((opt) => {
-              const selected = audioOutput === opt.id;
-              return (
+        {activeFilters.length > 0 && (
+          <div className="space-y-1">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+              {t("dsp.filters.active")}
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {activeFilters.map((preset) => (
                 <button
-                  key={opt.id}
-                  type="button"
-                  disabled={!privileged}
-                  aria-pressed={selected}
-                  onClick={() => onSetAudioOutput(opt.id)}
-                  style={
-                    selected
-                      ? {
-                          backgroundColor: "var(--cadence-accent)",
-                          color: "var(--cadence-accent-fg)",
-                        }
-                      : undefined
-                  }
-                  className={`rounded-md py-1 text-[11px] font-medium transition disabled:opacity-40 ${
-                    selected ? "shadow-sm" : "text-zinc-300 hover:bg-white/10 hover:text-white"
-                  }`}
-                >
-                  {t(opt.labelKey)}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      <div className={compact ? "max-h-48 space-y-2.5 overflow-y-auto pr-0.5" : "max-h-64 space-y-2.5 overflow-y-auto pr-0.5"}>
-        <div className="space-y-1.5 border-t border-white/8 pt-2.5">
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-            EQ Presets
-          </p>
-          <div className="grid grid-cols-2 gap-1">
-            {EQ_FILTER_PRESETS.map((preset) => {
-              const active = activeFilterSet.has(preset.id);
-              return (
-                <button
-                  key={preset.id}
+                  key={`active-${preset}`}
                   type="button"
                   disabled={!privileged || !onToggleFilter}
-                  aria-pressed={active}
-                  onClick={() => onToggleFilter?.(preset.id)}
-                  style={
-                    active
-                      ? {
-                          backgroundColor: "var(--cadence-accent)",
-                          color: "var(--cadence-accent-fg)",
-                          borderColor: "transparent",
-                        }
-                      : undefined
-                  }
-                  className={`flex items-center justify-between gap-1 rounded-lg border px-2 py-1.5 text-left text-[11px] font-medium transition disabled:opacity-40 ${
-                    active
-                      ? ""
-                      : "border-white/8 bg-white/[0.04] text-zinc-200 hover:border-white/20 hover:bg-white/10"
+                  onClick={() => onToggleFilter?.(preset)}
+                  style={{
+                    backgroundColor: "rgba(var(--cadence-accent-rgb), 0.18)",
+                    borderColor: "var(--cadence-accent)",
+                  }}
+                  className={`inline-flex items-center gap-1 rounded-full border font-medium text-white transition hover:brightness-110 disabled:opacity-40 ${
+                    isSheet ? "px-2.5 py-1 text-xs" : "px-2 py-0.5 text-[10px]"
                   }`}
                 >
-                  <span className="truncate">{preset.label}</span>
-                  {active && <Check className="h-3 w-3 shrink-0" />}
+                  <span>{FILTER_LABEL_MAP.get(preset) ?? preset}</span>
+                  <X className={isSheet ? "h-3 w-3 opacity-80" : "h-2.5 w-2.5 opacity-80"} />
                 </button>
-              );
-            })}
+              ))}
+            </div>
           </div>
-        </div>
+        )}
 
-        <div className="space-y-1.5 border-t border-white/8 pt-2.5">
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-            DSP Effects
-          </p>
-          <div className="grid grid-cols-2 gap-1">
-            {DSP_EFFECT_PRESETS.map((preset) => {
-              const active = activeFilterSet.has(preset.id);
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  disabled={!privileged || !onToggleFilter}
-                  aria-pressed={active}
-                  onClick={() => onToggleFilter?.(preset.id)}
-                  style={
-                    active
-                      ? {
-                          backgroundColor: "var(--cadence-accent)",
-                          color: "var(--cadence-accent-fg)",
-                          borderColor: "transparent",
-                        }
-                      : undefined
-                  }
-                  className={`flex items-center justify-between gap-1 rounded-lg border px-2 py-1.5 text-left text-[11px] font-medium transition disabled:opacity-40 ${
-                    active
-                      ? ""
-                      : "border-white/8 bg-white/[0.04] text-zinc-200 hover:border-white/20 hover:bg-white/10"
-                  }`}
-                >
-                  <span className="truncate">{preset.label}</span>
-                  {active && <Check className="h-3 w-3 shrink-0" />}
-                </button>
-              );
-            })}
+        {onSetAudioOutput && (
+          <div
+            className={`space-y-1.5 ${
+              !isSheet || activeFilters.length > 0 ? "border-t border-white/8 pt-2.5" : ""
+            }`}
+          >
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+              {t("dsp.output.title")}
+            </p>
+            <div className="grid grid-cols-4 gap-1 rounded-lg border border-white/10 bg-[#111111] p-0.5">
+              {AUDIO_OUTPUT_OPTIONS.map((opt) => {
+                const selected = audioOutput === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={!privileged}
+                    aria-pressed={selected}
+                    onClick={() => onSetAudioOutput(opt.id)}
+                    style={
+                      selected
+                        ? {
+                            backgroundColor: "var(--cadence-accent)",
+                            color: "var(--cadence-accent-fg)",
+                          }
+                        : undefined
+                    }
+                    className={`rounded-md font-medium transition disabled:opacity-40 ${
+                      isSheet ? "py-2 text-xs" : "py-1 text-[11px]"
+                    } ${
+                      selected ? "shadow-sm" : "text-zinc-300 hover:bg-white/10 hover:text-white"
+                    }`}
+                  >
+                    {t(opt.labelKey)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        <div className={isSheet ? "space-y-3" : "max-h-64 space-y-2.5 overflow-y-auto pr-0.5"}>
+          <div className="space-y-1.5 border-t border-white/8 pt-2.5">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+              EQ Presets
+            </p>
+            <div className={isSheet ? "grid grid-cols-2 gap-1.5" : "grid grid-cols-2 gap-1"}>
+              {EQ_FILTER_PRESETS.map((preset) => {
+                const active = activeFilterSet.has(preset.id);
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={!privileged || !onToggleFilter}
+                    aria-pressed={active}
+                    onClick={() => onToggleFilter?.(preset.id)}
+                    style={
+                      active
+                        ? {
+                            backgroundColor: "var(--cadence-accent)",
+                            color: "var(--cadence-accent-fg)",
+                            borderColor: "transparent",
+                          }
+                        : undefined
+                    }
+                    className={`flex items-center justify-between gap-1 rounded-lg border text-left font-medium transition disabled:opacity-40 ${
+                      isSheet ? "px-2.5 py-2 text-xs" : "px-2 py-1.5 text-[11px]"
+                    } ${
+                      active
+                        ? ""
+                        : "border-white/8 bg-white/[0.04] text-zinc-200 hover:border-white/20 hover:bg-white/10"
+                    }`}
+                  >
+                    <span className="truncate">{preset.label}</span>
+                    {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-1.5 border-t border-white/8 pt-2.5">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+              DSP Effects
+            </p>
+            <div className={isSheet ? "grid grid-cols-2 gap-1.5" : "grid grid-cols-2 gap-1"}>
+              {DSP_EFFECT_PRESETS.map((preset) => {
+                const active = activeFilterSet.has(preset.id);
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={!privileged || !onToggleFilter}
+                    aria-pressed={active}
+                    onClick={() => onToggleFilter?.(preset.id)}
+                    style={
+                      active
+                        ? {
+                            backgroundColor: "var(--cadence-accent)",
+                            color: "var(--cadence-accent-fg)",
+                            borderColor: "transparent",
+                          }
+                        : undefined
+                    }
+                    className={`flex items-center justify-between gap-1 rounded-lg border text-left font-medium transition disabled:opacity-40 ${
+                      isSheet ? "px-2.5 py-2 text-xs" : "px-2 py-1.5 text-[11px]"
+                    } ${
+                      active
+                        ? ""
+                        : "border-white/8 bg-white/[0.04] text-zinc-200 hover:border-white/20 hover:bg-white/10"
+                    }`}
+                  >
+                    <span className="truncate">{preset.label}</span>
+                    {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   const openTrackMenuAt = useCallback(
     (x: number, y: number, track: TrackDTO, ctx?: TrackMenuContext) => {
@@ -2419,7 +2455,7 @@ export function NowPlayingView({
                       disabled={!privileged}
                       onClick={() => {
                         setMobileVolumeOpen(false);
-                        setMobileEffectsOpen(false);
+                        setEffectsOpen(false);
                         setMobileSleepOpen((v) => !v);
                       }}
                       className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 px-3.5 py-1.5 text-xs font-medium transition disabled:opacity-40 ${
@@ -2444,10 +2480,10 @@ export function NowPlayingView({
                       onClick={() => {
                         setMobileSleepOpen(false);
                         setMobileVolumeOpen(false);
-                        setMobileEffectsOpen((v) => !v);
+                        setEffectsOpen((v) => !v);
                       }}
                       className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 px-3.5 py-1.5 text-xs font-medium transition disabled:opacity-40 ${
-                        mobileEffectsOpen || hasActiveDsp
+                        effectsOpen || hasActiveDsp
                           ? "bg-white text-black"
                           : "bg-white/[0.08] text-zinc-100 hover:bg-white/15"
                       }`}
@@ -2463,7 +2499,7 @@ export function NowPlayingView({
                       disabled={!privileged}
                       onClick={() => {
                         setMobileSleepOpen(false);
-                        setMobileEffectsOpen(false);
+                        setEffectsOpen(false);
                         setMobileVolumeOpen((v) => !v);
                       }}
                       className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 px-3.5 py-1.5 text-xs font-medium transition disabled:opacity-40 ${
@@ -2515,52 +2551,6 @@ export function NowPlayingView({
 
                 <div className="mobile-np-transport-group pointer-events-auto mt-2.5 space-y-2.5">
                 {/* Collapsible Inline Mobile Volume Control */}
-                {mobileSleepOpen && (
-                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 rounded-2xl border border-white/10 bg-white/[0.08] px-3 py-2 backdrop-blur-md">
-                    {[15, 30, 45, 60].map((mins) => (
-                      <button
-                        key={mins}
-                        type="button"
-                        onClick={() => {
-                          onSetSleepTimer("duration", mins, "pause");
-                          setMobileSleepOpen(false);
-                        }}
-                        className="rounded-full bg-white/10 px-2.5 py-1 text-xs font-medium text-white hover:bg-white/20"
-                      >
-                        {mins}m
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSetSleepTimer("end_of_track", undefined, "pause");
-                        setMobileSleepOpen(false);
-                      }}
-                      className="rounded-full bg-white/10 px-2.5 py-1 text-xs font-medium text-white hover:bg-white/20"
-                    >
-                      End of song
-                    </button>
-                    {playerState?.sleepTimer && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSetSleepTimer("off");
-                          setMobileSleepOpen(false);
-                        }}
-                        className="ml-auto rounded-full bg-rose-500/20 px-2.5 py-1 text-xs font-medium text-rose-200 hover:bg-rose-500/30"
-                      >
-                        Off
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {mobileEffectsOpen && (
-                  <div className="mt-2.5 rounded-2xl border border-white/12 bg-[#141414]/95 p-3 backdrop-blur-md">
-                    {renderDspPanel(true)}
-                  </div>
-                )}
-
                 {mobileVolumeOpen && (
                   <div className="flex items-center gap-2.5 rounded-xl border border-white/12 bg-black/45 px-3 py-2 backdrop-blur-sm">
                     <button
@@ -2836,12 +2826,12 @@ export function NowPlayingView({
               }
             }}
             aria-label={isSheetOpen ? "Collapse queue sheet" : "Expand queue sheet"}
-            className="mx-auto flex w-full shrink-0 items-center justify-center py-2 text-center lg:hidden"
+            className="mx-auto flex w-full shrink-0 items-center justify-center py-1.5 text-center lg:hidden"
           >
             <span className="h-1 w-10 rounded-full bg-white/35" />
           </button>
 
-          <div ref={effectsMenuRef} className="relative flex shrink-0 items-center border-b border-white/10">
+          <div ref={effectsMenuRef} className="relative flex shrink-0 items-center gap-1 border-b border-white/10">
             {(
               [
                 { id: "upnext", label: t("np.upNext") },
@@ -2866,7 +2856,7 @@ export function NowPlayingView({
                       setMobileSheetState("half");
                     }
                   }}
-                  className={`flex-1 border-b-2 py-2.5 text-xs font-semibold uppercase tracking-wider transition ${
+                  className={`flex-1 border-b-2 py-2 text-xs font-semibold uppercase tracking-wider transition ${
                     active
                       ? isSheetOpen
                         ? "border-white text-white"
@@ -2895,7 +2885,7 @@ export function NowPlayingView({
                 setEffectsOpen((v) => !v);
               }}
               style={hasActiveDsp ? { color: "var(--cadence-accent)" } : undefined}
-              className={`relative ml-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition hover:bg-white/10 disabled:opacity-35 ${
+              className={`relative ml-1 mr-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition hover:bg-white/10 disabled:opacity-35 ${
                 effectsOpen || hasActiveDsp ? "bg-white/[0.08]" : "text-zinc-400 hover:text-white"
               }`}
             >
@@ -2913,7 +2903,7 @@ export function NowPlayingView({
               )}
             </button>
 
-            {effectsOpen && (
+            {effectsOpen && !isMobileViewport && (
               <div
                 onTouchStart={(e) => e.stopPropagation()}
                 onTouchMove={(e) => e.stopPropagation()}
@@ -2921,7 +2911,7 @@ export function NowPlayingView({
                 onTouchCancel={(e) => e.stopPropagation()}
                 className="absolute right-0 top-full z-40 mt-2 w-[320px] max-w-[calc(100vw-2rem)] rounded-2xl border border-white/12 bg-[#1a1a1a]/95 p-3.5 shadow-2xl backdrop-blur-xl"
               >
-                {renderDspPanel(false)}
+                {renderDspPanel("desktop")}
               </div>
             )}
           </div>
@@ -4208,6 +4198,95 @@ export function NowPlayingView({
           </div>
         )}
       </div>
+
+      <MobilePopupSheet
+        open={effectsOpen && isMobileViewport}
+        onClose={() => setEffectsOpen(false)}
+        title={t("player.audioEffects")}
+        badge={activeFilterBadge}
+        headerAction={clearAllFiltersButton}
+      >
+        {renderDspPanel("sheet")}
+      </MobilePopupSheet>
+
+      <MobilePopupSheet
+        open={mobileSleepOpen && isMobileViewport}
+        onClose={() => setMobileSleepOpen(false)}
+        title={t("player.sleepTimer")}
+        headerAction={
+          playerState?.sleepTimer ? (
+            <button
+              type="button"
+              onClick={() => {
+                onSetSleepTimer("off");
+                setMobileSleepOpen(false);
+              }}
+              className="rounded-full bg-rose-500/20 px-2.5 py-1 text-xs font-medium text-rose-200 transition hover:bg-rose-500/30"
+            >
+              {t("player.sleepTimerOff")}
+            </button>
+          ) : undefined
+        }
+      >
+        <div className="space-y-3">
+          <div className="flex rounded-lg border border-white/10 bg-[#141414] p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setSleepAction("pause")}
+              className={`flex-1 rounded-md py-2 font-medium transition ${
+                sleepAction === "pause"
+                  ? "bg-white text-black"
+                  : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              {t("player.actionPause")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSleepAction("disconnect")}
+              className={`flex-1 rounded-md py-2 font-medium transition ${
+                sleepAction === "disconnect"
+                  ? "bg-white text-black"
+                  : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              {t("player.actionDisconnect")}
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            {[5, 15, 30, 45, 60, 90].map((mins) => (
+              <button
+                key={mins}
+                type="button"
+                onClick={() => {
+                  onSetSleepTimer("duration", mins, sleepAction);
+                  setMobileSleepOpen(false);
+                }}
+                className="rounded-xl bg-white/[0.06] px-3 py-2.5 text-sm font-medium text-zinc-100 transition hover:bg-white/15 hover:text-white"
+              >
+                {mins}m
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              onSetSleepTimer("end_of_track", undefined, sleepAction);
+              setMobileSleepOpen(false);
+            }}
+            className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-sm transition ${
+              playerState?.sleepTimer?.mode === "end_of_track"
+                ? "bg-white/15 font-semibold text-white"
+                : "bg-white/[0.04] text-zinc-200 hover:bg-white/10"
+            }`}
+          >
+            <span>{t("player.endOfSong")}</span>
+            {playerState?.sleepTimer?.mode === "end_of_track" && (
+              <span className="h-2 w-2 rounded-full bg-white" />
+            )}
+          </button>
+        </div>
+      </MobilePopupSheet>
     </div>
   );
 }

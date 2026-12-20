@@ -30,6 +30,7 @@ import { PLAYLIST_SORT_OPTIONS, playlistSortLabel } from "../utils/playlists";
 import { useI18n } from "../i18n";
 import { ArtistLinks } from "./ArtistLinks";
 import type { TrackMenuContext } from "./ContextMenu";
+import { MobilePopupSheet } from "./MobilePopupSheet";
 import { PlaylistArtwork } from "./PlaylistArtwork";
 import { TrackArtwork } from "./TrackArtwork";
 import { WrappedStatsPanel } from "./WrappedStatsPanel";
@@ -107,6 +108,9 @@ export function LibraryView({
   const [importUrl, setImportUrl] = useState("");
   const [importName, setImportName] = useState("");
   const [sortOpen, setSortOpen] = useState(false);
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth < 640 : false
+  );
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [visibleHistoryLimit, setVisibleHistoryLimit] = useState(40);
@@ -162,7 +166,16 @@ export function LibraryView({
   const hasMoreRendered = visibleHistoryLimit < historyDisplayItems.length;
 
   useEffect(() => {
-    if (!sortOpen) return;
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(max-width: 639px)");
+    const update = () => setIsMobile(mq.matches);
+    update();
+    mq.addEventListener?.("change", update);
+    return () => mq.removeEventListener?.("change", update);
+  }, []);
+
+  useEffect(() => {
+    if (!sortOpen || isMobile) return;
     const onDocClick = (e: globalThis.MouseEvent) => {
       if (sortRef.current && !sortRef.current.contains(e.target as Node)) {
         setSortOpen(false);
@@ -177,7 +190,7 @@ export function LibraryView({
       document.removeEventListener("mousedown", onDocClick);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [sortOpen]);
+  }, [sortOpen, isMobile]);
 
   const handleCreate = (e: FormEvent) => {
     e.preventDefault();
@@ -234,13 +247,13 @@ export function LibraryView({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-3">
-        <div className="flex items-center gap-2">
+        <div className="no-scrollbar flex max-w-full items-center gap-2 overflow-x-auto pb-0.5">
           <button
             type="button"
             onClick={() => setTab("playlists")}
-            className={`rounded-full px-4 py-1.5 text-sm font-medium transition ${
+            className={`shrink-0 whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-medium transition ${
               tab === "playlists"
                 ? "bg-white text-black"
                 : "bg-white/[0.06] text-zinc-300 hover:bg-white/12"
@@ -251,7 +264,7 @@ export function LibraryView({
           <button
             type="button"
             onClick={() => setTab("community")}
-            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-medium transition ${
+            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-medium transition ${
               tab === "community"
                 ? "bg-white text-black"
                 : "bg-white/[0.06] text-zinc-300 hover:bg-white/12"
@@ -263,7 +276,7 @@ export function LibraryView({
           <button
             type="button"
             onClick={() => setTab("wrapped")}
-            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-medium transition ${
+            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-medium transition ${
               tab === "wrapped"
                 ? "bg-white text-black"
                 : "bg-white/[0.06] text-zinc-300 hover:bg-white/12"
@@ -275,7 +288,7 @@ export function LibraryView({
           <button
             type="button"
             onClick={() => setTab("history")}
-            className={`rounded-full px-4 py-1.5 text-sm font-medium transition ${
+            className={`shrink-0 whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-medium transition ${
               tab === "history"
                 ? "bg-white text-black"
                 : "bg-white/[0.06] text-zinc-300 hover:bg-white/12"
@@ -286,7 +299,7 @@ export function LibraryView({
         </div>
 
         {tab === "playlists" && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex w-full min-w-0 flex-wrap items-center gap-2 lg:w-auto">
             {/* YTM-style Sort by pill + dropdown */}
             <div ref={sortRef} className="relative">
               <button
@@ -298,8 +311,8 @@ export function LibraryView({
                 <ChevronDown className="h-4 w-4 text-zinc-400" />
               </button>
 
-              {sortOpen && (
-                <div className="absolute right-0 top-10 z-30 w-52 overflow-hidden rounded-xl border border-white/12 bg-[#212121] py-1.5 shadow-2xl">
+              {sortOpen && !isMobile && (
+                <div className="absolute left-0 top-10 z-30 w-52 overflow-hidden rounded-xl border border-white/12 bg-[#212121] py-1.5 shadow-2xl sm:left-auto sm:right-0">
                   <div className="border-b border-white/10 px-4 py-2 text-xs font-semibold text-zinc-400">
                     Sort by
                   </div>
@@ -333,7 +346,7 @@ export function LibraryView({
             <button
               type="button"
               onClick={() => setImportOpen((v) => !v)}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm font-medium transition ${
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm font-medium transition ${
                 importOpen
                   ? "border-white bg-white/15 text-white"
                   : "border-white/15 bg-white/[0.06] text-zinc-200 hover:bg-white/12"
@@ -343,18 +356,18 @@ export function LibraryView({
               {t("library.importUrl")}
             </button>
 
-            <form onSubmit={handleCreate} className="flex items-center gap-2">
+            <form onSubmit={handleCreate} className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
               <input
                 type="text"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 placeholder={t("library.newPlaylistPlaceholder")}
-                className="rounded-full border border-white/15 bg-[#121212] px-4 py-1.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-white/40"
+                className="min-w-0 flex-1 rounded-full border border-white/15 bg-[#121212] px-4 py-1.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-white/40 sm:w-52 sm:flex-none"
               />
               <button
                 type="submit"
                 disabled={!newName.trim()}
-                className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-sm font-medium text-black transition hover:bg-zinc-200 disabled:opacity-40"
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-white px-4 py-1.5 text-sm font-medium text-black transition hover:bg-zinc-200 disabled:opacity-40"
               >
                 <Plus className="h-4 w-4" />
                 {t("common.create")}
@@ -364,18 +377,18 @@ export function LibraryView({
         )}
 
         {tab === "community" && onCreateCommunityPlaylist && (
-          <form onSubmit={handleCreateCommunity} className="flex items-center gap-2">
+          <form onSubmit={handleCreateCommunity} className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
             <input
               type="text"
               value={newCommunityName}
               onChange={(e) => setNewCommunityName(e.target.value)}
               placeholder={t("library.newCommunityPlaceholder")}
-              className="rounded-full border border-white/15 bg-[#121212] px-4 py-1.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-white/40"
+              className="min-w-0 flex-1 rounded-full border border-white/15 bg-[#121212] px-4 py-1.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-white/40 sm:w-52 sm:flex-none"
             />
             <button
               type="submit"
               disabled={!newCommunityName.trim()}
-              className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-sm font-medium text-black transition hover:bg-zinc-200 disabled:opacity-40"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-white px-4 py-1.5 text-sm font-medium text-black transition hover:bg-zinc-200 disabled:opacity-40"
             >
               <Plus className="h-4 w-4" />
               {t("common.create")}
@@ -936,6 +949,37 @@ export function LibraryView({
         </>
       )}
 
+      <MobilePopupSheet
+        open={sortOpen && isMobile}
+        onClose={() => setSortOpen(false)}
+        title="Sort by"
+      >
+        <div className="-mx-1 space-y-0.5">
+          {PLAYLIST_SORT_OPTIONS.map((opt) => {
+            const active = opt.id === playlistSort;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  onSetPlaylistSort(opt.id);
+                  setSortOpen(false);
+                }}
+                className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-[15px] text-zinc-100 transition hover:bg-white/10"
+              >
+                <Check
+                  className={`h-4 w-4 shrink-0 ${
+                    active ? "text-white opacity-100" : "opacity-0"
+                  }`}
+                />
+                <span className={active ? "font-semibold text-white" : "text-zinc-200"}>
+                  {opt.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </MobilePopupSheet>
     </div>
   );
 }

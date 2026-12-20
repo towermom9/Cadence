@@ -1292,9 +1292,9 @@ export function App() {
             <main
               id="main-content"
               tabIndex={-1}
-              className="min-h-0 flex-1 overflow-y-auto px-4 py-6 focus:outline-none lg:px-8"
+              className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-6 focus:outline-none lg:px-8"
             >
-              <div className="mx-auto flex min-h-full max-w-7xl flex-col">
+              <div className="mx-auto flex min-h-full w-full min-w-0 max-w-7xl flex-col">
                 {activeView === "home" && (
                   <HomeView
                     user={user}
