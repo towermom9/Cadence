@@ -3,6 +3,21 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.3.9] - 2026-12-20
+
+- Updated **Agent Guidelines & Security Policy** (`AGENTS.md`, `SECURITY.md`, `README.md`, `CONTRIBUTING.md`, `.github/ISSUE_TEMPLATE/config.yml`, `docs/`):
+  - Updated `AGENTS.md` to explicitly require keeping `package.json`, `CHANGELOG.md` + `docs/docs/reference/changelog/index.html` (`bun run sync:changelog`), and the documentation website (`docs/` + `README.md`) synchronized on every relevant commit, refreshed the directory ownership map, and documented the ES2023+ / Baseline browser support policy.
+  - Added `SECURITY.md` documenting supported versions, GitHub Private Vulnerability Reporting, Cadence's built-in security controls (4-tier RBAC, signed cookies, timing-safe setup guard, signed internal audio cache, artwork proxy allowlist, HTTP security headers, log redaction, and loopback-only manager), and a self-hosting hardening checklist; linked from `README.md`, `CONTRIBUTING.md`, issue templates, and the RBAC docs guide.
+- Upgraded **First-Launch Setup Wizard** (`web/src/components/OnboardingWizard.tsx`, `docs/assets/images/onboarding-wizard-preview.png`):
+  - Converted Steps 1-3 into semantic `<form>` elements with `<nav aria-label="Setup steps">`, `aria-current="step"`, `aria-live="polite"` status announcements, and a 3-card System Check (`SQLite Storage`, `Lavalink Audio Engine`, and `Cadence Runtime`).
+  - Added post-interaction validation (`aria-invalid` / `aria-describedby` linked only after blur/touch), `autoComplete="off"` on secret inputs, updated v0.3.x capability badges, a Bot Owner auto-detection badge / `OWNER_USER_ID` hint, a semantic `<details>`/`<summary>` optional `.env` snippet with v0.3.8 Spotify resilience keys + **Copy Snippet** button, and a **Cadence Manager** note; embedded a live first-launch preview screenshot in `Getting Started` and `Discord Bot Setup`.
+- Hardened **Backend Security & Performance** (`server/web.ts`, `server/db.ts`, `server/bot.ts`, `server/music.ts`, `tsconfig.json`, `tsconfig.web.json`, `tests/security.test.ts`):
+  - Added HTTP response security headers (`X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Permissions-Policy`) in `server/web.ts` and rejected `image/svg+xml` responses in `/api/artwork`, with new regression tests in `tests/security.test.ts`.
+  - Enabled SQLite `PRAGMA temp_store = MEMORY` and `PRAGMA cache_size = -16000` in `server/db.ts`, replaced the O(N^2) lookup in `CadenceBot.syncSlashCommands` with a `Map`, and upgraded TypeScript config (`target`/`lib`) to `ES2023`.
+- Applied **Modern Web Platform Upgrades** (`web/src/`, `docs/`, `scripts/sync-changelog-docs.ts`):
+  - Adopted ES2023 `.toSorted()` and `.toReversed()` across server and frontend code, added IME-safe `Enter` guards (`isComposing || keyCode === 229`) in `NumericSlider.tsx` and `TopBar.tsx`, added `content-visibility: auto` on below-the-fold history and playlist rows, and added `fetchPriority="high"` on Now Playing hero artwork and the docs hero preview.
+  - Synchronized `<meta name="color-scheme">` and cross-tab `storage` theme updates across the documentation site and `scripts/sync-changelog-docs.ts`.
+
 ## [0.3.8] - 2026-12-20
 
 - Improved **Spotify & Music Provider Resilience** (`lavalink/application.yml`, `lavalink/Dockerfile`, `lavalink/entrypoint.sh`, `docker-compose.yml`, `.env.example`, `scripts/build-portable.ts`, `windows/manager.ts`, `windows/manager-ui.ts`):

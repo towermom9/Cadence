@@ -5,7 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Getting Started | Cadence Docs</title>
     <link rel="icon" type="image/png" href="../../../assets/favicon.png" />
-    <script>try{var t=localStorage.getItem("cadence-docs-theme");if(t==="dark"||t==="light")document.documentElement.dataset.theme=t;}catch(e){}</script>
+    <meta name="color-scheme" content="light dark" />
+    <script>try{var t=localStorage.getItem("cadence-docs-theme");if(t==="dark"||t==="light"){document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name="color-scheme"]');if(m)m.content=t;}}catch(e){}</script>
     <link rel="stylesheet" href="../../../assets/site.css" />
   </head>
   <body data-root="../../..">
@@ -112,8 +113,18 @@ docker compose up -d</code></pre>
 
         <div class="callout tip">
           <div class="callout-title">Guided Setup Wizard</div>
-          You do not need to edit any <code>.env</code> file manually. Open <code>http://localhost:8000</code> (or <code>http://localhost:8686</code> in the VPS Compose template) to walk through the 4-step Web Onboarding Wizard.
+          You do not need to edit any <code>.env</code> file manually. Open <code>http://localhost:8000</code> (or <code>http://localhost:8686</code> in the VPS Compose template) to walk through the 4-step First-Launch Setup Wizard: system readiness checks (SQLite, Lavalink, runtime version), live Discord Bot Token / Gateway intent / Bot Owner validation with post-interaction form checks, theme &amp; default search provider selection (plus optional Spotify, Deezer, and Apple Music keys), and final launch with a ready-made invite link.
         </div>
+
+        <figure class="doc-figure">
+          <img
+            src="../../../assets/images/onboarding-wizard-preview.png"
+            alt="Cadence 4-step First-Launch Setup Wizard showing System Check cards for SQLite Storage, Lavalink Audio Engine, and Cadence Runtime along with ready-out-of-the-box capability badges"
+            loading="lazy"
+            decoding="async"
+          />
+          <figcaption>First-Launch Setup Wizard (Step 1) - System Check, runtime readiness, and zero-config onboarding</figcaption>
+        </figure>
 
         <h2 id="next-steps">Next Steps</h2>
         <ol>

@@ -5,7 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Role-Based Access &amp; Domains | Cadence Docs</title>
     <link rel="icon" type="image/png" href="../../../assets/favicon.png" />
-    <script>try{var t=localStorage.getItem("cadence-docs-theme");if(t==="dark"||t==="light")document.documentElement.dataset.theme=t;}catch(e){}</script>
+    <meta name="color-scheme" content="light dark" />
+    <script>try{var t=localStorage.getItem("cadence-docs-theme");if(t==="dark"||t==="light"){document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name="color-scheme"]');if(m)m.content=t;}}catch(e){}</script>
     <link rel="stylesheet" href="../../../assets/site.css" />
   </head>
   <body data-root="../../..">
@@ -133,6 +134,9 @@
           <li>Click <strong>Save Domain</strong> to persist to SQLite and apply it live across Discord OAuth2 redirects, session cookie security flags, and embed links.</li>
           <li>Copy the updated OAuth2 Redirect URI (<code>&lt;domain&gt;/api/auth/callback</code>) and register it under <strong>Discord Developer Portal -&gt; OAuth2 -&gt; General -&gt; Redirects</strong>.</li>
         </ol>
+
+        <h2 id="security">Security Policy &amp; Hardening</h2>
+        <p>For full details on Cadence's defense-in-depth controls (HMAC-SHA256 signed cookies, OAuth2 CSRF protection, timing-safe <code>SETUP_TOKEN</code> lock, signed internal audio pre-cache endpoints, non-SVG artwork proxy allowlist, HTTP security headers, log redaction, and loopback-only desktop manager), our self-hosting hardening checklist, and how to report a vulnerability privately, see <a class="inline-link" href="https://github.com/towermom9/Cadence/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">SECURITY.md</a>.</p>
 
         <div class="pager">
           <a class="pager-link prev" href="../community-and-wrapped/">

@@ -376,6 +376,19 @@ body,
   contain-intrinsic-size: auto 56px;
 }
 
+.cadence-deferred-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 64px;
+}
+
+.cadence-field-input:user-invalid {
+  border-color: rgba(244, 63, 94, 0.7);
+}
+
+.cadence-field-input:user-valid {
+  border-color: rgba(16, 185, 129, 0.45);
+}
+
 @media (pointer: coarse) {
   img {
     -webkit-touch-callout: none;

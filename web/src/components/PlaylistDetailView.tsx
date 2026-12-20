@@ -407,8 +407,8 @@ export function PlaylistDetailView({
                   })
                 }
                 className={`group relative flex cursor-pointer items-center gap-3 px-4 py-2.5 transition hover:bg-white/[0.04] ${
-                  isDragging ? "opacity-40" : ""
-                }`}
+                  idx >= 12 ? "cadence-deferred-row " : ""
+                }${isDragging ? "opacity-40" : ""}`}
               >
                 {isOver && dragOverPos === "above" && (
                   <div

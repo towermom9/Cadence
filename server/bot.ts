@@ -1958,12 +1958,13 @@ export class CadenceBot {
             ? await this.client.application.commands.fetch().catch(() => null)
             : null;
         if (existingCmds && existingCmds.size === payload.length) {
-          const liveNames = [...existingCmds.values()].map((c) => c.name).sort().join(",");
-          const targetNames = [...expectedNames].sort().join(",");
+          const existingByName = new Map([...existingCmds.values()].map((c) => [c.name, c]));
+          const liveNames = [...existingByName.keys()].toSorted().join(",");
+          const targetNames = expectedNames.toSorted().join(",");
           const sameDescriptionsAndOptions =
             liveNames === targetNames &&
             payload.every((target) => {
-              const live = [...existingCmds.values()].find((c) => c.name === target.name);
+              const live = existingByName.get(target.name);
               if (!live) return false;
               const liveOpts = Array.isArray(live.options) ? live.options.length : 0;
               const targetOpts = Array.isArray(target.options) ? target.options.length : 0;
@@ -1974,7 +1975,7 @@ export class CadenceBot {
               `[Bot] Global slash commands already up to date (${payload.length} commands).`
             );
             await this.clearStaleGuildSlashCommands();
-            return [...existingCmds.values()].map((cmd) => cmd.name);
+            return [...existingByName.keys()];
           }
         }
 

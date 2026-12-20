@@ -1774,7 +1774,7 @@ export function NowPlayingView({
           style={{ borderRadius: `${MOBILE_ART_BASE_RADIUS}px`, opacity: 0 }}
           className="mobile-np-art-morph pointer-events-none absolute left-0 top-0 z-[22] overflow-hidden bg-[#181818] lg:hidden"
         >
-          <TrackArtwork track={current} className="h-full w-full" iconClassName="h-16 w-16" />
+          <TrackArtwork track={current} className="h-full w-full" iconClassName="h-16 w-16" priority="high" />
         </div>
       )}
 
@@ -2428,6 +2428,7 @@ export function NowPlayingView({
             track={current}
             className="h-full w-full transition duration-200 group-hover:brightness-90"
             iconClassName="h-20 w-20"
+            priority="high"
           />
           {current && (
             <div

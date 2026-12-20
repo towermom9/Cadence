@@ -121,6 +121,7 @@ export function NumericSlider({
             }}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 e.currentTarget.blur();
               } else if (e.key === "Escape") {
                 cancelledRef.current = true;

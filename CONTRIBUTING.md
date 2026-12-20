@@ -32,7 +32,7 @@ All participants in this project are expected to read and follow our [Code of Co
 
 ## Reporting Bugs & Proposing Features
 
-Before opening a new issue, search existing open and closed issues as well as the [Troubleshooting & FAQ](https://towermom9.github.io/Cadence/docs/reference/troubleshooting/) and [Changelog](CHANGELOG.md) to confirm your topic is not already tracked or resolved.
+Before opening a new issue, search existing open and closed issues as well as the [Troubleshooting & FAQ](https://towermom9.github.io/Cadence/docs/reference/troubleshooting/) and [Changelog](CHANGELOG.md) to confirm your topic is not already tracked or resolved. For security vulnerabilities, **do not open a public issue** - follow [SECURITY.md](SECURITY.md) to submit a private report.
 
 ### Reporting a Bug
 
@@ -259,6 +259,7 @@ Create a descriptive branch from the latest `main` for every change:
 ## Helpful Resources
 
 - [Code of Conduct](CODE_OF_CONDUCT.md) - Community behavior standards and reporting process
+- [Security Policy](SECURITY.md) - Private vulnerability reporting, built-in controls, and self-hosting hardening checklist
 - [Changelog](CHANGELOG.md) - Full release history (`v0.0.0` through latest)
 - [Agent & Engineering Guardrails](AGENTS.md) - Technical invariants and regression checklist
 - [Localization Guide](LOCALIZATION.md) - Adding or updating dashboard translations

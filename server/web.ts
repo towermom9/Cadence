@@ -204,6 +204,24 @@ export function createWebApp(
     return run;
   };
 
+  app.use("*", async (c, next) => {
+    if (c.req.path === "/ws") {
+      return next();
+    }
+    await next();
+    if (c.res.status === 101) {
+      return;
+    }
+    try {
+      c.header("X-Content-Type-Options", "nosniff");
+      c.header("Referrer-Policy", "no-referrer");
+      c.header("X-Frame-Options", "DENY");
+      c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    } catch {
+      // Ignore immutable response headers
+    }
+  });
+
   // Compress JSON APIs and static JS/CSS/HTML while skipping WebSocket upgrades and binary images
   const compressMiddleware = compress();
   app.use("*", async (c, next) => {
@@ -776,7 +794,7 @@ export function createWebApp(
       }
 
       const contentType = res.headers.get("content-type") || "";
-      if (!contentType.toLowerCase().startsWith("image/")) {
+      if (!contentType.toLowerCase().startsWith("image/") || contentType.toLowerCase().includes("svg")) {
         return c.json({ error: "Upstream response is not an image" }, 400);
       }
 

@@ -18,16 +18,21 @@
     return "system";
   };
 
-  const applyTheme = (mode) => {
+  const applyTheme = (mode, persist = true) => {
+    const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
     if (mode === "dark" || mode === "light") {
       document.documentElement.dataset.theme = mode;
+      if (colorSchemeMeta) colorSchemeMeta.setAttribute("content", mode);
     } else {
       delete document.documentElement.dataset.theme;
+      if (colorSchemeMeta) colorSchemeMeta.setAttribute("content", "light dark");
     }
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, mode);
-    } catch {
-      // Ignore storage blocks
+    if (persist) {
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, mode);
+      } catch {
+        // Ignore storage blocks
+      }
     }
     for (const btn of document.querySelectorAll("[data-theme-toggle]")) {
       const label = mode === "system" ? "Auto" : mode === "dark" ? "Dark" : "Light";
@@ -38,6 +43,12 @@
   };
 
   applyTheme(getSavedTheme());
+
+  window.addEventListener("storage", (e) => {
+    if (e.key === THEME_STORAGE_KEY || e.key === null) {
+      applyTheme(getSavedTheme(), false);
+    }
+  });
 
   for (const btn of document.querySelectorAll("[data-theme-toggle]")) {
     btn.addEventListener("click", () => {
@@ -138,6 +149,12 @@
       title: "Change Public Domain & Stuck-Track Timeout Under System Settings",
       path: "docs/guides/rbac/#domain-settings",
       content: "Settings System Public Domain Dashboard URL Use Current URL Save Domain OAuth2 Redirect URI Stuck-Track Recovery Timeout 5s 60s.",
+    },
+    {
+      section: "Guides / RBAC & Security",
+      title: "Security Policy, Built-In Controls & Vulnerability Reporting",
+      path: "docs/guides/rbac/#security",
+      content: "SECURITY.md vulnerability reporting private advisory HMAC-SHA256 HttpOnly SameSite Lax session cookie OAuth2 CSRF SETUP_TOKEN audio-cache SSRF artwork proxy non-SVG security headers X-Content-Type-Options X-Frame-Options Permissions-Policy Referrer-Policy redaction loopback 127.0.0.1 8787.",
     },
     {
       section: "Guides / Accessibility",

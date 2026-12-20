@@ -1616,7 +1616,7 @@ async function fetchYouTubeMusicArtistProfile(
 
     if (sort === "recent") {
       // Load newest official Releases (Singles & EPs + Albums) ordered by release year descending
-      const orderedReleases = [...parsed.releases].sort((a, b) => b.year - a.year);
+      const orderedReleases = parsed.releases.toSorted((a, b) => b.year - a.year);
       const topReleases = orderedReleases.slice(0, 10);
       if (topReleases.length > 0) {
         const releaseBatches = await Promise.all(
@@ -2130,12 +2130,12 @@ export class MusicService {
     }
     tracksToPlay.push(...snapshot.queue);
     if (tracksToPlay.length === 0 && snapshot.previous.length > 0) {
-      tracksToPlay.push(...[...snapshot.previous].reverse());
+      tracksToPlay.push(...snapshot.previous.toReversed());
     }
     if (tracksToPlay.length === 0) {
       throw new Error("Saved session has no playable tracks.");
     }
-    const previousChronological = [...snapshot.previous].reverse();
+    const previousChronological = snapshot.previous.toReversed();
     await this.enqueue(
       guildId,
       voiceChannelId,

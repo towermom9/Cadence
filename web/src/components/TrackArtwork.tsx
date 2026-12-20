@@ -145,6 +145,7 @@ interface Props {
   alt?: string;
   className?: string;
   iconClassName?: string;
+  priority?: "high" | "low";
 }
 
 function TrackArtworkInner({
@@ -152,6 +153,7 @@ function TrackArtworkInner({
   alt,
   className = "h-full w-full",
   iconClassName = "h-1/2 w-1/2",
+  priority,
 }: Props) {
   const trackKey = track
     ? `${track.sourceName || ""}|${track.identifier || ""}|${track.artworkUrl || ""}|${track.uri || ""}`
@@ -235,7 +237,8 @@ function TrackArtworkInner({
         src={src}
         alt={alt ?? track.title ?? "Artwork"}
         referrerPolicy="no-referrer"
-        loading="lazy"
+        loading={priority === "high" ? "eager" : "lazy"}
+        fetchPriority={priority}
         decoding="async"
         onLoad={(e) => {
           const img = e.currentTarget;
@@ -266,5 +269,6 @@ export const TrackArtwork = memo(
     prev.track?.sourceName === next.track?.sourceName &&
     prev.alt === next.alt &&
     prev.className === next.className &&
-    prev.iconClassName === next.iconClassName
+    prev.iconClassName === next.iconClassName &&
+    prev.priority === next.priority
 );

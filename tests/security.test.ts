@@ -385,4 +385,36 @@ describe("security, RBAC, IDOR, and redaction", () => {
       globalThis.fetch = prevFetch;
     }
   });
+
+  test("sets standard security headers on HTTP responses", async () => {
+    const res = await app.request("/api/health");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(res.headers.get("Referrer-Policy")).toBe("no-referrer");
+    expect(res.headers.get("X-Frame-Options")).toBe("DENY");
+    expect(res.headers.get("Permissions-Policy")).toBe("camera=(), microphone=(), geolocation=()");
+  });
+
+  test("rejects disallowed hosts and SVG responses on /api/artwork", async () => {
+    const disallowedRes = await app.request(
+      `/api/artwork?url=${encodeURIComponent("https://example.com/evil.png")}`
+    );
+    expect(disallowedRes.status).toBe(400);
+
+    const prevFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = (async () =>
+        new Response('<svg xmlns="http://www.w3.org/2000/svg"></svg>', {
+          status: 200,
+          headers: { "Content-Type": "image/svg+xml" },
+        })) as typeof fetch;
+
+      const svgRes = await app.request(
+        `/api/artwork?url=${encodeURIComponent("https://i.ytimg.com/vi/abc/hqdefault.jpg")}`
+      );
+      expect(svgRes.status).toBe(400);
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  });
 });

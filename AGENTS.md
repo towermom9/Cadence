@@ -8,21 +8,25 @@ Before writing or modifying any backend, Discord bot, frontend, or Lavalink conf
   - `server/` - Bun + Hono HTTP/OAuth2/WebSocket backend, `discord.js` v14 bot, `lavalink-client` audio service, and `bun:sqlite` database layer:
     - `server/index.ts` - Single-process entrypoint wiring `CadenceDatabase`, `CadenceBot`, `CadenceWsHub`, and `createWebApp`.
     - `server/config.ts` - Environment variables + SQLite `app_config` overlay (`config.needsSetup`, `config.dataDir`, `config.dashboardUrl`).
-    - `server/db.ts` - `CadenceDatabase` schema, idempotent column migrations, sessions, playlists, pins, paginated history, preferences, and guild settings.
+    - `server/db.ts` - `CadenceDatabase` schema, idempotent column migrations, sessions, playlists, pins, paginated history, preferences, queue snapshots, and guild settings.
     - `server/bot.ts` - Discord gateway client, 42 global slash commands, prefix commands, Dedicated Request Channel mode, autocomplete, Music Controller embeds, live synced chat lyrics, monthly Wrapped scheduler, voice status embeds, and cleanup timers.
     - `server/cache.ts` - Bounded LRU/TTL cache with in-flight promise deduplication for API endpoints.
+    - `server/audioCache.ts` - Signed in-memory next-track audio pre-cache (`NextTrackAudioCache`) served via per-process HMAC-SHA256 `/api/internal/audio-cache/:key` endpoints with byte-range streaming.
     - `server/music.ts` - `MusicService` (`LavalinkManager`), timeline queue operations, Queue Loop wrapping, 7-mood Autoplay, DSP presets, perceptual volume loop, and empty-VC state machine.
     - `server/ws.ts` - `CadenceWsHub` real-time `/ws` router, RBAC enforcement, lightweight `positionSync` & single-pass `playerState` broadcasts, and playlist/history/settings handlers.
-    - `server/web.ts` - Hono REST endpoints (`/api/*`), compression, immutable asset caching, Discord OAuth2 flow, `/api/artwork` proxy, `/api/recommendations`, `/api/system/*`, and static SPA serving.
-    - `server/setup.ts` - 4-step web onboarding wizard routes (`/api/setup/*`).
+    - `server/web.ts` - Hono REST endpoints (`/api/*`), HTTP security headers, compression, immutable asset caching, Discord OAuth2 flow, `/api/artwork` proxy, `/api/recommendations`, `/api/system/*`, Wrapped PNG API, and static SPA serving.
+    - `server/wrapped.ts` - Zero-dependency PNG card renderer for Personal & Server Wrapped listening stats.
+    - `server/setup.ts` - 4-step web onboarding wizard routes (`/api/setup/*`) with timing-safe `SETUP_TOKEN` guard and one-time setup lock.
     - `server/lyrics.ts` - LavaLyrics + LRCLIB synced/ELRC lyrics fetcher.
     - `server/logger.ts` - In-memory ring buffer logger with secret/token/webhook/email/IP redaction.
-    - `server/auth.ts` - Discord OAuth2 user/guild fetchers and signed cookie session helpers.
-  - `shared/` - Shared TypeScript DTOs & WebSocket message contracts (`types.ts`), artist parser (`artists.ts`), queue timeline helpers (`queue.ts`), perceptual volume curve (`volume.ts`), and Internationalization / Localization catalogs (`shared/i18n/`).
+    - `server/auth.ts` - Discord OAuth2 user/guild fetchers, deduplicated token refresh, and HMAC-SHA256 signed cookie session helpers.
+  - `shared/` - Shared TypeScript DTOs & WebSocket message contracts (`types.ts`), artist parser (`artists.ts`), queue timeline helpers (`queue.ts`), LRC parser (`lrc.ts`), perceptual volume curve (`volume.ts`), IANA timezone helpers (`timezone.ts`), GitHub release update checker (`update.ts`), and Internationalization / Localization catalogs (`shared/i18n/`).
   - `web/` - React 19 + Tailwind CSS v4 frontend (`App.tsx`, `i18n.tsx`, `components/`, `hooks/useCadenceSocket.ts`, `utils/`).
-  - `scripts/` - Maintenance scripts (`sync-changelog-docs.ts` generates `docs/docs/reference/changelog/index.html` from `CHANGELOG.md`).
+  - `windows/` - Local loopback (`127.0.0.1:8787`) Cadence Manager server & UI (`entry.ts`, `manager.ts`, `manager-ui.ts`) for portable desktop distributions.
+  - `desktop/` - Native Tauri v2 desktop wrapper (`src-tauri/`, `splash/`) providing standalone windowing, system tray, and close-to-tray behavior.
+  - `scripts/` - Maintenance & build scripts (`sync-changelog-docs.ts` generates `docs/docs/reference/changelog/index.html` from `CHANGELOG.md`; `build-portable.ts`, `build-windows-portable.ts`, `extract-release-notes.ts`).
   - `lavalink/` - Self-contained Lavalink v4 Docker image (`Dockerfile`), `entrypoint.sh` plugin version resolver, and `application.yml`.
-  - `tests/` - Isolated `bun test` unit & mocked Discord tests (`artists.test.ts`, `volume.test.ts`, `lrc.test.ts`, `db.test.ts`, `i18n.test.ts`, `theme.test.ts`, `device.test.ts`, `bot.test.ts`, `queue.test.ts`, `cache.test.ts`, `changelog.test.ts`).
+  - `tests/` - Isolated `bun test` unit & mocked Discord tests (`artists.test.ts`, `audio-cache.test.ts`, `bot.test.ts`, `cache.test.ts`, `changelog.test.ts`, `db.test.ts`, `device.test.ts`, `i18n.test.ts`, `longPress.test.ts`, `lrc.test.ts`, `mobileSheet.test.ts`, `music-engine.test.ts`, `music-helpers.test.ts`, `navigation.test.ts`, `queue.test.ts`, `queueDrag.test.ts`, `release-notes.test.ts`, `security.test.ts`, `theme.test.ts`, `update.test.ts`, `volume.test.ts`, `windows-manager.test.ts`, `wrapped.test.ts`).
   - `docs/` - GitHub Pages documentation site (`docs/index.html`, `docs/assets/`, `docs/docs/guides/*`, `docs/docs/reference/*`), deployed by `.github/workflows/pages.yml`.
 - **What NEVER to touch:**
   - **NEVER** delete, overwrite, or modify `data/` (`data/cadence.sqlite` stores live Discord credentials, OAuth2 sessions, user playlists, and guild settings).
@@ -30,10 +34,11 @@ Before writing or modifying any backend, Discord bot, frontend, or Lavalink conf
 
 ## Mandatory Versioning, Build & Git Rules
 
-1. **Bump `package.json` version & sync `CHANGELOG.md` on EVERY commit/release:**
-   - Every committed change **must** increment the semantic `"version"` field in `package.json` (e.g., `0.2.14` -> `0.2.15`).
-   - `/api/health`, `/api/system/info`, `/help`, the web footer (`__CADENCE_VERSION__`), and `.github/workflows/docker-publish.yml` all read `"version"` directly from `package.json`.
-   - `CHANGELOG.md` is the **single source of truth** for the changelog docs page: always add a `## [<version>] - YYYY-MM-DD` release entry at the top of `CHANGELOG.md` and run `bun run sync:changelog` so `docs/docs/reference/changelog/index.html` follows `CHANGELOG.md` automatically (enforced by `tests/changelog.test.ts`). Never hand-edit `docs/docs/reference/changelog/index.html`.
+1. **Keep version, changelog & docs in sync on EVERY user-facing/feature/config/doc-relevant commit:**
+   On every commit that changes user-facing behavior, features, configuration, security practices, or docs, update **all three**:
+   1. **Bump `package.json` `"version"`:** Increment the semantic `"version"` field in `package.json` (e.g., `0.3.8` -> `0.3.9`). `/api/health`, `/api/system/info`, `/help`, the web footer (`__CADENCE_VERSION__`), and `.github/workflows/docker-publish.yml` all read `"version"` directly from `package.json`.
+   2. **Update `CHANGELOG.md` & regenerate changelog docs:** Add a matching `## [<version>] - YYYY-MM-DD` release entry at the top of `CHANGELOG.md` (single source of truth) and run `bun run sync:changelog` so `docs/docs/reference/changelog/index.html` stays in sync automatically (enforced by `tests/changelog.test.ts`). Never hand-edit `docs/docs/reference/changelog/index.html`.
+   3. **Sync documentation & `README.md`:** Keep the documentation website (`docs/` - including `docs/index.html`, relevant `docs/docs/guides/*` & `docs/docs/reference/*` pages, `docs/assets/site.js` search index, and screenshots in `docs/assets/images/` when UI changes visibly) and `README.md` aligned with any new or changed features, settings, commands, deployment options, or security practices.
    - Enable the pre-commit verification hook locally with `git config core.hooksPath .githooks`.
 2. **Verify before committing:**
    - Always run typechecking, unit tests, and a production frontend build before creating a commit:
@@ -97,6 +102,9 @@ Before writing or modifying any backend, Discord bot, frontend, or Lavalink conf
   - Keep all supported locales in `shared/i18n/locales/` (`en`, `es`, `ja`, `id`, `de`, `fr`) synchronized with English keys (see `LOCALIZATION.md` and `tests/i18n.test.ts`), synced to `document.documentElement.lang` via `I18nProvider`. Do not expose technical numeronyms (`i18n`, `l10n`) or `BCP 47` badges in user-facing UI strings.
   - Empty VC Auto-Pause (`pauseOnEmpty`, `pauseOnEmptySeconds`) lives strictly under **Settings -> Server** and Discord `/settings emptyvc`, never in personal Playback preferences.
   - Server Settings in `SettingsView.tsx` auto-save automatically (`commitServerPatch` sends `updateSettings` with `silent: true` immediately for switches/role pills and debounced at `350ms` for sliders and the prefix input). Do not reintroduce a manual "Save Changes" button unless explicitly requested.
+- **Browser Support & Modern Web Guidance:**
+  - Target **ES2023+** and Baseline Widely Available web platform features natively without shipping legacy polyfills (`toSorted()`, `toReversed()`, semantic `<details>`/`<summary>`, `:user-invalid` / `:user-valid`, `meta[name="color-scheme"]`).
+  - Apply progressive enhancement and lightweight fallbacks for Baseline Newly Available features: use `content-visibility: auto` with `contain-intrinsic-size` only on below-the-fold list rows, use `fetchpriority="high"` strictly with `loading="eager"` on hero/LCP imagery (never alongside `loading="lazy"`), and guard keyboard `Enter` handlers with `isComposing || keyCode === 229` for reliable IME input.
 - **Lavalink YouTube Client Order & Pre-Bundled Plugins:**
   - In `lavalink/application.yml`, keep `WEB` and `ANDROID_VR` ahead of `IOS` in `plugins.youtube.clients` (`MUSIC`, `WEB`, `ANDROID_VR`, `MWEB`, `IOS`, `TV`, `WEBEMBEDDED`, `TVHTML5_SIMPLY`) so `ytsearch:` queries are handled by `WEB` instead of returning empty results on `IOS`.
   - Keep `lavalink/Dockerfile` and `lavalink/entrypoint.sh` self-contained (pre-bundling the latest `youtube-plugin` beta/snapshot, `lavasrc-plugin`, and `lavalyrics-plugin` from `maven.lavalink.dev` without requiring host volume mounts).

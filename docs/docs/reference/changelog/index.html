@@ -5,7 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Changelog | Cadence Docs</title>
     <link rel="icon" type="image/png" href="../../../assets/favicon.png" />
-    <script>try{var t=localStorage.getItem("cadence-docs-theme");if(t==="dark"||t==="light")document.documentElement.dataset.theme=t;}catch(e){}</script>
+    <meta name="color-scheme" content="light dark" />
+    <script>try{var t=localStorage.getItem("cadence-docs-theme");if(t==="dark"||t==="light"){document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name="color-scheme"]');if(m)m.content=t;}}catch(e){}</script>
     <link rel="stylesheet" href="../../../assets/site.css" />
   </head>
   <body data-root="../../..">
@@ -71,7 +72,23 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-3-8">v0.3.8 <span class="release-badge">Latest</span> <span class="release-date">2026-12-20</span></h2>
+        <h2 id="v0-3-9">v0.3.9 <span class="release-badge">Latest</span> <span class="release-date">2026-12-20</span></h2>
+        <ul>
+          <li>Updated <strong>Agent Guidelines &amp; Security Policy</strong> (<code>AGENTS.md</code>, <code>SECURITY.md</code>, <code>README.md</code>, <code>CONTRIBUTING.md</code>, <code>.github/ISSUE_TEMPLATE/config.yml</code>, <code>docs/</code>):</li>
+          <li>Updated <code>AGENTS.md</code> to explicitly require keeping <code>package.json</code>, <code>CHANGELOG.md</code> + <code>docs/docs/reference/changelog/index.html</code> (<code>bun run sync:changelog</code>), and the documentation website (<code>docs/</code> + <code>README.md</code>) synchronized on every relevant commit, refreshed the directory ownership map, and documented the ES2023+ / Baseline browser support policy.</li>
+          <li>Added <code>SECURITY.md</code> documenting supported versions, GitHub Private Vulnerability Reporting, Cadence's built-in security controls (4-tier RBAC, signed cookies, timing-safe setup guard, signed internal audio cache, artwork proxy allowlist, HTTP security headers, log redaction, and loopback-only manager), and a self-hosting hardening checklist; linked from <code>README.md</code>, <code>CONTRIBUTING.md</code>, issue templates, and the RBAC docs guide.</li>
+          <li>Upgraded <strong>First-Launch Setup Wizard</strong> (<code>web/src/components/OnboardingWizard.tsx</code>, <code>docs/assets/images/onboarding-wizard-preview.png</code>):</li>
+          <li>Converted Steps 1-3 into semantic <code>&lt;form&gt;</code> elements with <code>&lt;nav aria-label=&quot;Setup steps&quot;&gt;</code>, <code>aria-current=&quot;step&quot;</code>, <code>aria-live=&quot;polite&quot;</code> status announcements, and a 3-card System Check (<code>SQLite Storage</code>, <code>Lavalink Audio Engine</code>, and <code>Cadence Runtime</code>).</li>
+          <li>Added post-interaction validation (<code>aria-invalid</code> / <code>aria-describedby</code> linked only after blur/touch), <code>autoComplete=&quot;off&quot;</code> on secret inputs, updated v0.3.x capability badges, a Bot Owner auto-detection badge / <code>OWNER_USER_ID</code> hint, a semantic <code>&lt;details&gt;</code>/<code>&lt;summary&gt;</code> optional <code>.env</code> snippet with v0.3.8 Spotify resilience keys + <strong>Copy Snippet</strong> button, and a <strong>Cadence Manager</strong> note; embedded a live first-launch preview screenshot in <code>Getting Started</code> and <code>Discord Bot Setup</code>.</li>
+          <li>Hardened <strong>Backend Security &amp; Performance</strong> (<code>server/web.ts</code>, <code>server/db.ts</code>, <code>server/bot.ts</code>, <code>server/music.ts</code>, <code>tsconfig.json</code>, <code>tsconfig.web.json</code>, <code>tests/security.test.ts</code>):</li>
+          <li>Added HTTP response security headers (<code>X-Content-Type-Options: nosniff</code>, <code>Referrer-Policy: no-referrer</code>, <code>X-Frame-Options: DENY</code>, <code>Permissions-Policy</code>) in <code>server/web.ts</code> and rejected <code>image/svg+xml</code> responses in <code>/api/artwork</code>, with new regression tests in <code>tests/security.test.ts</code>.</li>
+          <li>Enabled SQLite <code>PRAGMA temp_store = MEMORY</code> and <code>PRAGMA cache_size = -16000</code> in <code>server/db.ts</code>, replaced the O(N^2) lookup in <code>CadenceBot.syncSlashCommands</code> with a <code>Map</code>, and upgraded TypeScript config (<code>target</code>/<code>lib</code>) to <code>ES2023</code>.</li>
+          <li>Applied <strong>Modern Web Platform Upgrades</strong> (<code>web/src/</code>, <code>docs/</code>, <code>scripts/sync-changelog-docs.ts</code>):</li>
+          <li>Adopted ES2023 <code>.toSorted()</code> and <code>.toReversed()</code> across server and frontend code, added IME-safe <code>Enter</code> guards (<code>isComposing || keyCode === 229</code>) in <code>NumericSlider.tsx</code> and <code>TopBar.tsx</code>, added <code>content-visibility: auto</code> on below-the-fold history and playlist rows, and added <code>fetchPriority=&quot;high&quot;</code> on Now Playing hero artwork and the docs hero preview.</li>
+          <li>Synchronized <code>&lt;meta name=&quot;color-scheme&quot;&gt;</code> and cross-tab <code>storage</code> theme updates across the documentation site and <code>scripts/sync-changelog-docs.ts</code>.</li>
+        </ul>
+
+        <h2 id="v0-3-8">v0.3.8 <span class="release-date">2026-12-20</span></h2>
         <ul>
           <li>Improved <strong>Spotify &amp; Music Provider Resilience</strong> (<code>lavalink/application.yml</code>, <code>lavalink/Dockerfile</code>, <code>lavalink/entrypoint.sh</code>, <code>docker-compose.yml</code>, <code>.env.example</code>, <code>scripts/build-portable.ts</code>, <code>windows/manager.ts</code>, <code>windows/manager-ui.ts</code>):</li>
           <li>Switched <code>lavasrc-plugin</code> to the latest snapshot (<code>d169a9f</code>) including Partner API HTTP-error fallback (<code>#352</code>), Spotify <code>/s/</code> short-link resolution (<code>#346</code>), and Partner artist/artwork fixes (<code>#359</code>), and updated the fallback <code>youtube-plugin</code> snapshot (<code>aec0f81f607d3a1a74065255d8b2e5557854cbe0</code>).</li>

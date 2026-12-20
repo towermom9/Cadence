@@ -6,3 +6,6 @@ contact_links:
   - name: Release Changelog
     url: https://towermom9.github.io/Cadence/docs/reference/changelog/
     about: See if your issue was already fixed in a recent release.
+  - name: Security Advisory
+    url: https://github.com/towermom9/Cadence/security/advisories/new
+    about: Report security vulnerabilities privately. Never post tokens, secrets, or exploit details in public issues.

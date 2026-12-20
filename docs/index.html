@@ -9,7 +9,8 @@
       content="All-in-one Discord music bot and real-time YouTube Music style web dashboard built with TypeScript, Bun, React 19, and Lavalink v4."
     />
     <link rel="icon" type="image/png" href="./assets/favicon.png" />
-    <script>try{var t=localStorage.getItem("cadence-docs-theme");if(t==="dark"||t==="light")document.documentElement.dataset.theme=t;}catch(e){}</script>
+    <meta name="color-scheme" content="light dark" />
+    <script>try{var t=localStorage.getItem("cadence-docs-theme");if(t==="dark"||t==="light"){document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name="color-scheme"]');if(m)m.content=t;}}catch(e){}</script>
     <link rel="stylesheet" href="./assets/site.css" />
   </head>
   <body data-root=".">
@@ -95,6 +96,8 @@
         <img
           src="./assets/images/dashboard-overview.png"
           alt="Cadence real-time YouTube Music inspired web dashboard preview showing timeline queue, synced lyrics, and perceptual volume controls"
+          fetchpriority="high"
+          decoding="async"
         />
         <figcaption>Unified Web Dashboard - Timeline Queue, Live Synced Lyrics, Related Tracks, and Perceptual Volume Curve</figcaption>
       </figure>

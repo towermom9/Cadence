@@ -48,13 +48,13 @@ export function SaveToPlaylistModal({
   }, [onClose, tracks]);
 
   const recentPlaylists = useMemo(
-    () => [...playlists].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 4),
+    () => playlists.toSorted((a, b) => b.updatedAt - a.updatedAt).slice(0, 4),
     [playlists]
   );
 
   const allPlaylists = useMemo(
     () =>
-      [...playlists].sort((a, b) =>
+      playlists.toSorted((a, b) =>
         a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })
       ),
     [playlists]

@@ -13,7 +13,8 @@
   <a href="https://towermom9.github.io/Cadence/docs/guides/accessibility/">Accessibility</a> &middot;
   <a href="https://towermom9.github.io/Cadence/docs/guides/localization/">Localization</a> &middot;
   <a href="https://towermom9.github.io/Cadence/docs/reference/commands/">Commands</a> &middot;
-  <a href="https://towermom9.github.io/Cadence/docs/reference/changelog/">Changelog</a>
+  <a href="https://towermom9.github.io/Cadence/docs/reference/changelog/">Changelog</a> &middot;
+  <a href="./SECURITY.md">Security</a>
 </p>
 
 | Docker Packages (GHCR) | Build & Release Status |
@@ -306,6 +307,7 @@ Pull requests are welcome. For major changes, please open an issue first to disc
 - If you are a Server Owner or Bot Owner, open **Settings → System** and click **Copy Debug Report** or **Download .txt** (all tokens, secrets, webhooks, and external IPs are redacted automatically).
 - Include steps to reproduce and screenshots if applicable.
 - Open a bug report at [GitHub Issues](https://github.com/towermom9/Cadence/issues).
+- For security vulnerabilities, **do not open a public issue** - follow [SECURITY.md](./SECURITY.md) to submit a private advisory.
 
 </details>
 

@@ -687,10 +687,11 @@ export function LibraryView({
           ) : (
             <div className="space-y-3">
               <div className="divide-y divide-white/8 rounded-xl border border-white/8 bg-[#121212]">
-                {visibleHistoryItems.map((item) => {
+                {visibleHistoryItems.map((item, idx) => {
+                  const deferredRowClass = idx >= 12 ? "cadence-deferred-row" : "";
                   if (item.kind === "playlist") {
                     const expanded = Boolean(expandedGroups[item.key]);
-                    const tracksForPlay = [...item.entries].reverse().map((e) => e.track);
+                    const tracksForPlay = item.entries.toReversed().map((e) => e.track);
                     const coverTrack = item.entries[0]?.track;
                     const normName = item.playlistName.trim().toLowerCase();
                     const savedPl =
@@ -712,7 +713,7 @@ export function LibraryView({
                       updatedAt: latestPlayedAt,
                     };
                     return (
-                      <div key={item.key} className="divide-y divide-white/[0.05]">
+                      <div key={item.key} className={`divide-y divide-white/[0.05] ${deferredRowClass}`.trim()}>
                         <div
                           onContextMenu={(e) => onPlaylistContextMenu(e, contextPlaylist)}
                           onClick={() =>
@@ -858,7 +859,7 @@ export function LibraryView({
                       onContextMenu={(e) =>
                         onTrackContextMenu(e, entry.track, { historyId: entry.id, inHistory: true })
                       }
-                      className="flex cursor-pointer items-center gap-3 px-4 py-2.5 transition hover:bg-white/[0.04]"
+                      className={`flex cursor-pointer items-center gap-3 px-4 py-2.5 transition hover:bg-white/[0.04] ${deferredRowClass}`.trim()}
                     >
                       <TrackArtwork
                         track={entry.track}

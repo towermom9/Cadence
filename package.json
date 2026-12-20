@@ -1,6 +1,6 @@
 {
   "name": "cadence",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "description": "All-in-one Discord music bot and real-time web dashboard built with TypeScript & Bun.",
   "type": "module",
   "private": true,

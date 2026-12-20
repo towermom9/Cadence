@@ -5,7 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Discord Bot Setup | Cadence Docs</title>
     <link rel="icon" type="image/png" href="../../../assets/favicon.png" />
-    <script>try{var t=localStorage.getItem("cadence-docs-theme");if(t==="dark"||t==="light")document.documentElement.dataset.theme=t;}catch(e){}</script>
+    <meta name="color-scheme" content="light dark" />
+    <script>try{var t=localStorage.getItem("cadence-docs-theme");if(t==="dark"||t==="light"){document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name="color-scheme"]');if(m)m.content=t;}}catch(e){}</script>
     <link rel="stylesheet" href="../../../assets/site.css" />
   </head>
   <body data-root="../../..">
@@ -100,14 +101,24 @@
           Discord requires the redirect URL in Developer Portal to match your live Cadence Domain / Dashboard URL character-for-character (protocol, hostname, port, and <code>/api/auth/callback</code> path).
         </div>
 
-        <h2 id="onboarding-wizard">3. Web Onboarding Wizard</h2>
-        <p>On first boot without <code>.env</code> credentials, Cadence serves a 4-step Web Onboarding Wizard that:</p>
+        <h2 id="onboarding-wizard">3. First-Launch Setup Wizard</h2>
+        <p>On first boot without <code>.env</code> credentials, Cadence serves a 4-step Setup Wizard (with full keyboard navigation and accessible form validation) that:</p>
         <ol>
-          <li>Verifies Lavalink connectivity (and optional <code>SETUP_TOKEN</code>).</li>
-          <li>Tests your Discord Bot Token and confirms privileged intents are active.</li>
-          <li>Saves your OAuth2 credentials and public Dashboard URL.</li>
-          <li>Generates a bot invite link with voice and slash-command permissions.</li>
+          <li><strong>Welcome &amp; System Check:</strong> Verifies SQLite storage, Lavalink connectivity, and runtime version (plus optional <code>SETUP_TOKEN</code> passcode protection on public hosts).</li>
+          <li><strong>Discord App &amp; Live Validation:</strong> Tests your Discord Bot Token live, confirms privileged Gateway intents (Server Members and Message Content), auto-detects the Bot Owner ID, validates Client ID and Dashboard URL after interaction, and provides a one-click OAuth2 Redirect URI copy button.</li>
+          <li><strong>Preferences &amp; Providers:</strong> Lets you pick your bot prefix, default search source (YouTube Music, YouTube, Spotify, Deezer, or SoundCloud), appearance theme &amp; accent color, and review an optional copyable <code>.env</code> snippet for Spotify, Deezer, and Apple Music API credentials (desktop users can also configure Music Providers directly inside <strong>Cadence Manager</strong>).</li>
+          <li><strong>Launch:</strong> Saves your settings, brings the bot online, and generates an invite link with the required voice and slash-command permissions.</li>
         </ol>
+
+        <figure class="doc-figure">
+          <img
+            src="../../../assets/images/onboarding-wizard-preview.png"
+            alt="Cadence 4-step First-Launch Setup Wizard showing System Check cards for SQLite Storage, Lavalink Audio Engine, and Cadence Runtime along with ready-out-of-the-box capability badges"
+            loading="lazy"
+            decoding="async"
+          />
+          <figcaption>First-Launch Setup Wizard (Step 1) - Automated readiness checks before connecting your Discord app</figcaption>
+        </figure>
 
         <h2 id="slash-sync">4. Refreshing Slash Commands</h2>
         <p>Cadence syncs all 42 global slash commands automatically on login (skipping redundant overwrites when schemas match, and clearing stale guild-scoped copies). If you just updated Cadence and a new command like <code>/restore</code>, <code>/community</code>, <code>/wrapped</code>, or <code>/sleeptimer</code> has not appeared yet in Discord, press <code>Ctrl + R</code> (<code>Cmd + R</code> on macOS) in your Discord client after restarting the bot container.</p>

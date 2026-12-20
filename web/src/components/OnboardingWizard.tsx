@@ -5,8 +5,6 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Copy,
   Database,
   Disc3,
@@ -19,6 +17,7 @@ import {
   Radio,
   RefreshCw,
   Rocket,
+  Server,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
@@ -85,22 +84,28 @@ const SEARCH_PLATFORM_OPTIONS: {
 
 const SUPPORTED_BADGES = [
   "YouTube & YT Music",
-  "Spotify",
-  "Deezer",
+  "Spotify & Deezer",
   "SoundCloud",
+  "Audio Pre-Caching",
   "Synced Lyrics",
-  "Discord Controller",
-  "Mobile Web App",
+  "Community & Wrapped",
+  "4-Tier RBAC",
+  "6 Languages",
+  "WCAG 2.2 Accessible",
 ];
 
 const OPTIONAL_ENV_SNIPPET = `# Optional: add to .env and restart Lavalink for custom API keys
 SPOTIFY_CLIENT_ID=
 SPOTIFY_CLIENT_SECRET=
+SPOTIFY_PREFER_PARTNER_API=true
+SPOTIFY_SP_DC=
+SPOTIFY_TOKEN_ENDPOINT=
 DEEZER_ENABLED=false
 DEEZER_ARL=
 DEEZER_MASTER_KEY=
 APPLE_MUSIC_ENABLED=false
-APPLE_MUSIC_TOKEN=`;
+APPLE_MUSIC_TOKEN=
+OWNER_USER_ID=`;
 
 export function OnboardingWizard({ onComplete }: Props) {
   const [step, setStep] = useState<Step>(1);
@@ -123,7 +128,9 @@ export function OnboardingWizard({ onComplete }: Props) {
   const [tokenError, setTokenError] = useState<string | null>(null);
 
   const [copiedRedirect, setCopiedRedirect] = useState(false);
-  const [showOptionalEnv, setShowOptionalEnv] = useState(false);
+  const [copiedSnippet, setCopiedSnippet] = useState(false);
+  const [touchedClientId, setTouchedClientId] = useState(false);
+  const [touchedDashboardUrl, setTouchedDashboardUrl] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [completedMeta, setCompletedMeta] = useState<AppMetaDTO | null>(null);
@@ -164,15 +171,30 @@ export function OnboardingWizard({ onComplete }: Props) {
     void fetchSetupStatus();
   }, [fetchSetupStatus]);
 
-  const normalizedDashboardUrl =
-    dashboardUrl.trim().replace(/\/+$/, "") || window.location.origin;
+  const trimmedDashboardUrl = dashboardUrl.trim().replace(/\/+$/, "");
+  const normalizedDashboardUrl = trimmedDashboardUrl || window.location.origin;
   const redirectUrl = `${normalizedDashboardUrl}/api/auth/callback`;
+
+  const clientIdValid = /^\d{15,22}$/.test(discordClientId.trim());
+  const clientIdInvalid = touchedClientId && !clientIdValid;
+  const dashboardUrlValid = /^https?:\/\/\S+$/i.test(trimmedDashboardUrl);
+  const dashboardUrlInvalid = touchedDashboardUrl && !dashboardUrlValid;
 
   const handleCopyRedirect = async () => {
     try {
       await navigator.clipboard.writeText(redirectUrl);
       setCopiedRedirect(true);
       setTimeout(() => setCopiedRedirect(false), 2000);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
+  const handleCopySnippet = async () => {
+    try {
+      await navigator.clipboard.writeText(OPTIONAL_ENV_SNIPPET);
+      setCopiedSnippet(true);
+      setTimeout(() => setCopiedSnippet(false), 2000);
     } catch {
       // Ignore clipboard failures
     }
@@ -259,13 +281,13 @@ export function OnboardingWizard({ onComplete }: Props) {
     !setupStatus?.setupTokenRequired || setupToken.trim().length > 0;
   const canProceedFromStep2 =
     discordToken.trim().length > 0 &&
-    /^\d{15,22}$/.test(discordClientId.trim()) &&
+    clientIdValid &&
     discordClientSecret.trim().length > 0 &&
-    /^https?:\/\/\S+$/i.test(normalizedDashboardUrl);
+    dashboardUrlValid;
 
   return (
-    <div className="ytm-ambient relative flex min-h-screen items-center justify-center overflow-y-auto px-4 py-10">
-      <div className="relative w-full max-w-2xl rounded-2xl border border-white/10 bg-[#121212]/95 p-6 shadow-2xl backdrop-blur-xl sm:p-8">
+    <div className="ytm-ambient relative flex min-h-screen items-center justify-center overflow-y-auto px-3 py-6 sm:px-4 sm:py-10">
+      <div className="relative w-full max-w-2xl rounded-2xl border border-white/10 bg-[#121212]/95 p-4 shadow-2xl backdrop-blur-xl sm:p-8">
         {/* Header & Step Progress */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/8 pb-5">
           <div className="flex items-center gap-3">
@@ -278,13 +300,14 @@ export function OnboardingWizard({ onComplete }: Props) {
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <nav aria-label="Setup steps" className="flex flex-wrap items-center gap-1.5">
             {STEP_LABELS.map((item) => {
               const active = step === item.step;
               const done = step > item.step;
               return (
                 <div
                   key={item.step}
+                  aria-current={active ? "step" : undefined}
                   style={
                     active
                       ? {
@@ -310,12 +333,21 @@ export function OnboardingWizard({ onComplete }: Props) {
                 </div>
               );
             })}
-          </div>
+          </nav>
         </div>
 
         {/* Step 1: Welcome & System Check */}
         {step === 1 && (
-          <div className="mt-6 space-y-5">
+          <form
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!canProceedFromStep1) return;
+              setErrorMsg(null);
+              setStep(2);
+            }}
+            className="mt-6 space-y-5"
+          >
             <div>
               <h2 className="text-xl font-semibold text-white">
                 Welcome to Cadence
@@ -325,7 +357,10 @@ export function OnboardingWizard({ onComplete }: Props) {
               </p>
             </div>
 
-            <div className="space-y-2.5 rounded-xl border border-white/8 bg-[#0b0b0b]/80 p-4">
+            <div
+              aria-live="polite"
+              className="space-y-2.5 rounded-xl border border-white/8 bg-[#0b0b0b]/80 p-4"
+            >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
                   System Check
@@ -343,7 +378,7 @@ export function OnboardingWizard({ onComplete }: Props) {
                 </button>
               </div>
 
-              <div className="grid gap-2.5 sm:grid-cols-2">
+              <div className="grid gap-2.5 sm:grid-cols-3">
                 <div className="flex items-center gap-2.5 rounded-xl border border-white/8 bg-white/[0.03] px-3.5 py-2.5">
                   <Database className="h-4 w-4 shrink-0 text-emerald-400" />
                   <div className="min-w-0">
@@ -374,6 +409,16 @@ export function OnboardingWizard({ onComplete }: Props) {
                         : setupStatus?.lavalinkReachable
                           ? `Connected${setupStatus.lavalinkVersion ? ` (v${setupStatus.lavalinkVersion})` : ""}`
                           : `Not detected at ${setupStatus?.lavalinkHost ?? "localhost"}:${setupStatus?.lavalinkPort ?? 2333}`}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2.5 rounded-xl border border-white/8 bg-white/[0.03] px-3.5 py-2.5">
+                  <Server className="h-4 w-4 shrink-0 text-emerald-400" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-white">Cadence Runtime</p>
+                    <p className="truncate text-[11px] text-emerald-400">
+                      v{__CADENCE_VERSION__} (self-contained)
                     </p>
                   </div>
                 </div>
@@ -411,6 +456,8 @@ export function OnboardingWizard({ onComplete }: Props) {
                   </span>
                   <input
                     type="password"
+                    autoComplete="off"
+                    spellCheck={false}
                     value={setupToken}
                     onChange={(e) => setSetupToken(e.target.value)}
                     placeholder="Enter SETUP_TOKEN from your environment"
@@ -422,12 +469,8 @@ export function OnboardingWizard({ onComplete }: Props) {
 
             <div className="flex justify-end pt-2">
               <button
-                type="button"
+                type="submit"
                 disabled={!canProceedFromStep1}
-                onClick={() => {
-                  setErrorMsg(null);
-                  setStep(2);
-                }}
                 style={{
                   backgroundColor: "var(--cadence-accent)",
                   color: "var(--cadence-accent-fg)",
@@ -438,12 +481,23 @@ export function OnboardingWizard({ onComplete }: Props) {
                 <ArrowRight className="h-4 w-4" />
               </button>
             </div>
-          </div>
+          </form>
         )}
 
         {/* Step 2: Connect Discord Bot */}
         {step === 2 && (
-          <div className="mt-6 space-y-5">
+          <form
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault();
+              setTouchedClientId(true);
+              setTouchedDashboardUrl(true);
+              if (!canProceedFromStep2) return;
+              setErrorMsg(null);
+              setStep(3);
+            }}
+            className="mt-6 space-y-5"
+          >
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h2 className="text-xl font-semibold text-white">
@@ -481,13 +535,16 @@ export function OnboardingWizard({ onComplete }: Props) {
 
             {/* Bot Token + Live Verification */}
             <div className="space-y-2">
-              <label className="block text-sm font-medium text-zinc-200">
+              <label htmlFor="onboarding-bot-token" className="block text-sm font-medium text-zinc-200">
                 Bot Token
               </label>
               <div className="flex flex-col gap-2 sm:flex-row">
                 <div className="relative flex-1">
                   <input
+                    id="onboarding-bot-token"
                     type={showBotToken ? "text" : "password"}
+                    autoComplete="off"
+                    spellCheck={false}
                     value={discordToken}
                     onChange={(e) => {
                       setDiscordToken(e.target.value);
@@ -525,71 +582,84 @@ export function OnboardingWizard({ onComplete }: Props) {
                 </button>
               </div>
 
-              {tokenError && (
-                <div className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-                  <span>{tokenError}</span>
-                </div>
-              )}
+              <div aria-live="polite" className="space-y-2">
+                {tokenError && (
+                  <div className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                    <span>{tokenError}</span>
+                  </div>
+                )}
 
-              {tokenResult && (
-                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5">
-                  <div className="flex items-center gap-3">
-                    {tokenResult.botAvatarUrl ? (
-                      <img
-                        src={tokenResult.botAvatarUrl}
-                        alt={tokenResult.botUsername}
-                        className="h-10 w-10 rounded-xl border border-white/15 object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300">
-                        <Disc3 className="h-5 w-5" />
+                {tokenResult && (
+                  <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5">
+                    <div className="flex items-center gap-3">
+                      {tokenResult.botAvatarUrl ? (
+                        <img
+                          src={tokenResult.botAvatarUrl}
+                          alt={tokenResult.botUsername}
+                          className="h-10 w-10 rounded-xl border border-white/15 object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300">
+                          <Disc3 className="h-5 w-5" />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-white">
+                          {tokenResult.botUsername}
+                        </p>
+                        <p className="truncate text-xs text-emerald-200/80">
+                          App: {tokenResult.appName} - ID auto-filled
+                        </p>
                       </div>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-white">
-                        {tokenResult.botUsername}
-                      </p>
-                      <p className="truncate text-xs text-emerald-200/80">
-                        App: {tokenResult.appName} • ID auto-filled
-                      </p>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium ${
+                          tokenResult.membersIntentEnabled
+                            ? "bg-emerald-500/20 text-emerald-200"
+                            : "bg-amber-500/20 text-amber-200"
+                        }`}
+                      >
+                        {tokenResult.membersIntentEnabled ? (
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                        ) : (
+                          <AlertCircle className="h-3.5 w-3.5" />
+                        )}
+                        Server Members Intent:{" "}
+                        {tokenResult.membersIntentEnabled ? "Enabled" : "Missing"}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium ${
+                          tokenResult.messageContentIntentEnabled
+                            ? "bg-emerald-500/20 text-emerald-200"
+                            : "bg-amber-500/20 text-amber-200"
+                        }`}
+                      >
+                        {tokenResult.messageContentIntentEnabled ? (
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                        ) : (
+                          <AlertCircle className="h-3.5 w-3.5" />
+                        )}
+                        Message Content Intent:{" "}
+                        {tokenResult.messageContentIntentEnabled ? "Enabled" : "Missing"}
+                      </span>
+                      {tokenResult.ownerUserId ? (
+                        <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2.5 py-1 font-medium text-emerald-200">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Bot Owner auto-detected
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 font-medium text-zinc-200">
+                          <KeyRound className="h-3.5 w-3.5 text-zinc-300" />
+                          Optional: set OWNER_USER_ID in .env
+                        </span>
+                      )}
                     </div>
                   </div>
-
-                  <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium ${
-                        tokenResult.membersIntentEnabled
-                          ? "bg-emerald-500/20 text-emerald-200"
-                          : "bg-amber-500/20 text-amber-200"
-                      }`}
-                    >
-                      {tokenResult.membersIntentEnabled ? (
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                      ) : (
-                        <AlertCircle className="h-3.5 w-3.5" />
-                      )}
-                      Server Members Intent:{" "}
-                      {tokenResult.membersIntentEnabled ? "Enabled" : "Missing"}
-                    </span>
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium ${
-                        tokenResult.messageContentIntentEnabled
-                          ? "bg-emerald-500/20 text-emerald-200"
-                          : "bg-amber-500/20 text-amber-200"
-                      }`}
-                    >
-                      {tokenResult.messageContentIntentEnabled ? (
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                      ) : (
-                        <AlertCircle className="h-3.5 w-3.5" />
-                      )}
-                      Message Content Intent:{" "}
-                      {tokenResult.messageContentIntentEnabled ? "Enabled" : "Missing"}
-                    </span>
-                  </div>
-                </div>
-              )}
+                )}
+              </div>
             </div>
 
             {/* Client ID & Secret */}
@@ -598,11 +668,24 @@ export function OnboardingWizard({ onComplete }: Props) {
                 <span className="text-sm font-medium text-zinc-200">Client ID</span>
                 <input
                   type="text"
+                  inputMode="numeric"
+                  pattern="\d{15,22}"
+                  required
+                  autoComplete="off"
+                  spellCheck={false}
                   value={discordClientId}
                   onChange={(e) => setDiscordClientId(e.target.value)}
+                  onBlur={() => setTouchedClientId(true)}
+                  aria-invalid={clientIdInvalid ? true : undefined}
+                  aria-describedby={clientIdInvalid ? "onboarding-client-id-error" : undefined}
                   placeholder="Application / Client ID"
-                  className="w-full rounded-xl border border-white/12 bg-[#0b0b0b] px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-white/40"
+                  className="cadence-field-input w-full rounded-xl border border-white/12 bg-[#0b0b0b] px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-white/40"
                 />
+                {clientIdInvalid && (
+                  <p id="onboarding-client-id-error" className="text-xs text-rose-300">
+                    Enter a valid Discord snowflake ID (15-22 digits).
+                  </p>
+                )}
               </label>
 
               <label className="space-y-1.5">
@@ -612,6 +695,8 @@ export function OnboardingWizard({ onComplete }: Props) {
                 <div className="relative">
                   <input
                     type={showClientSecret ? "text" : "password"}
+                    autoComplete="off"
+                    spellCheck={false}
                     value={discordClientSecret}
                     onChange={(e) => setDiscordClientSecret(e.target.value)}
                     placeholder="Client Secret from OAuth2 tab"
@@ -641,11 +726,21 @@ export function OnboardingWizard({ onComplete }: Props) {
                 </span>
                 <input
                   type="url"
+                  autoComplete="url"
+                  required
                   value={dashboardUrl}
                   onChange={(e) => setDashboardUrl(e.target.value)}
+                  onBlur={() => setTouchedDashboardUrl(true)}
+                  aria-invalid={dashboardUrlInvalid ? true : undefined}
+                  aria-describedby={dashboardUrlInvalid ? "onboarding-dashboard-url-error" : undefined}
                   placeholder="http://localhost:8000"
-                  className="w-full rounded-xl border border-white/12 bg-[#121212] px-3.5 py-2 text-sm text-white outline-none focus:border-white/40"
+                  className="cadence-field-input w-full rounded-xl border border-white/12 bg-[#121212] px-3.5 py-2 text-sm text-white outline-none focus:border-white/40"
                 />
+                {dashboardUrlInvalid && (
+                  <p id="onboarding-dashboard-url-error" className="text-xs text-rose-300">
+                    Enter a full URL starting with http:// or https://.
+                  </p>
+                )}
               </label>
 
               <div>
@@ -674,6 +769,9 @@ export function OnboardingWizard({ onComplete }: Props) {
                     )}
                   </button>
                 </div>
+                <p aria-live="polite" className="sr-only">
+                  {copiedRedirect ? "OAuth2 redirect URL copied to clipboard." : ""}
+                </p>
               </div>
             </div>
 
@@ -687,12 +785,8 @@ export function OnboardingWizard({ onComplete }: Props) {
                 Back
               </button>
               <button
-                type="button"
+                type="submit"
                 disabled={!canProceedFromStep2}
-                onClick={() => {
-                  setErrorMsg(null);
-                  setStep(3);
-                }}
                 style={{
                   backgroundColor: "var(--cadence-accent)",
                   color: "var(--cadence-accent-fg)",
@@ -703,12 +797,21 @@ export function OnboardingWizard({ onComplete }: Props) {
                 <ArrowRight className="h-4 w-4" />
               </button>
             </div>
-          </div>
+          </form>
         )}
 
         {/* Step 3: Preferences & Launch */}
         {step === 3 && (
-          <div className="mt-6 space-y-5">
+          <form
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!saving) {
+                void handleCompleteSetup();
+              }
+            }}
+            className="mt-6 space-y-5"
+          >
             <div>
               <h2 className="text-xl font-semibold text-white">
                 Bot &amp; Dashboard Preferences
@@ -840,28 +943,49 @@ export function OnboardingWizard({ onComplete }: Props) {
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setShowOptionalEnv((v) => !v)}
-                className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-zinc-300 hover:text-white"
-              >
-                {showOptionalEnv ? (
-                  <ChevronUp className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                )}
-                Optional custom Spotify / Deezer / Apple Music keys
-              </button>
-
-              {showOptionalEnv && (
-                <pre className="mt-2.5 overflow-x-auto rounded-lg border border-white/8 bg-[#0b0b0b] p-3 font-mono text-[11px] text-zinc-300">
-                  {OPTIONAL_ENV_SNIPPET}
-                </pre>
-              )}
+              <details className="group mt-3">
+                <summary className="cursor-pointer select-none text-xs font-medium text-zinc-300 transition hover:text-white">
+                  Optional custom Spotify / Deezer / Apple Music &amp; Owner keys
+                </summary>
+                <div className="mt-2.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] text-zinc-400">
+                      Desktop users can edit Music Providers directly inside{" "}
+                      <strong className="text-zinc-200">Cadence Manager</strong>.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopySnippet()}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-white/20"
+                    >
+                      {copiedSnippet ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-300" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" />
+                          Copy Snippet
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <p aria-live="polite" className="sr-only">
+                    {copiedSnippet ? "Optional environment snippet copied to clipboard." : ""}
+                  </p>
+                  <pre className="overflow-x-auto rounded-lg border border-white/8 bg-[#0b0b0b] p-3 font-mono text-[11px] text-zinc-300">
+                    {OPTIONAL_ENV_SNIPPET}
+                  </pre>
+                </div>
+              </details>
             </div>
 
             {errorMsg && (
-              <div className="flex items-start gap-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3.5 text-xs text-rose-200">
+              <div
+                aria-live="polite"
+                className="flex items-start gap-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3.5 text-xs text-rose-200"
+              >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
                 <span>{errorMsg}</span>
               </div>
@@ -878,9 +1002,8 @@ export function OnboardingWizard({ onComplete }: Props) {
                 Back
               </button>
               <button
-                type="button"
+                type="submit"
                 disabled={saving}
-                onClick={() => void handleCompleteSetup()}
                 style={{
                   backgroundColor: "var(--cadence-accent)",
                   color: "var(--cadence-accent-fg)",
@@ -900,7 +1023,7 @@ export function OnboardingWizard({ onComplete }: Props) {
                 )}
               </button>
             </div>
-          </div>
+          </form>
         )}
 
         {/* Step 4: Ready to Play */}
