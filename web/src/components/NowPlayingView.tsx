@@ -2257,7 +2257,14 @@ export function NowPlayingView({
             <ChevronDown className="h-5 w-5" />
           </button>
 
-          <div className="flex-1" />
+          <div className="min-w-0 flex-1 px-2 text-center">
+            <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+              {playerState?.voiceChannelName ? `#${playerState.voiceChannelName}` : t("np.playingFrom")}
+            </p>
+            <p className="truncate text-xs font-medium text-zinc-100">
+              {resolvedQueueName}
+            </p>
+          </div>
 
           <div className="flex items-center gap-0.5">
             <button

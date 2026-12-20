@@ -1,5 +1,5 @@
 export function renderManagerHtml(opts?: { version?: string }): string {
-  const version = (opts?.version || "0.4.5").replace(/[<>&"']/g, "");
+  const version = (opts?.version || "0.4.6").replace(/[<>&"']/g, "");
   return `<!doctype html>
 <html lang="en">
 <head>

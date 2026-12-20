@@ -165,7 +165,32 @@ export function ExploreView({
           </span>
         </div>
 
-        <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-2.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-2 sm:gap-3 sm:overflow-visible sm:px-0 sm:pb-0 lg:grid-cols-4">
+        {/* Mobile source pills */}
+        <div className="no-scrollbar -mx-4 flex items-center gap-2 overflow-x-auto px-4 pb-0.5 sm:hidden">
+          {PLATFORM_CARDS.map((card) => {
+            const Icon = card.icon;
+            const active = card.source === activeCard.source;
+            return (
+              <button
+                key={`pill-${card.source}`}
+                type="button"
+                onClick={() => handleSelectPlatform(card)}
+                aria-pressed={active}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-2 text-[13px] transition ${
+                  active
+                    ? "bg-white font-semibold text-black"
+                    : "border border-white/10 bg-white/[0.08] font-medium text-zinc-100 hover:bg-white/[0.14]"
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span>{card.name}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Desktop platform cards */}
+        <div className="hidden sm:grid sm:grid-cols-2 sm:gap-3 lg:grid-cols-4">
           {PLATFORM_CARDS.map((card) => {
             const Icon = card.icon;
             const active = card.source === activeCard.source;
@@ -230,6 +255,16 @@ export function ExploreView({
             </h3>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {currentTracks.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onEnqueue(currentTracks, "replace", `Trending on ${activeCard.name}`)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.08] px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-white/15"
+              >
+                <Play className="h-3 w-3 fill-current" />
+                Play all
+              </button>
+            )}
             <button
               type="button"
               disabled={loading}
@@ -262,7 +297,45 @@ export function ExploreView({
             {error}
           </div>
         ) : currentTracks.length > 0 ? (
-          <div className="min-w-0 divide-y divide-white/8 overflow-hidden rounded-xl border border-white/8 bg-[#121212]">
+          <>
+            {/* Mobile 4-row horizontal snap-paged track shelf */}
+            <div className="no-scrollbar -mx-4 grid grid-flow-col grid-rows-4 auto-cols-[84vw] gap-x-3 gap-y-1.5 overflow-x-auto px-4 pb-1 snap-x snap-mandatory sm:hidden">
+              {currentTracks.map((track, idx) => (
+                <div
+                  key={`m-${track.identifier}-${idx}`}
+                  onClick={() => onEnqueue([track], "now", `Trending on ${activeCard.name}`)}
+                  onContextMenu={(e) => onTrackContextMenu(e, track)}
+                  className="flex min-w-0 snap-start cursor-pointer items-center gap-3 rounded-lg py-1 pr-1 transition active:bg-white/[0.06]"
+                >
+                  <TrackArtwork
+                    track={track}
+                    className="h-12 w-12 shrink-0 rounded-md"
+                    iconClassName="h-5 w-5"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-white">{track.title}</p>
+                    <p className="truncate text-xs text-zinc-400">
+                      <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
+                      <span> · {track.isStream ? "LIVE" : formatMs(track.duration)}</span>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onTrackContextMenu(e, track);
+                    }}
+                    aria-label="More options"
+                    className="shrink-0 rounded-full p-2 text-zinc-400 hover:bg-white/10 hover:text-white"
+                  >
+                    <MoreVertical className="h-4 w-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop track list card */}
+            <div className="hidden min-w-0 divide-y divide-white/8 overflow-hidden rounded-xl border border-white/8 bg-[#121212] sm:block">
             {currentTracks.map((track, idx) => (
               <div
                 key={`${track.identifier}-${idx}`}
@@ -329,7 +402,8 @@ export function ExploreView({
                 </div>
               </div>
             ))}
-          </div>
+            </div>
+          </>
         ) : null}
       </section>
 
@@ -342,7 +416,7 @@ export function ExploreView({
           </span>
         </div>
 
-        <div className="grid min-w-0 grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4">
+        <div className="no-scrollbar -mx-4 grid grid-flow-col grid-rows-3 auto-cols-[152px] gap-2.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid-flow-row sm:grid-rows-none sm:grid-cols-3 sm:gap-3 sm:overflow-visible sm:px-0 sm:pb-0 lg:grid-cols-4">
           {GENRE_TILES.map((genre) => (
             <button
               key={genre.label}

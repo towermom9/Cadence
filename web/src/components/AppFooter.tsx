@@ -21,7 +21,7 @@ export function AppFooter({
   const version = meta?.appVersion || __CADENCE_VERSION__;
 
   return (
-    <footer className="mt-auto pt-12">
+    <footer className="mt-auto hidden pt-12 lg:block">
       <div className="border-t border-white/10 pt-6 pb-8 text-xs text-zinc-400">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2">

@@ -179,6 +179,7 @@ export const PlayerBar = memo(function PlayerBar({
   const [sleepOpen, setSleepOpen] = useState(false);
   const [sleepAction, setSleepAction] = useState<SleepTimerAction>("pause");
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [swipeOffsetX, setSwipeOffsetX] = useState(0);
 
   const barRef = useRef<HTMLDivElement>(null);
   const fillRef = useRef<HTMLDivElement>(null);
@@ -445,9 +446,21 @@ export const PlayerBar = memo(function PlayerBar({
           justSwipedRef.current = false;
           touchStartRef.current = { x: touch.clientX, y: touch.clientY };
         }}
+        onTouchMove={(e: ReactTouchEvent<HTMLDivElement>) => {
+          const start = touchStartRef.current;
+          if (!start || !hasPlayer) return;
+          const touch = e.touches[0];
+          if (!touch) return;
+          const dx = touch.clientX - start.x;
+          const dy = touch.clientY - start.y;
+          if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+            setSwipeOffsetX(Math.max(-72, Math.min(72, dx)));
+          }
+        }}
         onTouchEnd={(e: ReactTouchEvent<HTMLDivElement>) => {
           const start = touchStartRef.current;
           touchStartRef.current = null;
+          setSwipeOffsetX(0);
           if (!start) return;
           const touch = e.changedTouches[0];
           if (!touch) return;
@@ -466,6 +479,7 @@ export const PlayerBar = memo(function PlayerBar({
         }}
         onTouchCancel={() => {
           touchStartRef.current = null;
+          setSwipeOffsetX(0);
         }}
       >
         <button
@@ -488,7 +502,13 @@ export const PlayerBar = memo(function PlayerBar({
             className="h-10 w-10 shrink-0 rounded"
             iconClassName="h-4 w-4"
           />
-          <div className="min-w-0 flex-1">
+          <div
+            className="min-w-0 flex-1"
+            style={{
+              transform: swipeOffsetX !== 0 ? `translate3d(${swipeOffsetX}px, 0, 0)` : undefined,
+              transition: swipeOffsetX === 0 ? "transform 160ms ease-out" : "none",
+            }}
+          >
             <p className="truncate text-sm font-medium text-white">
               {track ? track.title : t("player.nothingPlaying")}
             </p>

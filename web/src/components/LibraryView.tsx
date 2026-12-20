@@ -7,7 +7,9 @@ import {
   ChevronDown,
   ChevronRight,
   Disc3,
+  LayoutGrid,
   Link2,
+  List,
   ListMusic,
   Loader2,
   MoreVertical,
@@ -108,6 +110,17 @@ export function LibraryView({
   const [importUrl, setImportUrl] = useState("");
   const [importName, setImportName] = useState("");
   const [sortOpen, setSortOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<"list" | "grid">(() => {
+    if (typeof window === "undefined") return "list";
+    try {
+      const saved = window.localStorage.getItem("cadence:libraryViewMode");
+      return saved === "grid" || saved === "list" ? saved : "list";
+    } catch {
+      return "list";
+    }
+  });
+  const [createSheetOpen, setCreateSheetOpen] = useState(false);
+  const [createSheetTab, setCreateSheetTab] = useState<"create" | "import">("create");
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth < 640 : false
   );
@@ -191,6 +204,18 @@ export function LibraryView({
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [sortOpen, isMobile]);
+
+  const toggleViewMode = () => {
+    setViewMode((prev) => {
+      const next = prev === "list" ? "grid" : "list";
+      try {
+        window.localStorage.setItem("cadence:libraryViewMode", next);
+      } catch {
+        // Ignore storage quota or access errors
+      }
+      return next;
+    });
+  };
 
   const handleCreate = (e: FormEvent) => {
     e.preventDefault();
@@ -299,7 +324,7 @@ export function LibraryView({
         </div>
 
         {tab === "playlists" && (
-          <div className="flex w-full min-w-0 flex-wrap items-center gap-2 lg:w-auto">
+          <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2 sm:justify-start lg:w-auto">
             {/* YTM-style Sort by pill + dropdown */}
             <div ref={sortRef} className="relative">
               <button
@@ -345,8 +370,22 @@ export function LibraryView({
 
             <button
               type="button"
+              onClick={toggleViewMode}
+              aria-label="Toggle library layout"
+              title={viewMode === "list" ? "Switch to grid view" : "Switch to list view"}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/[0.06] text-zinc-200 transition hover:bg-white/12 sm:hidden"
+            >
+              {viewMode === "list" ? (
+                <LayoutGrid className="h-4 w-4" />
+              ) : (
+                <List className="h-4 w-4" />
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setImportOpen((v) => !v)}
-              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm font-medium transition ${
+              className={`hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm font-medium transition sm:inline-flex ${
                 importOpen
                   ? "border-white bg-white/15 text-white"
                   : "border-white/15 bg-white/[0.06] text-zinc-200 hover:bg-white/12"
@@ -356,7 +395,7 @@ export function LibraryView({
               {t("library.importUrl")}
             </button>
 
-            <form onSubmit={handleCreate} className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
+            <form onSubmit={handleCreate} className="hidden w-full min-w-0 items-center gap-2 sm:flex sm:w-auto">
               <input
                 type="text"
                 value={newName}
@@ -377,7 +416,7 @@ export function LibraryView({
         )}
 
         {tab === "community" && onCreateCommunityPlaylist && (
-          <form onSubmit={handleCreateCommunity} className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
+          <form onSubmit={handleCreateCommunity} className="hidden w-full min-w-0 items-center gap-2 sm:flex sm:w-auto">
             <input
               type="text"
               value={newCommunityName}
@@ -413,7 +452,7 @@ export function LibraryView({
           {importOpen && (
             <form
               onSubmit={handleImportSubmit}
-              className="flex flex-col gap-2.5 rounded-xl border border-white/12 bg-[#141414] p-4 sm:flex-row sm:items-center"
+              className="hidden flex-col gap-2.5 rounded-xl border border-white/12 bg-[#141414] p-4 sm:flex sm:flex-row sm:items-center"
             >
               <input
                 type="url"
@@ -459,8 +498,75 @@ export function LibraryView({
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
-              {playlists.map((pl) => {
+            <>
+              {viewMode === "list" && (
+                <div className="space-y-1 sm:hidden">
+                  {playlists.map((pl) => (
+                    <div
+                      key={`m-list-${pl.id}`}
+                      onClick={() => onSelectPlaylist(pl.id)}
+                      onContextMenu={(e) => onPlaylistContextMenu(e, pl)}
+                      className="flex cursor-pointer items-center gap-3 rounded-lg p-1.5 transition hover:bg-white/[0.05] active:bg-white/[0.08]"
+                    >
+                      <div className="h-14 w-14 shrink-0 overflow-hidden rounded-md bg-[#181818] ring-1 ring-white/10">
+                        <PlaylistArtwork playlist={pl} className="h-full w-full" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[14px] font-semibold text-white">{pl.name}</p>
+                        <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-zinc-400">
+                          {pl.isLiked ? (
+                            <>
+                              <Pin className="h-3 w-3 shrink-0 fill-current text-zinc-400" />
+                              <span>
+                                Auto playlist • {pl.tracks.length}{" "}
+                                {pl.tracks.length === 1 ? "track" : "tracks"}
+                              </span>
+                            </>
+                          ) : pl.isPinned ? (
+                            <>
+                              <Pin className="h-3 w-3 shrink-0 fill-current text-zinc-400" />
+                              <span>
+                                Pinned • {pl.tracks.length}{" "}
+                                {pl.tracks.length === 1 ? "track" : "tracks"}
+                              </span>
+                            </>
+                          ) : (
+                            <span>
+                              {pl.tracks.length} {pl.tracks.length === 1 ? "track" : "tracks"}
+                            </span>
+                          )}
+                          {pl.sourceUrl && (
+                            <RefreshCw
+                              className="ml-0.5 h-3 w-3 shrink-0 text-zinc-400"
+                              aria-label="Synced with online playlist"
+                            />
+                          )}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onPlaylistContextMenu(e, pl);
+                        }}
+                        aria-label={`Options for ${pl.name}`}
+                        className="shrink-0 rounded-full p-2 text-zinc-400 transition hover:bg-white/10 hover:text-white"
+                      >
+                        <MoreVertical className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div
+                className={
+                  viewMode === "list"
+                    ? "hidden gap-4 sm:grid sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5"
+                    : "grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5"
+                }
+              >
+                {playlists.map((pl) => {
                 const canReorder = playlistSort === "manual" && !pl.isLiked;
                 const customIdx = canReorder ? customPlaylists.findIndex((c) => c.id === pl.id) : -1;
                 return (
@@ -587,7 +693,8 @@ export function LibraryView({
                   </div>
                 );
               })}
-            </div>
+              </div>
+            </>
           )}
         </>
       )}
@@ -628,8 +735,58 @@ export function LibraryView({
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
-              {communityPlaylists.map((pl) => (
+            <>
+              {viewMode === "list" && (
+                <div className="space-y-1 sm:hidden">
+                  {communityPlaylists.map((pl) => (
+                    <div
+                      key={`m-community-${pl.id}`}
+                      onClick={() => onSelectPlaylist(pl.id)}
+                      onContextMenu={(e) => onPlaylistContextMenu(e, pl)}
+                      className="flex cursor-pointer items-center gap-3 rounded-lg p-1.5 transition hover:bg-white/[0.05] active:bg-white/[0.08]"
+                    >
+                      <div className="h-14 w-14 shrink-0 overflow-hidden rounded-md bg-[#181818] ring-1 ring-white/10">
+                        <PlaylistArtwork playlist={pl} className="h-full w-full" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[14px] font-semibold text-white">{pl.name}</p>
+                        <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-zinc-400">
+                          <span className="truncate">
+                            {pl.tracks.length} {pl.tracks.length === 1 ? "track" : "tracks"}
+                            {pl.createdBy ? ` • by ${pl.createdBy.username}` : ""}
+                          </span>
+                          {pl.sourceUrl && (
+                            <RefreshCw
+                              className="ml-0.5 h-3 w-3 shrink-0 text-zinc-400"
+                              aria-label="Synced with online playlist"
+                            />
+                          )}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onPlaylistContextMenu(e, pl);
+                        }}
+                        aria-label={`Options for ${pl.name}`}
+                        className="shrink-0 rounded-full p-2 text-zinc-400 transition hover:bg-white/10 hover:text-white"
+                      >
+                        <MoreVertical className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div
+                className={
+                  viewMode === "list"
+                    ? "hidden gap-4 sm:grid sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5"
+                    : "grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5"
+                }
+              >
+                {communityPlaylists.map((pl) => (
                 <div
                   key={pl.id}
                   onClick={() => onSelectPlaylist(pl.id)}
@@ -675,7 +832,8 @@ export function LibraryView({
                   </div>
                 </div>
               ))}
-            </div>
+              </div>
+            </>
           )}
         </>
       )}
@@ -948,6 +1106,143 @@ export function LibraryView({
           )}
         </>
       )}
+
+      {(tab === "playlists" || (tab === "community" && onCreateCommunityPlaylist && guildId)) && (
+        <button
+          type="button"
+          onClick={() => {
+            setCreateSheetTab("create");
+            setCreateSheetOpen(true);
+          }}
+          className="fixed bottom-[calc(8.25rem+env(safe-area-inset-bottom))] right-4 z-30 inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-3 text-sm font-semibold text-black shadow-2xl ring-1 ring-black/10 transition active:scale-95 sm:hidden"
+        >
+          <Plus className="h-4 w-4 stroke-[2.5]" />
+          <span>New</span>
+        </button>
+      )}
+
+      <MobilePopupSheet
+        open={createSheetOpen && isMobile}
+        onClose={() => setCreateSheetOpen(false)}
+        title={tab === "community" ? "New community playlist" : "New playlist"}
+      >
+        {tab === "community" ? (
+          <form
+            onSubmit={(e) => {
+              handleCreateCommunity(e);
+              if (newCommunityName.trim()) {
+                setCreateSheetOpen(false);
+              }
+            }}
+            className="space-y-3"
+          >
+            <input
+              type="text"
+              value={newCommunityName}
+              onChange={(e) => setNewCommunityName(e.target.value)}
+              placeholder={t("library.newCommunityPlaceholder")}
+              autoFocus
+              className="w-full rounded-xl border border-white/15 bg-[#121212] px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-white/40"
+            />
+            <button
+              type="submit"
+              disabled={!newCommunityName.trim()}
+              className="w-full rounded-full bg-white py-2.5 text-sm font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-40"
+            >
+              {t("common.create")}
+            </button>
+          </form>
+        ) : (
+          <div className="space-y-4">
+            <div className="flex rounded-full bg-white/[0.08] p-1">
+              <button
+                type="button"
+                onClick={() => setCreateSheetTab("create")}
+                className={`flex-1 rounded-full py-1.5 text-sm font-medium transition ${
+                  createSheetTab === "create"
+                    ? "bg-white text-black"
+                    : "text-zinc-300 hover:text-white"
+                }`}
+              >
+                {t("common.create")}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreateSheetTab("import")}
+                className={`flex-1 rounded-full py-1.5 text-sm font-medium transition ${
+                  createSheetTab === "import"
+                    ? "bg-white text-black"
+                    : "text-zinc-300 hover:text-white"
+                }`}
+              >
+                {t("library.importUrl")}
+              </button>
+            </div>
+
+            {createSheetTab === "create" ? (
+              <form
+                onSubmit={(e) => {
+                  handleCreate(e);
+                  if (newName.trim()) {
+                    setCreateSheetOpen(false);
+                  }
+                }}
+                className="space-y-3"
+              >
+                <input
+                  type="text"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder={t("library.newPlaylistPlaceholder")}
+                  autoFocus
+                  className="w-full rounded-xl border border-white/15 bg-[#121212] px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-white/40"
+                />
+                <button
+                  type="submit"
+                  disabled={!newName.trim()}
+                  className="w-full rounded-full bg-white py-2.5 text-sm font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-40"
+                >
+                  {t("common.create")}
+                </button>
+              </form>
+            ) : (
+              <form
+                onSubmit={(e) => {
+                  handleImportSubmit(e);
+                  if (importUrl.trim()) {
+                    setCreateSheetOpen(false);
+                  }
+                }}
+                className="space-y-3"
+              >
+                <input
+                  type="url"
+                  value={importUrl}
+                  onChange={(e) => setImportUrl(e.target.value)}
+                  placeholder="Paste YouTube, Spotify, or SoundCloud playlist URL..."
+                  autoFocus
+                  className="w-full rounded-xl border border-white/15 bg-[#121212] px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-white/40"
+                />
+                <input
+                  type="text"
+                  value={importName}
+                  onChange={(e) => setImportName(e.target.value)}
+                  placeholder="Custom name (optional)"
+                  className="w-full rounded-xl border border-white/15 bg-[#121212] px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-white/40"
+                />
+                <button
+                  type="submit"
+                  disabled={!importUrl.trim()}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-white py-2.5 text-sm font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-40"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  Save &amp; Sync
+                </button>
+              </form>
+            )}
+          </div>
+        )}
+      </MobilePopupSheet>
 
       <MobilePopupSheet
         open={sortOpen && isMobile}

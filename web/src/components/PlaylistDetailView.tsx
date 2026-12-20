@@ -122,12 +122,12 @@ export function PlaylistDetailView({
 
       {/* Hero Header */}
       <div className="flex flex-col gap-6 sm:flex-row sm:items-end">
-        <div className="h-44 w-44 shrink-0 overflow-hidden rounded-xl bg-[#181818] shadow-2xl ring-1 ring-white/10 sm:h-52 sm:w-52">
+        <div className="mx-auto h-52 w-52 shrink-0 overflow-hidden rounded-xl bg-[#181818] shadow-2xl ring-1 ring-white/10 sm:mx-0 sm:h-52 sm:w-52">
           <PlaylistArtwork playlist={playlist} className="h-full w-full" />
         </div>
 
-        <div className="min-w-0 flex-1 space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-1 flex-col items-center space-y-3 text-center sm:items-start sm:text-left">
+          <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
             <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
               {playlist.isCommunity ? t("library.communityPlaylist") : t("home.playlistLabel")}
             </span>
@@ -187,7 +187,7 @@ export function PlaylistDetailView({
               </button>
             </form>
           ) : (
-            <div className="flex items-center gap-3">
+            <div className="flex max-w-full items-center justify-center gap-3 sm:justify-start">
               <h2 className="truncate text-3xl font-bold tracking-tight text-white">
                 {playlist.name}
               </h2>
@@ -212,7 +212,7 @@ export function PlaylistDetailView({
             {formatMs(totalMs)}
           </p>
 
-          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1 sm:justify-start">
             <button
               type="button"
               disabled={playlist.tracks.length === 0}

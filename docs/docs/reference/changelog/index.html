@@ -72,7 +72,22 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-4-5">v0.4.5 <span class="release-badge">Latest</span> <span class="release-date">2026-12-21</span></h2>
+        <h2 id="v0-4-6">v0.4.6 <span class="release-badge">Latest</span> <span class="release-date">2026-12-21</span></h2>
+        <ul>
+          <li>Matched <strong>YouTube Music Mobile Home &amp; Explore Screens</strong> (<code>HomeView.tsx</code>, <code>ExploreView.tsx</code>):</li>
+          <li>Added mobile <strong>Speed Dial</strong> 3x3 square artwork grid (<code>grid-cols-3</code>, up to 9 items) with dark bottom gradient scrims, overlaid white titles, and top-left pin badges for instant 1-tap play.</li>
+          <li>Added <strong>Quick Picks / Recommended for today</strong> and <strong>Trending</strong> 4-row horizontal snap-paged track shelves (<code>grid-flow-col grid-rows-4 auto-cols-[84vw]</code>) with 48x48 artwork, <code>MoreVertical</code> menus, matching 4-row skeletons, and <strong><code>Play all</code></strong> header buttons.</li>
+          <li>Updated Mood Chips to translucent YTM pills, added compact mobile <strong>Platform source pills</strong> on Explore, and converted <strong>Moods &amp; Genres</strong> to 3-row horizontal scrolling colored-left-stripe tiles on <code>&lt; sm</code> while preserving all desktop grids.</li>
+          <li>Matched <strong>YouTube Music Mobile Library, Playlist &amp; Chrome</strong> (<code>LibraryView.tsx</code>, <code>PlaylistDetailView.tsx</code>, <code>AppFooter.tsx</code>, <code>TopBar.tsx</code>, <code>PlayerBar.tsx</code>, <code>NowPlayingView.tsx</code>):</li>
+          <li>Switched mobile Library (<code>playlists</code> and <code>community</code>) to default <strong>List view</strong> (<code>56x56</code> artwork rows with title, metadata, sync icon, and <code>MoreVertical</code> menu) paired with a persisted <strong>List / Grid toggle</strong> (<code>cadence:libraryViewMode</code>).</li>
+          <li>Hid inline mobile Create/Import forms on <code>&lt; sm</code> and added a floating <strong><code>+ New</code></strong> pill FAB opening a <code>MobilePopupSheet</code> (<code>Create | Import URL</code> toggle for personal playlists, create form for community playlists).</li>
+          <li>Centered the mobile <code>PlaylistDetailView</code> hero artwork, metadata, and action buttons on <code>&lt; sm</code>.</li>
+          <li>Hid <code>AppFooter</code> on mobile (<code>hidden lg:block</code>), blended the mobile <code>TopBar</code> into <code>.ytm-ambient</code> with a borderless gradient, added tactile <code>swipeOffsetX</code> drag translation on the mobile mini-player, and added a centered <code>PLAYING FROM</code> / <code>#channel</code> context label to the mobile Now Playing header.</li>
+          <li>Updated <code>DESIGN.md</code> Section 5 and added 3 mobile regression tests to <code>tests/mobileSheet.test.ts</code>.</li>
+          <li>Bumped version to <code>0.4.6</code> across <code>package.json</code>, <code>desktop/src-tauri/tauri.conf.json</code>, <code>desktop/src-tauri/Cargo.toml</code>, <code>desktop/splash/index.html</code>, and <code>windows/manager-ui.ts</code>.</li>
+        </ul>
+
+        <h2 id="v0-4-5">v0.4.5 <span class="release-date">2026-12-21</span></h2>
         <ul>
           <li>Redesigned <strong>Mobile Shell to Match YouTube Music Mobile</strong> (<code>web/src/components/Sidebar.tsx</code>, <code>TopBar.tsx</code>, <code>PlayerBar.tsx</code>, <code>App.tsx</code>, <code>web/src/utils/navigation.ts</code>):</li>
           <li>Removed the mobile sidebar drawer and hamburger menu completely on <code>&lt; 1024px</code> (left <code>Sidebar</code> remains desktop-only <code>&gt;= 1024px</code>).</li>

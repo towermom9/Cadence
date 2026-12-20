@@ -453,7 +453,7 @@ export function TopBar({
     <>
       <header
         ref={containerRef}
-        className="sticky top-0 z-30 border-b border-white/8 bg-[#030303]/85 backdrop-blur-xl"
+        className="sticky top-0 z-30 border-b-0 bg-gradient-to-b from-[#030303]/90 via-[#030303]/60 to-transparent lg:border-b lg:border-white/8 lg:bg-[#030303]/85 lg:backdrop-blur-xl"
       >
         {/* Mobile (< lg) YouTube Music Mobile Top Bar */}
         <div className="flex h-14 items-center justify-between gap-2 px-4 lg:hidden">

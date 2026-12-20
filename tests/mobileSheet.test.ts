@@ -235,4 +235,35 @@ describe("DESIGN.md and mobile sheet/layout regressions", () => {
     expect(navSection).toContain('"library"');
     expect(navSection).not.toContain('"settings"');
   });
+
+  test("AppFooter hides on mobile viewports with hidden and lg:block", () => {
+    const footerContent = readFileSync(
+      join(REPO_ROOT, "web", "src", "components", "AppFooter.tsx"),
+      "utf8"
+    );
+    const footerTagMatch = footerContent.match(/<footer\b[^>]*>/s);
+    expect(footerTagMatch).not.toBeNull();
+    expect(footerTagMatch![0]).toMatch(/\bhidden\b/);
+    expect(footerTagMatch![0]).toMatch(/\blg:block\b/);
+  });
+
+  test("HomeView renders mobile Speed Dial grid-cols-3 and 4-row Quick Picks grid-rows-4", () => {
+    const homeContent = readFileSync(
+      join(REPO_ROOT, "web", "src", "components", "HomeView.tsx"),
+      "utf8"
+    );
+    expect(homeContent).toContain("grid-cols-3");
+    expect(homeContent).toContain("grid-rows-4");
+  });
+
+  test("LibraryView supports mobile list/grid view toggle and floating + New MobilePopupSheet", () => {
+    const libraryContent = readFileSync(
+      join(REPO_ROOT, "web", "src", "components", "LibraryView.tsx"),
+      "utf8"
+    );
+    expect(libraryContent).toContain("cadence:libraryViewMode");
+    expect(libraryContent).toContain("MobilePopupSheet");
+    expect(libraryContent).toMatch(/\bfixed\b/);
+    expect(libraryContent).toMatch(/New|newPlaylist/i);
+  });
 });

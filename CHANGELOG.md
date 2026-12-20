@@ -3,6 +3,20 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.4.6] - 2026-12-21
+
+- Matched **YouTube Music Mobile Home & Explore Screens** (`HomeView.tsx`, `ExploreView.tsx`):
+  - Added mobile **Speed Dial** 3x3 square artwork grid (`grid-cols-3`, up to 9 items) with dark bottom gradient scrims, overlaid white titles, and top-left pin badges for instant 1-tap play.
+  - Added **Quick Picks / Recommended for today** and **Trending** 4-row horizontal snap-paged track shelves (`grid-flow-col grid-rows-4 auto-cols-[84vw]`) with 48x48 artwork, `MoreVertical` menus, matching 4-row skeletons, and **`Play all`** header buttons.
+  - Updated Mood Chips to translucent YTM pills, added compact mobile **Platform source pills** on Explore, and converted **Moods & Genres** to 3-row horizontal scrolling colored-left-stripe tiles on `< sm` while preserving all desktop grids.
+- Matched **YouTube Music Mobile Library, Playlist & Chrome** (`LibraryView.tsx`, `PlaylistDetailView.tsx`, `AppFooter.tsx`, `TopBar.tsx`, `PlayerBar.tsx`, `NowPlayingView.tsx`):
+  - Switched mobile Library (`playlists` and `community`) to default **List view** (`56x56` artwork rows with title, metadata, sync icon, and `MoreVertical` menu) paired with a persisted **List / Grid toggle** (`cadence:libraryViewMode`).
+  - Hid inline mobile Create/Import forms on `< sm` and added a floating **`+ New`** pill FAB opening a `MobilePopupSheet` (`Create | Import URL` toggle for personal playlists, create form for community playlists).
+  - Centered the mobile `PlaylistDetailView` hero artwork, metadata, and action buttons on `< sm`.
+  - Hid `AppFooter` on mobile (`hidden lg:block`), blended the mobile `TopBar` into `.ytm-ambient` with a borderless gradient, added tactile `swipeOffsetX` drag translation on the mobile mini-player, and added a centered `PLAYING FROM` / `#channel` context label to the mobile Now Playing header.
+- Updated `DESIGN.md` Section 5 and added 3 mobile regression tests to `tests/mobileSheet.test.ts`.
+- Bumped version to `0.4.6` across `package.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/splash/index.html`, and `windows/manager-ui.ts`.
+
 ## [0.4.5] - 2026-12-21
 
 - Redesigned **Mobile Shell to Match YouTube Music Mobile** (`web/src/components/Sidebar.tsx`, `TopBar.tsx`, `PlayerBar.tsx`, `App.tsx`, `web/src/utils/navigation.ts`):

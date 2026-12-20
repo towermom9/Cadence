@@ -223,12 +223,19 @@ Every dashboard view must prevent horizontal page scroll at `320px-390px` phone 
 
 ### YouTube Music Mobile App Shell (`< 1024px`)
 - **Zero mobile sidebar drawer and zero hamburger menu:** On viewports below `1024px` (`< lg`), there is no hamburger trigger and no slide-over `Sidebar` drawer. The left `Sidebar` renders strictly on desktop (`>= 1024px`).
-- **YTM Mobile Top Bar (`< 1024px`, `h-14`):**
+- **Borderless Ambient Mobile Top Bar (`< 1024px`, `h-14`):**
+  - Uses a translucent vertical gradient (`bg-gradient-to-b`) over `.ytm-ambient` without a hard bottom border on mobile so artwork and ambient glow bleed cleanly behind the header.
   - Left: `CadenceBanner` logo (taps Home); on active search results (`activeView === "search"` with query), switches to a Back arrow plus a tappable query pill to reopen search.
   - Right icon trio: **Search** icon (opens fullscreen search overlay with source filter chips, recent searches, live suggestions, and instant playable songs), **Cast/Server** button (opens combined active listeners + server switcher + invites `MobilePopupSheet`), and **User Avatar** (opens YTM-style Account `MobilePopupSheet` with History, Wrapped, Settings, and Sign out).
+- **Desktop-only `AppFooter` (`hidden lg:block`):** The dashboard footer (`AppFooter.tsx`) renders strictly on desktop viewports (`>= 1024px`), keeping mobile views focused on shelves, playback controls, and bottom navigation.
 - **YTM Mobile 3-Tab Bottom Navigation (`< 1024px`):** **Home · Explore · Library** (highlights `Library` on `playlist` views; Settings lives inside the Profile Avatar sheet; seamless `#212121` surface that shifts to `#000000` in AMOLED mode).
-- **YTM Mobile Mini-Player (`< md`):** Auto-hides when idle (`!track && !isConnected`) while remaining visible on desktop; supports horizontal swipe left/right to skip/previous and vertical swipe up to expand fullscreen Now Playing.
-- **YTM Mobile Carousels (`< sm`):** Edge-to-edge horizontal snap carousels (`-mx-4 px-4 overflow-x-auto no-scrollbar snap-x snap-mandatory`, `w-[148px] shrink-0 snap-start` cards on Home, `w-[220px]` platform cards on Explore, edge-to-edge filter chips on Library) while preserving desktop grids on `>= sm` / `>= lg`.
+- **Tactile Swipeable Mobile Mini-Player (`< md`):** Auto-hides when idle (`!track && !isConnected`) while remaining visible on desktop; follows horizontal touch drag via `swipeOffsetX` for swipe left/right to skip/previous and supports vertical swipe up to expand fullscreen Now Playing.
+- **YTM Mobile Screens & Carousels (`< sm`):** Edge-to-edge horizontal snap carousels (`-mx-4 px-4 overflow-x-auto no-scrollbar snap-x snap-mandatory`) preserve desktop grids on `>= sm` / `>= lg`:
+  - **Home screen:** **Speed Dial** 3x3 square grid (`grid-cols-3`) with bottom dark gradient scrims for quick-access favorites and recent picks, plus a **Quick Picks** 4-row horizontal snap-paged track shelf (`grid-rows-4 grid-flow-col`) with a `Play all` action.
+  - **Explore screen:** Compact source pills, a 4-row **Trending** horizontal snap shelf with `Play all`, and a 3-row scrolling **Moods & Genres** grid of colored-left-stripe tiles.
+  - **Library screen:** Default **List view** (`56x56` rows) with a persisted List/Grid toggle (`cadence:libraryViewMode`), edge-to-edge filter chips, and a floating **`+ New`** pill FAB opening a `MobilePopupSheet` for creating or importing playlists.
+  - **Playlist screen:** Centered mobile Playlist hero header (artwork, title, metadata, and actions).
+  - **Now Playing header:** Centered `PLAYING FROM` / `#channel` context header inside the mobile fullscreen overlay.
 - **Safe-area & touch polish:** Scrollable pill strips use `.no-scrollbar overflow-x-auto` with `shrink-0 whitespace-nowrap`. Safe-area bottom padding via `.pb-safe` (`padding-bottom: env(safe-area-inset-bottom)`) and `env(safe-area-inset-bottom)` margins on floating sheets clear OS home indicators. Touch images suppress callout menus on coarse pointers (`@media (pointer: coarse) { img { -webkit-touch-callout: none; } }`).
 
 ### 3-State GPU Now Playing Sheet (`web/src/utils/mobileSheet.ts`)

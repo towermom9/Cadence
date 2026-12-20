@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { Disc3, GripVertical, Pin, Play, Plus, RefreshCw, Sparkles, Trash2, Users } from "lucide-react";
+import { Disc3, GripVertical, MoreVertical, Pin, Play, Plus, RefreshCw, Sparkles, Trash2, Users } from "lucide-react";
 import type {
   DailyRecommendationsDTO,
   EnqueueMode,
@@ -283,7 +283,7 @@ export function HomeView({
             key={chip}
             type="button"
             onClick={() => onMoodSearch(`${chip} music`, defaultSearchSource)}
-            className="shrink-0 rounded-lg border border-white/10 bg-white/[0.08] px-3.5 py-1.5 text-sm font-medium text-zinc-100 transition hover:bg-white/[0.16]"
+            className="shrink-0 rounded-lg border border-white/[0.08] bg-white/[0.10] px-3.5 py-1.5 text-[13px] font-medium text-zinc-100 transition hover:bg-white/[0.16]"
           >
             {chip}
           </button>
@@ -335,7 +335,78 @@ export function HomeView({
         </div>
 
         {listenAgainItems.length > 0 ? (
-          <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:gap-4 sm:overflow-visible sm:px-0 sm:pb-0 md:grid-cols-4 xl:grid-cols-5">
+          <>
+            {/* Mobile Speed Dial (3x3 full-bleed tiles) */}
+            <div className="grid grid-cols-3 gap-2 sm:hidden">
+              {listenAgainItems.slice(0, 9).map((item) => {
+                if (item.kind === "playlist") {
+                  const { playlist, savedPlaylistId, tracks } = item;
+                  const isPinnedPlaylist = Boolean(playlist.isPinned);
+                  return (
+                    <div
+                      key={`sd-${item.key}`}
+                      onClick={() => {
+                        if (savedPlaylistId) {
+                          onPlayPlaylist(savedPlaylistId);
+                        } else if (tracks.length > 0) {
+                          onEnqueue(tracks, "replace", playlist.name);
+                        }
+                      }}
+                      onContextMenu={(e) => onPlaylistContextMenu(e, playlist)}
+                      className="relative aspect-square cursor-pointer overflow-hidden rounded-lg bg-[#181818] transition active:scale-[0.98]"
+                    >
+                      <PlaylistArtwork playlist={playlist} className="h-full w-full" />
+                      {isPinnedPlaylist && (
+                        <span
+                          aria-label="Pinned"
+                          className="pointer-events-none absolute left-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/70 text-white"
+                        >
+                          <Pin className="h-2.5 w-2.5 fill-current" />
+                        </span>
+                      )}
+                      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent px-2 pb-1.5 pt-7">
+                        <p className="line-clamp-2 text-[11px] font-semibold leading-tight text-white">
+                          {playlist.name}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                }
+
+                const { track, isPinned } = item;
+                const inHistory = history.some((h) => h.track.identifier === track.identifier);
+                return (
+                  <div
+                    key={`sd-${item.key}`}
+                    onClick={() => onEnqueue([track], "now")}
+                    onContextMenu={(e) => onTrackContextMenu(e, track, { inHistory })}
+                    className="relative aspect-square cursor-pointer overflow-hidden rounded-lg bg-[#181818] transition active:scale-[0.98]"
+                  >
+                    <TrackArtwork
+                      track={track}
+                      className="h-full w-full"
+                      iconClassName="h-8 w-8"
+                    />
+                    {isPinned && (
+                      <span
+                        aria-label="Pinned"
+                        className="pointer-events-none absolute left-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/70 text-white"
+                      >
+                        <Pin className="h-2.5 w-2.5 fill-current" />
+                      </span>
+                    )}
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent px-2 pb-1.5 pt-7">
+                      <p className="line-clamp-2 text-[11px] font-semibold leading-tight text-white">
+                        {track.title}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Listen Again grid */}
+            <div className="hidden sm:grid sm:grid-cols-3 sm:gap-4 md:grid-cols-4 xl:grid-cols-5">
             {listenAgainItems.slice(0, 10).map((item) => {
               if (item.kind === "playlist") {
                 const { playlist, savedPlaylistId, tracks } = item;
@@ -543,7 +614,8 @@ export function HomeView({
                 </div>
               );
             })}
-          </div>
+            </div>
+          </>
         ) : (
           <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:gap-4 sm:overflow-visible sm:px-0 sm:pb-0 md:grid-cols-4 xl:grid-cols-5">
             {QUICK_PICKS.map((pick) => (
@@ -586,70 +658,134 @@ export function HomeView({
               </h2>
             </div>
 
-            <button
-              type="button"
-              disabled={recsLoading}
-              onClick={() => void fetchRecommendations(true)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3.5 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-white/25 hover:bg-white/10 hover:text-white disabled:opacity-45"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${recsLoading ? "animate-spin" : ""}`} />
-              Refresh
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {(recs?.tracks?.length ?? 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onEnqueue(recs!.tracks, "replace", "Recommended for today")}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.08] px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-white/15"
+                >
+                  <Play className="h-3 w-3 fill-current" />
+                  Play all
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={recsLoading}
+                onClick={() => void fetchRecommendations(true)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3.5 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-white/25 hover:bg-white/10 hover:text-white disabled:opacity-45"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${recsLoading ? "animate-spin" : ""}`} />
+                Refresh
+              </button>
+            </div>
           </div>
 
           {recsLoading && (!recs || recs.tracks.length === 0) ? (
-            <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:gap-4 sm:overflow-visible sm:px-0 sm:pb-0 md:grid-cols-4 xl:grid-cols-5">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="w-[148px] shrink-0 snap-start space-y-2.5 sm:w-auto">
-                  <div className="aspect-square animate-pulse rounded-lg bg-white/[0.06]" />
-                  <div className="h-4 w-3/4 animate-pulse rounded bg-white/[0.06]" />
-                  <div className="h-3 w-1/2 animate-pulse rounded bg-white/[0.04]" />
-                </div>
-              ))}
-            </div>
+            <>
+              <div className="no-scrollbar -mx-4 grid grid-flow-col grid-rows-4 auto-cols-[84vw] gap-x-3 gap-y-1.5 overflow-x-auto px-4 pb-1 snap-x snap-mandatory sm:hidden">
+                {Array.from({ length: 8 }).map((_, i) => (
+                  <div key={i} className="flex min-w-0 snap-start items-center gap-3 py-1 pr-1">
+                    <div className="h-12 w-12 shrink-0 animate-pulse rounded-md bg-white/[0.06]" />
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="h-3.5 w-3/4 animate-pulse rounded bg-white/[0.06]" />
+                      <div className="h-3 w-1/2 animate-pulse rounded bg-white/[0.04]" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="hidden sm:grid sm:grid-cols-3 sm:gap-4 md:grid-cols-4 xl:grid-cols-5">
+                {Array.from({ length: 5 }).map((_, i) => (
+                  <div key={i} className="space-y-2.5">
+                    <div className="aspect-square animate-pulse rounded-lg bg-white/[0.06]" />
+                    <div className="h-4 w-3/4 animate-pulse rounded bg-white/[0.06]" />
+                    <div className="h-3 w-1/2 animate-pulse rounded bg-white/[0.04]" />
+                  </div>
+                ))}
+              </div>
+            </>
           ) : (
-            <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:gap-4 sm:overflow-visible sm:px-0 sm:pb-0 md:grid-cols-4 xl:grid-cols-5">
-              {(recs?.tracks ?? []).slice(0, 10).map((track) => (
-                <div
-                  key={`rec-${track.identifier}`}
-                  onClick={() => onEnqueue([track], "now")}
-                  onContextMenu={(e) => onTrackContextMenu(e, track)}
-                  className="group w-[148px] shrink-0 snap-start cursor-pointer space-y-2.5 sm:w-auto"
-                >
-                  <div className="relative aspect-square overflow-hidden rounded-lg bg-[#181818]">
+            <>
+              {/* Mobile 4-row horizontal snap-paged Quick Picks shelf */}
+              <div className="no-scrollbar -mx-4 grid grid-flow-col grid-rows-4 auto-cols-[84vw] gap-x-3 gap-y-1.5 overflow-x-auto px-4 pb-1 snap-x snap-mandatory sm:hidden">
+                {(recs?.tracks ?? []).map((track) => (
+                  <div
+                    key={`rec-m-${track.identifier}`}
+                    onClick={() => onEnqueue([track], "now")}
+                    onContextMenu={(e) => onTrackContextMenu(e, track)}
+                    className="flex min-w-0 snap-start cursor-pointer items-center gap-3 rounded-lg py-1 pr-1 transition active:bg-white/[0.06]"
+                  >
                     <TrackArtwork
                       track={track}
-                      className="h-full w-full transition duration-300 group-hover:scale-105 group-hover:brightness-75"
-                      iconClassName="h-12 w-12"
+                      className="h-12 w-12 shrink-0 rounded-md"
+                      iconClassName="h-5 w-5"
                     />
-
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-white">{track.title}</p>
+                      <p className="truncate text-xs text-zinc-400">
+                        <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
+                        <span> · {sourceLabel(track.sourceName)}</span>
+                      </p>
+                    </div>
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        onEnqueue([track], "end");
+                        onTrackContextMenu(e, track);
                       }}
-                      title="Add to queue"
-                      className="absolute right-2.5 top-2.5 rounded-full bg-black/75 p-1.5 text-white opacity-0 transition hover:bg-black group-hover:opacity-100"
+                      aria-label="More options"
+                      className="shrink-0 rounded-full p-2 text-zinc-400 hover:bg-white/10 hover:text-white"
                     >
-                      <Plus className="h-4 w-4" />
+                      <MoreVertical className="h-4 w-4" />
                     </button>
-
-                    <span className="absolute bottom-2.5 right-2.5 flex h-10 w-10 items-center justify-center rounded-full bg-black/80 text-white opacity-0 shadow-lg transition group-hover:opacity-100">
-                      <Play className="ml-0.5 h-5 w-5 fill-current" />
-                    </span>
                   </div>
+                ))}
+              </div>
 
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-white">{track.title}</p>
-                    <p className="truncate text-xs text-zinc-400">
-                      <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
-                      <span> • {sourceLabel(track.sourceName)} • {formatMs(track.duration)}</span>
-                    </p>
+              {/* Desktop Recommendations grid */}
+              <div className="hidden sm:grid sm:grid-cols-3 sm:gap-4 md:grid-cols-4 xl:grid-cols-5">
+                {(recs?.tracks ?? []).slice(0, 10).map((track) => (
+                  <div
+                    key={`rec-${track.identifier}`}
+                    onClick={() => onEnqueue([track], "now")}
+                    onContextMenu={(e) => onTrackContextMenu(e, track)}
+                    className="group cursor-pointer space-y-2.5"
+                  >
+                    <div className="relative aspect-square overflow-hidden rounded-lg bg-[#181818]">
+                      <TrackArtwork
+                        track={track}
+                        className="h-full w-full transition duration-300 group-hover:scale-105 group-hover:brightness-75"
+                        iconClassName="h-12 w-12"
+                      />
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onEnqueue([track], "end");
+                        }}
+                        title="Add to queue"
+                        className="absolute right-2.5 top-2.5 rounded-full bg-black/75 p-1.5 text-white opacity-0 transition hover:bg-black group-hover:opacity-100"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
+
+                      <span className="absolute bottom-2.5 right-2.5 flex h-10 w-10 items-center justify-center rounded-full bg-black/80 text-white opacity-0 shadow-lg transition group-hover:opacity-100">
+                        <Play className="ml-0.5 h-5 w-5 fill-current" />
+                      </span>
+                    </div>
+
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-white">{track.title}</p>
+                      <p className="truncate text-xs text-zinc-400">
+                        <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
+                        <span> • {sourceLabel(track.sourceName)} • {formatMs(track.duration)}</span>
+                      </p>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            </>
           )}
         </section>
       )}
