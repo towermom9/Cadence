@@ -72,7 +72,12 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-4-0">v0.4.0 <span class="release-badge">Latest</span> <span class="release-date">2026-12-20</span></h2>
+        <h2 id="v0-4-1">v0.4.1 <span class="release-badge">Latest</span> <span class="release-date">2026-12-21</span></h2>
+        <ul>
+          <li>Updated <strong>Lavalink &amp; Dependencies</strong>: <code>lavalink/application.yml</code> uses <code>DEEZER_ENABLED</code> env var, <code>desktop/src-tauri/tauri.conf.json</code> and <code>desktop/src-tauri/Cargo.toml</code> bump to <code>0.4.1</code>, <code>package.json</code> bumps to <code>0.4.1</code>, and <code>windows/manager-ui.ts</code> shows <code>0.4.1</code>.</li>
+        </ul>
+
+        <h2 id="v0-4-0">v0.4.0 <span class="release-date">2026-12-20</span></h2>
         <ul>
           <li>Expanded <strong>Discord Bot Commands, UI &amp; Bug Fixes</strong> (<code>server/bot.ts</code>, <code>server/botUi.ts</code>, <code>server/quiz.ts</code>, <code>server/multiBot.ts</code>, <code>shared/radio.ts</code>, <code>shared/i18n/discord.ts</code>):</li>
           <li>Expanded global slash commands from <code>42</code> to <strong><code>53</code></strong> with 6-locale <code>name_localizations</code> / <code>description_localizations</code> (<code>en</code>, <code>es</code>, <code>ja</code>, <code>id</code>, <code>de</code>, <code>fr</code>): added <code>/removedupes</code>, <code>/leavecleanup</code>, <code>/removerange</code>, <code>/reverse</code>, <code>/bump</code>, <code>/eq</code>, <code>/radio</code> (10 curated SomaFM streams with autocomplete), <code>/quiz</code> (VC Guess-the-Song game with button + chat scoring), <code>/whoknows</code> (artist crowns &amp; guild rankings), <code>/leaderboard</code>, and <code>/tts</code> (Flowery TTS, env-gated).</li>

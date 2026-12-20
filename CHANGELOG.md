@@ -3,6 +3,10 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.4.1] - 2026-12-21
+
+- Updated **Lavalink & Dependencies**: `lavalink/application.yml` uses `DEEZER_ENABLED` env var, `desktop/src-tauri/tauri.conf.json` and `desktop/src-tauri/Cargo.toml` bump to `0.4.1`, `package.json` bumps to `0.4.1`, and `windows/manager-ui.ts` shows `0.4.1`.
+
 ## [0.4.0] - 2026-12-20
 
 - Expanded **Discord Bot Commands, UI & Bug Fixes** (`server/bot.ts`, `server/botUi.ts`, `server/quiz.ts`, `server/multiBot.ts`, `shared/radio.ts`, `shared/i18n/discord.ts`):
