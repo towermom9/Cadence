@@ -206,6 +206,10 @@ fn main() {
         }))
         .manage(RuntimeGuard(Arc::clone(&runtime_child)))
         .setup(move |app| {
+            if !minimized {
+                show_main_window(app.handle());
+            }
+
             if !send_local_http(manager_port, "GET", "/api/manager/status") {
                 if let Some(child) = spawn_runtime(&portable_root, manager_port, minimized) {
                     *runtime_child.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
@@ -214,11 +218,14 @@ fn main() {
 
             let open_mgr = MenuItem::with_id(app, "open_mgr", "Open Cadence Manager", true, None::<&str>)?;
             let open_web = MenuItem::with_id(app, "open_web", "Open Cadence Web App", true, None::<&str>)?;
+            let open_data = MenuItem::with_id(app, "open_data", "Open Data Folder", true, None::<&str>)?;
             let sep1 = PredefinedMenuItem::separator(app)?;
             let start_all = MenuItem::with_id(app, "start_all", "Start All", true, None::<&str>)?;
             let stop_all = MenuItem::with_id(app, "stop_all", "Stop All", true, None::<&str>)?;
             let restart_all = MenuItem::with_id(app, "restart_all", "Restart All", true, None::<&str>)?;
             let sep2 = PredefinedMenuItem::separator(app)?;
+            let check_updates = MenuItem::with_id(app, "check_updates", "Check for Updates", true, None::<&str>)?;
+            let sep3 = PredefinedMenuItem::separator(app)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Cadence", true, None::<&str>)?;
 
             let menu = Menu::with_items(
@@ -226,11 +233,14 @@ fn main() {
                 &[
                     &open_mgr,
                     &open_web,
+                    &open_data,
                     &sep1,
                     &start_all,
                     &stop_all,
                     &restart_all,
                     &sep2,
+                    &check_updates,
+                    &sep3,
                     &quit,
                 ],
             )?;
@@ -256,6 +266,11 @@ fn main() {
                             let _ = send_local_http(manager_port, "POST", "/api/manager/open-web");
                         });
                     }
+                    "open_data" => {
+                        std::thread::spawn(move || {
+                            let _ = send_local_http(manager_port, "POST", "/api/manager/open-data");
+                        });
+                    }
                     "start_all" => {
                         std::thread::spawn(move || {
                             let _ = send_local_http(manager_port, "POST", "/api/manager/services/all/start");
@@ -269,6 +284,13 @@ fn main() {
                     "restart_all" => {
                         std::thread::spawn(move || {
                             let _ = send_local_http(manager_port, "POST", "/api/manager/services/all/restart");
+                        });
+                    }
+                    "check_updates" => {
+                        let handle = app_handle.clone();
+                        std::thread::spawn(move || {
+                            let _ = send_local_http(manager_port, "POST", "/api/manager/updates/check");
+                            show_main_window(&handle);
                         });
                     }
                     "quit" => {
@@ -300,10 +322,6 @@ fn main() {
                 if let Some(window) = handle.get_webview_window("main") {
                     if let Ok(url) = Url::parse(&format!("http://127.0.0.1:{manager_port}/")) {
                         let _ = window.navigate(url);
-                    }
-                    if !minimized {
-                        let _ = window.show();
-                        let _ = window.set_focus();
                     }
                 }
 

@@ -11,7 +11,11 @@ fi
 fetch_latest_maven_version() {
   url="$1"
   fallback="$2"
-  ver=$(curl -fsSL --max-time 5 "$url" 2>/dev/null | sed -n 's/.*<latest>\([^<]*\)<\/latest>.*/\1/p' | head -n 1)
+  xml=$(curl -fsSL --max-time 5 "$url" 2>/dev/null || true)
+  ver=$(printf '%s\n' "$xml" | sed -n 's/.*<latest>\([^<]*\)<\/latest>.*/\1/p' | head -n 1)
+  if [ -z "$ver" ]; then
+    ver=$(printf '%s\n' "$xml" | sed -n 's/.*<release>\([^<]*\)<\/release>.*/\1/p' | head -n 1)
+  fi
   if [ -n "$ver" ]; then
     echo "$ver"
   else
@@ -40,6 +44,20 @@ if [ -z "$LAVALYRICS_PLUGIN_VERSION" ]; then
   export LAVALYRICS_PLUGIN_VERSION
 fi
 
+if [ -z "$SPONSORBLOCK_PLUGIN_VERSION" ]; then
+  SPONSORBLOCK_PLUGIN_VERSION=$(fetch_latest_maven_version \
+    "https://maven.lavalink.dev/releases/com/github/topi314/sponsorblock/sponsorblock-plugin/maven-metadata.xml" \
+    "${BAKED_SPONSORBLOCK_PLUGIN_VERSION:-3.0.1}")
+  export SPONSORBLOCK_PLUGIN_VERSION
+fi
+
+if [ -z "$LAVADSPX_PLUGIN_VERSION" ]; then
+  LAVADSPX_PLUGIN_VERSION=$(fetch_latest_maven_version \
+    "https://jitpack.io/com/github/devoxin/lavadspx-plugin/maven-metadata.xml" \
+    "${BAKED_LAVADSPX_PLUGIN_VERSION:-0.0.5}")
+  export LAVADSPX_PLUGIN_VERSION
+fi
+
 # Clean up older/mismatched plugin JARs and seed a baked JAR only when its version matches
 sync_plugin_jar() {
   prefix="$1"
@@ -62,7 +80,9 @@ sync_plugin_jar() {
 sync_plugin_jar "youtube-plugin" "$YT_PLUGIN_VERSION"
 sync_plugin_jar "lavasrc-plugin" "$LAVASRC_PLUGIN_VERSION"
 sync_plugin_jar "lavalyrics-plugin" "$LAVALYRICS_PLUGIN_VERSION"
+sync_plugin_jar "sponsorblock-plugin" "$SPONSORBLOCK_PLUGIN_VERSION"
+sync_plugin_jar "lavadspx-plugin" "$LAVADSPX_PLUGIN_VERSION"
 
-echo "[Cadence-Lavalink] Plugin versions: youtube-plugin=${YT_PLUGIN_VERSION} (beta/snapshot), lavasrc-plugin=${LAVASRC_PLUGIN_VERSION} (snapshot), lavalyrics-plugin=${LAVALYRICS_PLUGIN_VERSION}"
+echo "[Cadence-Lavalink] Plugin versions: youtube-plugin=${YT_PLUGIN_VERSION} (beta/snapshot), lavasrc-plugin=${LAVASRC_PLUGIN_VERSION} (snapshot), lavalyrics-plugin=${LAVALYRICS_PLUGIN_VERSION}, sponsorblock-plugin=${SPONSORBLOCK_PLUGIN_VERSION}, lavadspx-plugin=${LAVADSPX_PLUGIN_VERSION}"
 
 exec java -jar Lavalink.jar "$@"

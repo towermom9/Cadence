@@ -5,6 +5,8 @@ import { join } from "node:path";
 import {
   ApplicationIntegrationType,
   InteractionContextType,
+  MessageFlags,
+  PermissionFlagsBits,
   PermissionsBitField,
   type RESTPostAPIChatInputApplicationCommandsJSONBody,
 } from "discord.js";
@@ -14,6 +16,22 @@ process.env.DATA_DIR = tempDir;
 
 const { CadenceDatabase } = await import("../server/db");
 const { CadenceBot, formatDuration, isGuildInviteAuthorized } = await import("../server/bot");
+const { buildSettingsPanelComponentsV2 } = await import("../server/botUi");
+
+function countSerializedComponents(node: unknown): number {
+  if (!node || typeof node !== "object") return 0;
+  const rec = node as { components?: unknown[]; accessory?: unknown };
+  let total = 1;
+  if (Array.isArray(rec.components)) {
+    for (const child of rec.components) {
+      total += countSerializedComponents(child);
+    }
+  }
+  if (rec.accessory) {
+    total += countSerializedComponents(rec.accessory);
+  }
+  return total;
+}
 
 const DISCORD_NAME_RE = /^[-_\p{L}\p{N}\p{sc=Deva}\p{sc=Thai}]{1,32}$/u;
 
@@ -76,7 +94,7 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
     const names = definitions.map((d) => d.name);
 
     expect(new Set(names).size).toBe(definitions.length);
-    expect(definitions.length).toBe(42);
+    expect(definitions.length).toBe(53);
     expect(names).toContain("play");
     expect(names).toContain("playnow");
     expect(names).toContain("playnext");
@@ -87,6 +105,17 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
     expect(names).toContain("restore");
     expect(names).toContain("settings");
     expect(names).toContain("volume");
+    expect(names).toContain("removedupes");
+    expect(names).toContain("leavecleanup");
+    expect(names).toContain("removerange");
+    expect(names).toContain("reverse");
+    expect(names).toContain("bump");
+    expect(names).toContain("eq");
+    expect(names).toContain("radio");
+    expect(names).toContain("quiz");
+    expect(names).toContain("whoknows");
+    expect(names).toContain("leaderboard");
+    expect(names).toContain("tts");
 
     const validateOptions = (
       opts:
@@ -139,6 +168,21 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
       expect(DISCORD_NAME_RE.test(def.name)).toBe(true);
       expect(def.description.length).toBeGreaterThanOrEqual(1);
       expect(def.description.length).toBeLessThanOrEqual(100);
+      if (def.name_localizations) {
+        for (const locName of Object.values(def.name_localizations)) {
+          if (typeof locName === "string") {
+            expect(DISCORD_NAME_RE.test(locName)).toBe(true);
+          }
+        }
+      }
+      if (def.description_localizations) {
+        for (const locDesc of Object.values(def.description_localizations)) {
+          if (typeof locDesc === "string") {
+            expect(locDesc.length).toBeGreaterThanOrEqual(1);
+            expect(locDesc.length).toBeLessThanOrEqual(100);
+          }
+        }
+      }
       expect(def.contexts).toContain(InteractionContextType.Guild);
       expect(def.integration_types).toContain(ApplicationIntegrationType.GuildInstall);
       expect(measureDiscordCommandChars(def)).toBeLessThanOrEqual(4000);
@@ -147,6 +191,7 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
 
     const settingsCmd = definitions.find((d) => d.name === "settings");
     const subNames = (settingsCmd?.options ?? []).map((o) => o.name);
+    expect(subNames.length).toBe(25);
     expect(subNames).toContain("view");
     expect(subNames).toContain("emptyvc");
     expect(subNames).toContain("playnext");
@@ -160,6 +205,22 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
     expect(subNames).toContain("queue");
     expect(subNames).toContain("timezone");
     expect(subNames).toContain("wrapped");
+    expect(subNames).toContain("panel");
+    expect(subNames).toContain("roles");
+    expect(subNames).toContain("channels");
+    expect(subNames).toContain("vcstatus");
+    expect(subNames).toContain("sponsorblock");
+
+    const playlistCmd = definitions.find((d) => d.name === "playlist");
+    const playlistSubNames = (playlistCmd?.options ?? []).map((o) => o.name);
+    expect(playlistSubNames).toContain("import");
+    expect(playlistSubNames).toContain("sync");
+
+    const communityCmd = definitions.find((d) => d.name === "community");
+    const communitySubNames = (communityCmd?.options ?? []).map((o) => o.name);
+    expect(communitySubNames).toContain("remove");
+    expect(communitySubNames).toContain("rename");
+    expect(communitySubNames).toContain("delete");
   });
 
   test("keeps 100% parity between slash definitions, interaction handlers, and /help", () => {
@@ -289,11 +350,16 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
 
       const synced = await bot.registerSlashCommands(3, 0);
       expect(attempts).toBe(2);
-      expect(synced.length).toBe(42);
+      expect(synced.length).toBe(53);
       expect(synced).toContain("related");
       expect(synced).toContain("sleeptimer");
       expect(synced).toContain("community");
       expect(synced).toContain("wrapped");
+      expect(synced).toContain("removedupes");
+      expect(synced).toContain("quiz");
+      expect(synced).toContain("whoknows");
+      expect(synced).toContain("leaderboard");
+      expect(synced).toContain("tts");
       expect(syncedPayload.map((c) => c.name)).toContain("related");
       expect(syncedPayload.map((c) => c.name)).toContain("sleeptimer");
       expect(syncedPayload.map((c) => c.name)).toContain("community");
@@ -323,7 +389,7 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
       };
       const skipped = await bot.registerSlashCommands(3, 0);
       expect(redundantSetCalled).toBe(false);
-      expect(skipped.length).toBe(42);
+      expect(skipped.length).toBe(53);
     } finally {
       console.error = origError;
       console.log = origLog;
@@ -609,5 +675,85 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
       internal.client.guilds.cache.get = prevGet;
       internal.client.guilds.cache.values = prevValues;
     }
+  });
+
+  test("removes dead legacy handlers, enforces DJ/vote RBAC on pause/resume/back, and includes SetVoiceChannelStatus in invites", () => {
+    const src = readFileSync(join(import.meta.dir, "../server/bot.ts"), "utf8");
+
+    expect(src).not.toContain("cadence:lyrics");
+    expect(src).not.toContain("cadence:prev");
+    expect(src).not.toContain("cadence:tracks");
+    expect(src).not.toContain("cadence:effects");
+
+    // Verify slash /pause, /resume, /back enforce requirePrivileged (with vote-pause fallback on /pause)
+    const slashPause = src.slice(src.indexOf('case "pause":'), src.indexOf('case "resume":'));
+    expect(slashPause).toContain('castVoteAction(guildId, member.id, "pause")');
+    expect(slashPause).toContain("this.requirePrivileged(guildId, member.id)");
+
+    const slashResume = src.slice(src.indexOf('case "resume":'), src.indexOf('case "skip":'));
+    expect(slashResume).toContain("this.requirePrivileged(guildId, member.id)");
+
+    const slashBack = src.slice(src.indexOf('case "back":'), src.indexOf('case "seek":'));
+    expect(slashBack).toContain("this.requirePrivileged(guildId, member.id)");
+
+    // Verify controller buttons cadence:back and cadence:pause enforce RBAC (with vote-pause fallback)
+    const btnBack = src.slice(src.indexOf('case "cadence:back":'), src.indexOf('case "cadence:pause":'));
+    expect(btnBack).toContain("this.requirePrivileged(guildId, member.id)");
+
+    const btnPause = src.slice(src.indexOf('case "cadence:pause":'), src.indexOf('case "cadence:skip":'));
+    expect(btnPause).toContain('castVoteAction(guildId, member.id, "pause")');
+    expect(btnPause).toContain("this.requirePrivileged(guildId, member.id)");
+
+    // Verify invite link permissions include SetVoiceChannelStatus
+    const internal = bot as unknown as {
+      client: { user: { id: string; username: string; displayAvatarURL: () => string } | null };
+    };
+    const prevUser = internal.client.user;
+    try {
+      internal.client.user = {
+        id: "bot-invite-test",
+        username: "Cadence",
+        displayAvatarURL: () => "https://cdn.discordapp.com/avatars/bot.png",
+      };
+      db.updateOwnerOnlyInvites(false);
+      const meta = bot.getBotMeta(undefined, { isBotOwner: true });
+      expect(meta.inviteUrl).toBeTruthy();
+      const invitePerms = BigInt(new URL(meta.inviteUrl!).searchParams.get("permissions") ?? "0");
+      expect((invitePerms & PermissionFlagsBits.SetVoiceChannelStatus) !== 0n).toBe(true);
+    } finally {
+      internal.client.user = prevUser;
+    }
+  });
+
+  test("buildSettingsPanelComponentsV2 uses IsComponentsV2 with no content/embeds and <= 40 components", () => {
+    const settings = db.updateGuildSettings("guild-v2-panel", {
+      djRoleId: "123456789012345678",
+      accessRoleIds: ["223456789012345678"],
+      adminRoleIds: ["323456789012345678"],
+      requestChannelId: "423456789012345678",
+      allowedTextChannelIds: ["523456789012345678"],
+      allowedVoiceChannelIds: ["623456789012345678"],
+      sponsorBlockEnabled: true,
+      ttsAnnouncements: true,
+    });
+
+    const payload = buildSettingsPanelComponentsV2(
+      { id: "guild-v2-panel", name: "Panel Test Guild" },
+      settings
+    ) as Record<string, unknown>;
+
+    expect(payload.flags).toBe(MessageFlags.IsComponentsV2);
+    expect("content" in payload).toBe(false);
+    expect("embeds" in payload).toBe(false);
+
+    const components = payload.components as Array<{ toJSON: () => unknown }>;
+    expect(Array.isArray(components)).toBe(true);
+    expect(components.length).toBeGreaterThan(0);
+
+    const totalCount = components.reduce(
+      (sum, comp) => sum + countSerializedComponents(comp.toJSON()),
+      0
+    );
+    expect(totalCount).toBeLessThanOrEqual(40);
   });
 });

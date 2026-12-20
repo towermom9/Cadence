@@ -9,12 +9,15 @@
       margin: 0;
       padding: 0;
       height: 100%;
-      background: #030303;
+      background:
+        radial-gradient(ellipse 60% 42% at 50% 40%, rgba(255, 0, 51, 0.16), transparent 72%),
+        #030303;
       color: #f4f4f5;
       font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
       display: flex;
       align-items: center;
       justify-content: center;
+      overflow: hidden;
     }
     .box {
       display: flex;
@@ -22,23 +25,42 @@
       align-items: center;
       gap: 14px;
       text-align: center;
+      padding: 36px 44px;
+      border-radius: 20px;
+      background: linear-gradient(180deg, rgba(24, 24, 27, 0.88), rgba(12, 12, 14, 0.92));
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      box-shadow:
+        0 24px 64px rgba(0, 0, 0, 0.65),
+        0 0 0 1px rgba(255, 0, 51, 0.08);
+      min-width: 280px;
     }
     .spinner {
-      width: 34px;
-      height: 34px;
+      width: 36px;
+      height: 36px;
       border-radius: 999px;
-      border: 3px solid rgba(255, 255, 255, 0.14);
+      border: 3px solid rgba(255, 255, 255, 0.12);
       border-top-color: #ff0033;
+      box-shadow: 0 0 18px rgba(255, 0, 51, 0.25);
       animation: spin 0.8s linear infinite;
     }
     .title {
-      font-size: 15px;
-      font-weight: 600;
-      letter-spacing: -0.01em;
+      font-size: 16px;
+      font-weight: 650;
+      letter-spacing: -0.015em;
     }
     .sub {
       font-size: 12px;
       color: #a1a1aa;
+    }
+    .version {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      color: #d4d4d8;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 999px;
+      padding: 2px 10px;
     }
     @keyframes spin {
       to { transform: rotate(360deg); }
@@ -47,9 +69,10 @@
 </head>
 <body>
   <div class="box">
-    <div class="spinner"></div>
+    <div class="spinner" aria-hidden="true"></div>
     <div class="title">Starting Cadence Manager...</div>
     <div class="sub">Initializing local audio and dashboard runtime</div>
+    <div class="version">v0.4.0</div>
   </div>
 </body>
 </html>

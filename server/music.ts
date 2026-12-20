@@ -1,5 +1,6 @@
 import { PermissionsBitField, type Client, type GuildMember, type User } from "discord.js";
 import {
+  EQList,
   LavalinkManager,
   type LavalinkNode,
   type Player,
@@ -13,9 +14,11 @@ import { uiVolumeToLavalink } from "@shared/volume";
 import type {
   ArtistProfileDTO,
   ArtistSortMode,
+  AudioOutputMode,
   AutoplayClickBehavior,
   AutoplayMood,
   EnqueueMode,
+  EqualizerBandDTO,
   FilterPreset,
   ListenerDTO,
   PlayerStateDTO,
@@ -26,7 +29,9 @@ import type {
   SleepTimerDTO,
   SleepTimerMode,
   ToastLevel,
+  TrackChapterDTO,
   TrackDTO,
+  VoteActionType,
   VoteSkipStateDTO,
 } from "@shared/types";
 import { NextTrackAudioCache } from "./audioCache";
@@ -1778,10 +1783,50 @@ export function trackToDTO(track: Track | UnresolvedTrack): TrackDTO {
 
 export type ControllerEventType = "trackStart" | "queueEnd" | "playerDestroy" | "stateChange";
 
+const EQ_PRESET_MAP: Partial<Record<FilterPreset, keyof typeof EQList>> = {
+  bassboost: "BassboostMedium",
+  bassboost_low: "BassboostLow",
+  bassboost_high: "BassboostHigh",
+  better_music: "BetterMusic",
+  rock: "Rock",
+  pop: "Pop",
+  electronic: "Electronic",
+  classic: "Classic",
+  gaming: "Gaming",
+  full_sound: "FullSound",
+};
+
+const VALID_AUDIO_OUTPUTS = new Set<AudioOutputMode>(["stereo", "mono", "left", "right"]);
+
+function isSpecialTrackFlag(
+  track: Track | UnresolvedTrack | null | undefined,
+  flag: "isTts" | "isRadio"
+): boolean {
+  if (!track) return false;
+  const userData = track.userData as Record<string, unknown> | undefined;
+  return userData?.[flag] === 1 || userData?.[flag] === true;
+}
+
+function getTrackDedupeKeys(track: Track | UnresolvedTrack): string[] {
+  const keys: string[] = [];
+  const id = (track.info?.identifier || "").trim().toLowerCase();
+  if (id) keys.push(`id:${id}`);
+  const title = (track.info?.title || "").trim().toLowerCase().replace(/\s+/g, " ");
+  const author = (track.info?.author || "").trim().toLowerCase().replace(/\s+/g, " ");
+  if (title) keys.push(`ta:${title}::${author}`);
+  return keys;
+}
+
 export class MusicService {
   readonly manager: LavalinkManager;
   readonly audioCache = new NextTrackAudioCache();
   private activeFilters = new Map<string, FilterPreset>();
+  private activeFilterSets = new Map<string, Set<FilterPreset>>();
+  private eqBandsMap = new Map<string, EqualizerBandDTO[]>();
+  private audioOutputMap = new Map<string, AudioOutputMode>();
+  private guildChapters = new Map<string, TrackChapterDTO[]>();
+  private guildCurrentChapter = new Map<string, TrackChapterDTO | null>();
+  private sponsorBlockSynced = new Map<string, string>();
   private timescales = new Map<string, { speed: number; pitch: number }>();
   private repeatModes = new Map<string, RepeatModeType>();
   private autoplayOverrides = new Map<string, boolean>();
@@ -1828,6 +1873,7 @@ export class MusicService {
   >();
   private pendingSleepPause = new Set<string>();
   private voteSkips = new Map<string, Set<string>>();
+  private voteActionVoters = new Map<string, Map<VoteActionType, Set<string>>>();
   private snapshotTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private preloadTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private preloadInFlight = new Set<string>();
@@ -1844,6 +1890,8 @@ export class MusicService {
   private onControllerEvent: (event: ControllerEventType, guildId: string) => void = () => {};
   private onGuildToast: (guildId: string, level: ToastLevel, message: string) => void;
   private onVoiceStatus: (guildId: string, message: string) => void = () => {};
+  private onVoiceConnected: (guildId: string, voiceChannelId: string) => void | Promise<void> =
+    () => {};
   private onLavalinkStatusChange: () => void = () => {};
 
   constructor(
@@ -1917,6 +1965,12 @@ export class MusicService {
 
   setVoiceStatusHandler(handler: (guildId: string, message: string) => void): void {
     this.onVoiceStatus = handler;
+  }
+
+  setVoiceConnectedHandler(
+    handler: (guildId: string, voiceChannelId: string) => void | Promise<void>
+  ): void {
+    this.onVoiceConnected = handler;
   }
 
   setLavalinkStatusChangeHandler(handler: () => void): void {
@@ -2090,12 +2144,20 @@ export class MusicService {
   saveQueueSnapshotNow(guildId: string): void {
     const player = this.getPlayer(guildId);
     if (!player) return;
-    const current = player.queue.current ? trackToDTO(player.queue.current) : null;
+    const isPersistable = (t: Track | UnresolvedTrack) =>
+      !isSpecialTrackFlag(t, "isTts") && !isSpecialTrackFlag(t, "isRadio");
+    const current =
+      player.queue.current && isPersistable(player.queue.current)
+        ? trackToDTO(player.queue.current)
+        : null;
     const manualQueue = player.queue.tracks
-      .filter((t) => !this.isAutoplayTrack(t))
+      .filter((t) => !this.isAutoplayTrack(t) && isPersistable(t))
       .map(trackToDTO)
       .filter((t) => !t.isStream);
-    const previous = player.queue.previous.map(trackToDTO).filter((t) => !t.isStream);
+    const previous = player.queue.previous
+      .filter(isPersistable)
+      .map(trackToDTO)
+      .filter((t) => !t.isStream);
     const validCurrent = current && !current.isStream ? current : null;
     if (!validCurrent && manualQueue.length === 0 && previous.length === 0) {
       return;
@@ -2383,6 +2445,12 @@ export class MusicService {
       this.queueLoopWrapped.delete(player.guildId);
       this.activePlaylistNames.delete(player.guildId);
       this.activeFilters.delete(player.guildId);
+      this.activeFilterSets.delete(player.guildId);
+      this.eqBandsMap.delete(player.guildId);
+      this.audioOutputMap.delete(player.guildId);
+      this.guildChapters.delete(player.guildId);
+      this.guildCurrentChapter.delete(player.guildId);
+      this.sponsorBlockSynced.delete(player.guildId);
       this.timescales.delete(player.guildId);
       this.repeatModes.delete(player.guildId);
       this.autoplayOverrides.delete(player.guildId);
@@ -2397,7 +2465,7 @@ export class MusicService {
       this.lastSentLavalinkVolume.delete(player.guildId);
       this.clearStuckRecovery(player.guildId, true);
       this.dismissedGuilds.delete(player.guildId);
-      this.voteSkips.delete(player.guildId);
+      this.clearAllVoteActions(player.guildId);
       const snapshotTimer = this.snapshotTimers.get(player.guildId);
       if (snapshotTimer) {
         clearTimeout(snapshotTimer);
@@ -2426,14 +2494,19 @@ export class MusicService {
       }
       this.recentSeeks.delete(player.guildId);
       this.dismissedGuilds.delete(player.guildId);
-      this.voteSkips.delete(player.guildId);
+      this.clearAllVoteActions(player.guildId);
+      this.guildChapters.delete(player.guildId);
+      this.guildCurrentChapter.delete(player.guildId);
+      const isTts = isSpecialTrackFlag(track, "isTts");
+      const isRadio = isSpecialTrackFlag(track, "isRadio");
+      void this.syncSponsorBlockForGuild(player.guildId).catch(() => {});
       if (track) {
         this.clearAutoplayFlag(track);
         const audioCacheKey = (track.userData as Record<string, unknown> | undefined)?.audioCacheKey;
         if (typeof audioCacheKey === "string" && audioCacheKey.length > 0) {
           this.audioCache.getEntry(audioCacheKey);
         }
-        if (!this.queueNames.has(player.guildId) && track.info.title) {
+        if (!isTts && !this.queueNames.has(player.guildId) && track.info.title) {
           this.queueNames.set(player.guildId, track.info.title);
         }
       }
@@ -2451,7 +2524,7 @@ export class MusicService {
         return;
       }
 
-      if (track) {
+      if (track && !isTts && !isRadio) {
         const stuckEntry = this.stuckRecoveries.get(player.guildId);
         const trackKey = track.encoded || track.info.identifier || track.info.title;
         const suppressForStuck = Boolean(
@@ -2462,7 +2535,7 @@ export class MusicService {
         if (suppressForStuck && stuckEntry) {
           stuckEntry.suppressNextHistory = false;
         }
-        if (!this.queueLoopWrapped.has(player.guildId) && !suppressForStuck) {
+        if (!this.queueLoopWrapped.has(player.guildId) && !suppressForStuck && !track.info?.isStream) {
           const guildSettings = this.db.getGuildSettings(player.guildId);
           const dto = trackToDTO(track);
           const playlistName = this.activePlaylistNames.get(player.guildId) ?? null;
@@ -2491,7 +2564,7 @@ export class MusicService {
         }
       }
 
-      if (this.isAutoplayEnabled(player.guildId)) {
+      if (!isTts && !isRadio && !track?.info?.isStream && this.isAutoplayEnabled(player.guildId)) {
         const autoplayRemaining = player.queue.tracks.filter((t) => this.isAutoplayTrack(t)).length;
         if (autoplayRemaining < 4) {
           void this.populateAutoplayQueue(player.guildId, false);
@@ -2500,10 +2573,19 @@ export class MusicService {
 
       this.schedulePreloadNext(player.guildId, 200);
       this.onStateChange(player.guildId);
-      this.onControllerEvent("trackStart", player.guildId);
+      if (!isTts) {
+        this.onControllerEvent("trackStart", player.guildId);
+      }
     });
 
-    this.manager.on("trackEnd", (player, _track, payload) => {
+    this.manager.on("trackEnd", (player, endedTrack, payload) => {
+      if (isSpecialTrackFlag(endedTrack, "isTts") && player.queue.previous.length > 0) {
+        for (let i = player.queue.previous.length - 1; i >= 0; i--) {
+          if (isSpecialTrackFlag(player.queue.previous[i], "isTts")) {
+            player.queue.previous.splice(i, 1);
+          }
+        }
+      }
       const dismissedAt = this.dismissedGuilds.get(player.guildId);
       if (dismissedAt && Date.now() - dismissedAt < 2500) {
         player.queue.previous.splice(0, player.queue.previous.length);
@@ -2635,6 +2717,13 @@ export class MusicService {
     });
 
     this.manager.on("queueEnd", (player, track, payload) => {
+      if (isSpecialTrackFlag(track, "isTts") && player.queue.previous.length > 0) {
+        for (let i = player.queue.previous.length - 1; i >= 0; i--) {
+          if (isSpecialTrackFlag(player.queue.previous[i], "isTts")) {
+            player.queue.previous.splice(i, 1);
+          }
+        }
+      }
       const dismissedAt = this.dismissedGuilds.get(player.guildId);
       if (dismissedAt && Date.now() - dismissedAt < 2500) {
         this.clearStuckRecovery(player.guildId, true);
@@ -2688,7 +2777,12 @@ export class MusicService {
       }
 
       if (this.getRepeatMode(player.guildId) === "queue") {
-        if (track && !this.isAutoplayTrack(track)) {
+        if (
+          track &&
+          !this.isAutoplayTrack(track) &&
+          !isSpecialTrackFlag(track, "isTts") &&
+          !isSpecialTrackFlag(track, "isRadio")
+        ) {
           if (player.queue.previous[0]?.info?.identifier !== track.info?.identifier) {
             this.pushPrevious(player, track);
           }
@@ -2769,6 +2863,67 @@ export class MusicService {
         );
       }
     });
+
+    this.manager.on("SegmentsLoaded", (_player, _track, _payload) => {
+      // Segments are tracked server-side by the SponsorBlock plugin; toasts emit on SegmentSkipped.
+    });
+
+    this.manager.on("SegmentSkipped", (player, _track, payload) => {
+      const category = payload?.segment?.category?.replace(/_/g, " ") || "segment";
+      this.onGuildToast(player.guildId, "info", `SponsorBlock skipped ${category}.`);
+    });
+
+    this.manager.on("ChaptersLoaded", (player, _track, payload) => {
+      const chapters: TrackChapterDTO[] = (payload?.chapters ?? []).map((c) => ({
+        name: c.name,
+        start: c.start,
+        end: c.end,
+        duration: c.duration,
+      }));
+      this.guildChapters.set(player.guildId, chapters);
+      this.guildCurrentChapter.set(player.guildId, chapters[0] ?? null);
+      this.onStateChange(player.guildId);
+    });
+
+    this.manager.on("ChapterStarted", (player, _track, payload) => {
+      if (!payload?.chapter) return;
+      const chapter: TrackChapterDTO = {
+        name: payload.chapter.name,
+        start: payload.chapter.start,
+        end: payload.chapter.end,
+        duration: payload.chapter.duration,
+      };
+      this.guildCurrentChapter.set(player.guildId, chapter);
+      this.onStateChange(player.guildId);
+    });
+  }
+
+  async syncSponsorBlockForGuild(guildId: string, force = false): Promise<void> {
+    const player = this.getPlayer(guildId);
+    if (!player || !player.node?.connected) return;
+    const settings = this.db.getGuildSettings(guildId);
+    const segments = settings.sponsorBlockSegments ?? [];
+    const active = Boolean(settings.sponsorBlockEnabled) && segments.length > 0;
+    const sig = active ? `on:${segments.join(",")}` : "off";
+
+    if (!force && this.sponsorBlockSynced.get(guildId) === sig) {
+      return;
+    }
+
+    try {
+      if (active) {
+        if (typeof player.setSponsorBlock === "function") {
+          await player.setSponsorBlock(segments);
+        }
+      } else if (force || this.sponsorBlockSynced.get(guildId)?.startsWith("on:")) {
+        if (typeof player.deleteSponsorBlock === "function") {
+          await player.deleteSponsorBlock();
+        }
+      }
+      this.sponsorBlockSynced.set(guildId, sig);
+    } catch {
+      // External Lavalink nodes may not have sponsorblock-plugin installed
+    }
   }
 
   async init(clientId: string, username?: string): Promise<void> {
@@ -2807,6 +2962,10 @@ export class MusicService {
     if (existing) {
       if (!existing.connected) {
         await existing.connect();
+        void Promise.resolve(
+          this.onVoiceConnected(guildId, existing.voiceChannelId || voiceChannelId)
+        ).catch(() => {});
+        void this.syncSponsorBlockForGuild(guildId).catch(() => {});
       }
       existing.textChannelId = textChannelId || existing.textChannelId || voiceChannelId;
       return existing;
@@ -2828,7 +2987,11 @@ export class MusicService {
 
     if (!player.connected) {
       await player.connect();
+      void Promise.resolve(
+        this.onVoiceConnected(guildId, player.voiceChannelId || voiceChannelId)
+      ).catch(() => {});
     }
+    void this.syncSponsorBlockForGuild(guildId).catch(() => {});
     return player;
   }
 
@@ -4154,6 +4317,242 @@ export class MusicService {
     this.emitStateChange(guildId);
   }
 
+  private splitManualAndAutoplay(tracks: readonly (Track | UnresolvedTrack)[]): {
+    manual: (Track | UnresolvedTrack)[];
+    autoplay: (Track | UnresolvedTrack)[];
+  } {
+    const manual: (Track | UnresolvedTrack)[] = [];
+    const autoplay: (Track | UnresolvedTrack)[] = [];
+    for (const track of tracks) {
+      if (this.isAutoplayTrack(track)) {
+        autoplay.push(track);
+      } else {
+        manual.push(track);
+      }
+    }
+    return { manual, autoplay };
+  }
+
+  async removeDuplicates(guildId: string): Promise<number> {
+    const player = this.getPlayer(guildId);
+    if (!player) throw new Error("No active player in this server.");
+    const { manual, autoplay } = this.splitManualAndAutoplay(player.queue.tracks);
+    if (manual.length === 0) return 0;
+
+    const seen = new Set<string>();
+    if (player.queue.current) {
+      for (const k of getTrackDedupeKeys(player.queue.current)) {
+        seen.add(k);
+      }
+    }
+
+    const kept: (Track | UnresolvedTrack)[] = [];
+    let removed = 0;
+    for (const track of manual) {
+      const keys = getTrackDedupeKeys(track);
+      if (keys.some((k) => seen.has(k))) {
+        removed += 1;
+      } else {
+        kept.push(track);
+        for (const k of keys) seen.add(k);
+      }
+    }
+
+    if (removed > 0) {
+      player.queue.tracks.splice(0, player.queue.tracks.length, ...kept, ...autoplay);
+      await player.queue.utils.save();
+      this.emitStateChange(guildId);
+    }
+    return removed;
+  }
+
+  async removeByAbsentUsers(guildId: string, presentMemberIds: Set<string>): Promise<number> {
+    const player = this.getPlayer(guildId);
+    if (!player) throw new Error("No active player in this server.");
+    const { manual, autoplay } = this.splitManualAndAutoplay(player.queue.tracks);
+    if (manual.length === 0) return 0;
+
+    const botId = this.client.user?.id;
+    const kept: (Track | UnresolvedTrack)[] = [];
+    let removed = 0;
+    for (const track of manual) {
+      const req = extractRequester(track.requester) ?? extractRequester(track.userData?.requester);
+      if (req?.id && req.id !== botId && !presentMemberIds.has(req.id)) {
+        removed += 1;
+      } else {
+        kept.push(track);
+      }
+    }
+
+    if (removed > 0) {
+      player.queue.tracks.splice(0, player.queue.tracks.length, ...kept, ...autoplay);
+      await player.queue.utils.save();
+      this.emitStateChange(guildId);
+    }
+    return removed;
+  }
+
+  async removeRange(guildId: string, startPos: number, endPos: number): Promise<number> {
+    const player = this.getPlayer(guildId);
+    if (!player) throw new Error("No active player in this server.");
+    const { manual, autoplay } = this.splitManualAndAutoplay(player.queue.tracks);
+    if (manual.length === 0) {
+      throw new Error("The queue is empty.");
+    }
+    const start = Math.floor(startPos);
+    const end = Math.floor(endPos);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 1 || end < start || start > manual.length) {
+      throw new Error("Track range is out of range.");
+    }
+    const clampedEnd = Math.min(end, manual.length);
+    const deleteCount = clampedEnd - start + 1;
+    manual.splice(start - 1, deleteCount);
+    player.queue.tracks.splice(0, player.queue.tracks.length, ...manual, ...autoplay);
+    await player.queue.utils.save();
+    this.emitStateChange(guildId);
+    return deleteCount;
+  }
+
+  async reverseQueue(guildId: string): Promise<number> {
+    const player = this.getPlayer(guildId);
+    if (!player) throw new Error("No active player in this server.");
+    const { manual, autoplay } = this.splitManualAndAutoplay(player.queue.tracks);
+    if (manual.length < 2) {
+      throw new Error("Need at least 2 queued tracks to reverse.");
+    }
+    manual.reverse();
+    player.queue.tracks.splice(0, player.queue.tracks.length, ...manual, ...autoplay);
+    await player.queue.utils.save();
+    this.emitStateChange(guildId);
+    return manual.length;
+  }
+
+  async bumpTrack(guildId: string, pos: number): Promise<TrackDTO> {
+    const player = this.getPlayer(guildId);
+    if (!player) throw new Error("No active player in this server.");
+    const { manual, autoplay } = this.splitManualAndAutoplay(player.queue.tracks);
+    const index = Math.floor(pos) - 1;
+    if (!Number.isFinite(index) || index < 0 || index >= manual.length) {
+      throw new Error("Track position is out of range.");
+    }
+    const [target] = manual.splice(index, 1);
+    manual.unshift(target);
+    if (index > 0) {
+      player.queue.tracks.splice(0, player.queue.tracks.length, ...manual, ...autoplay);
+      await player.queue.utils.save();
+      this.emitStateChange(guildId);
+    }
+    return trackToDTO(target);
+  }
+
+  async playRadioStream(
+    guildId: string,
+    voiceChannelId: string,
+    url: string,
+    title: string,
+    requester: RequesterInfo,
+    textChannelId?: string
+  ): Promise<TrackDTO> {
+    const trimmedUrl = url.trim();
+    if (!isUrl(trimmedUrl)) {
+      throw new Error("Provide a valid HTTP or HTTPS radio stream URL.");
+    }
+    const player = await this.ensurePlayer(guildId, voiceChannelId, textChannelId);
+    const node = this.getConnectedNode();
+    const res = await node.search({ query: trimmedUrl }, requester);
+    if (res.loadType === "error" || !res.tracks || res.tracks.length === 0) {
+      throw new Error(
+        res.loadType === "error"
+          ? res.exception?.message || "Failed to load live radio stream."
+          : "No playable audio stream found at that URL."
+      );
+    }
+
+    const track = res.tracks[0];
+    const cleanTitle = title.trim() || track.info?.title || "Live Radio";
+    track.info.title = cleanTitle;
+    track.info.isStream = true;
+    track.requester = requester;
+    track.userData = {
+      ...(track.userData && typeof track.userData === "object" ? track.userData : {}),
+      isRadio: 1,
+      radioName: cleanTitle,
+      requester: {
+        id: requester.id,
+        username: requester.username,
+        avatarUrl: requester.avatarUrl,
+      },
+    };
+
+    this.clearStuckRecovery(guildId, true);
+    this.clearInactivityTimer(guildId);
+    this.clearEmptyVcTimer(guildId);
+    this.clearEmptyVcDisconnectTimer(guildId);
+    this.autoPausedByEmptyVc.delete(guildId);
+    this.queueLoopWrapped.delete(guildId);
+    this.activePlaylistNames.delete(guildId);
+    this.queueNames.set(guildId, cleanTitle);
+
+    await this.clearAutoplayTracksFromQueue(player);
+    await player.play({ clientTrack: track, paused: false });
+    await player.queue.utils.save().catch(() => {});
+    this.emitStateChange(guildId);
+    return trackToDTO(track);
+  }
+
+  async speakTts(
+    guildId: string,
+    voiceChannelId: string,
+    text: string,
+    requester: RequesterInfo,
+    textChannelId?: string,
+    voice?: string
+  ): Promise<void> {
+    const clipped = text.trim().slice(0, 300);
+    if (!clipped) {
+      throw new Error("Provide text to speak.");
+    }
+    const player = await this.ensurePlayer(guildId, voiceChannelId, textChannelId);
+    const node = this.getConnectedNode();
+    const encodedText = encodeURIComponent(clipped);
+    const voiceQuery = voice?.trim() ? `?voice=${encodeURIComponent(voice.trim())}` : "";
+    let res;
+    try {
+      res = await node.search({ query: `ftts://${encodedText}${voiceQuery}` }, requester);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        /flowery|ftts/i.test(msg)
+          ? "Flowery TTS is not enabled on the Lavalink node. Set FLOWERY_TTS_ENABLED=true and restart Lavalink."
+          : msg
+      );
+    }
+    if (res.loadType === "error" || !res.tracks || res.tracks.length === 0) {
+      throw new Error(
+        res.loadType === "error"
+          ? res.exception?.message || "Failed to generate TTS audio."
+          : "Flowery TTS is not enabled or returned no audio. Set FLOWERY_TTS_ENABLED=true and restart Lavalink."
+      );
+    }
+
+    const ttsTrack = res.tracks[0];
+    ttsTrack.requester = requester;
+    ttsTrack.userData = {
+      ...(ttsTrack.userData && typeof ttsTrack.userData === "object" ? ttsTrack.userData : {}),
+      isTts: 1,
+      requester: {
+        id: requester.id,
+        username: requester.username,
+        avatarUrl: requester.avatarUrl,
+      },
+    };
+
+    this.clearStuckRecovery(guildId, true);
+    this.clearInactivityTimer(guildId);
+    await player.play({ clientTrack: ttsTrack, paused: false });
+    await player.queue.utils.save().catch(() => {});
+  }
+
   async clearQueue(guildId: string): Promise<void> {
     const player = this.getPlayer(guildId);
     if (!player) throw new Error("No active player in this server.");
@@ -4205,7 +4604,7 @@ export class MusicService {
     this.activePlaylistNames.delete(guildId);
     this.queueLoopWrapped.delete(guildId);
     this.autoPausedByEmptyVc.delete(guildId);
-    this.voteSkips.delete(guildId);
+    this.clearAllVoteActions(guildId);
     await player.destroy("Stopped by user");
     this.onStateChange(guildId);
   }
@@ -4517,9 +4916,23 @@ export class MusicService {
     this.autoplayInFlight.set(guildId, gen);
 
     try {
-      const manualTracks = player.queue.tracks.filter((t) => !this.isAutoplayTrack(t));
+      const manualTracks = player.queue.tracks.filter(
+        (t) =>
+          !this.isAutoplayTrack(t) &&
+          !isSpecialTrackFlag(t, "isTts") &&
+          !isSpecialTrackFlag(t, "isRadio")
+      );
       const seedTrack =
-        manualTracks[manualTracks.length - 1] ?? player.queue.current ?? player.queue.previous[0];
+        manualTracks[manualTracks.length - 1] ??
+        (player.queue.current &&
+        !isSpecialTrackFlag(player.queue.current, "isTts") &&
+        !isSpecialTrackFlag(player.queue.current, "isRadio") &&
+        !player.queue.current.info?.isStream
+          ? player.queue.current
+          : null) ??
+        player.queue.previous.find(
+          (t) => !isSpecialTrackFlag(t, "isTts") && !isSpecialTrackFlag(t, "isRadio") && !t.info?.isStream
+        );
       if (!seedTrack) return 0;
 
       if (replaceExisting) {
@@ -4631,45 +5044,339 @@ export class MusicService {
     return this.autoplayMoods.get(guildId) ?? "all";
   }
 
-  async applyFilter(guildId: string, preset: FilterPreset): Promise<FilterPreset> {
-    const player = this.getPlayer(guildId);
-    if (!player) throw new Error("No active player in this server.");
+  private getActiveFilterSet(guildId: string): Set<FilterPreset> {
+    let set = this.activeFilterSets.get(guildId);
+    if (!set) {
+      set = new Set<FilterPreset>();
+      this.activeFilterSets.set(guildId, set);
+    }
+    return set;
+  }
 
-    await player.filterManager.resetFilters();
-    this.timescales.delete(guildId);
+  private syncPrimaryActiveFilter(guildId: string): FilterPreset {
+    const set = this.activeFilterSets.get(guildId);
+    if (!set || set.size === 0) {
+      this.activeFilters.set(guildId, "none");
+      return "none";
+    }
+    const items = [...set];
+    const primary = items[items.length - 1];
+    this.activeFilters.set(guildId, primary);
+    return primary;
+  }
 
+  private normalizeFullEqBands(bands: EqualizerBandDTO[]): EqualizerBandDTO[] {
+    const merged = Array.from({ length: 15 }, (_, band) => ({ band, gain: 0 }));
+    for (const item of bands) {
+      const band = Math.round(item.band);
+      if (Number.isInteger(band) && band >= 0 && band <= 14 && Number.isFinite(item.gain)) {
+        merged[band] = {
+          band,
+          gain: Math.round(Math.max(-0.25, Math.min(1.0, item.gain)) * 1000) / 1000,
+        };
+      }
+    }
+    return merged;
+  }
+
+  private async enableFilterPreset(
+    player: Player,
+    guildId: string,
+    preset: FilterPreset,
+    activeSet: Set<FilterPreset>
+  ): Promise<void> {
+    const eqKey = EQ_PRESET_MAP[preset];
+    if (eqKey) {
+      for (const existing of [...activeSet]) {
+        if (EQ_PRESET_MAP[existing]) activeSet.delete(existing);
+      }
+      const bands = EQList[eqKey].map((b) => ({ band: b.band, gain: b.gain }));
+      await player.filterManager.setEQ(bands);
+      this.eqBandsMap.set(guildId, this.normalizeFullEqBands(bands));
+      activeSet.add(preset);
+      return;
+    }
+
+    const fm = player.filterManager;
+    const flags = fm.filters;
     switch (preset) {
       case "none":
         break;
-      case "bassboost":
-        await player.filterManager.setEQPreset("BassboostMedium");
-        break;
       case "nightcore":
-        await player.filterManager.toggleNightcore();
+        activeSet.delete("vaporwave");
+        this.timescales.delete(guildId);
+        if (!flags?.nightcore) {
+          await fm.toggleNightcore();
+        }
+        activeSet.add("nightcore");
         break;
       case "vaporwave":
-        await player.filterManager.toggleVaporwave();
+        activeSet.delete("nightcore");
+        this.timescales.delete(guildId);
+        if (!flags?.vaporwave) {
+          await fm.toggleVaporwave();
+        }
+        activeSet.add("vaporwave");
         break;
       case "8d":
-        await player.filterManager.toggleRotation(0.2);
+        if (!flags?.rotation) {
+          await fm.toggleRotation(0.2);
+        }
+        activeSet.add("8d");
         break;
       case "karaoke":
-        await player.filterManager.toggleKaraoke();
+        if (!flags?.karaoke) {
+          await fm.toggleKaraoke();
+        }
+        activeSet.add("karaoke");
         break;
       case "lowpass":
-        await player.filterManager.toggleLowPass();
+        if (!flags?.lowPass) {
+          await fm.toggleLowPass();
+        }
+        activeSet.add("lowpass");
         break;
       case "tremolo":
-        await player.filterManager.toggleTremolo();
+        if (!flags?.tremolo) {
+          await fm.toggleTremolo();
+        }
+        activeSet.add("tremolo");
         break;
       case "vibrato":
-        await player.filterManager.toggleVibrato();
+        if (!flags?.vibrato) {
+          await fm.toggleVibrato();
+        }
+        activeSet.add("vibrato");
         break;
+      case "normalize": {
+        const dspx = fm.lavalinkLavaDspxPlugin;
+        if (!dspx || typeof dspx.toggleNormalization !== "function") {
+          throw new Error("Audio normalization requires the lavadspx plugin on Lavalink.");
+        }
+        if (!flags?.lavalinkLavaDspxPlugin?.normalization) {
+          try {
+            await dspx.toggleNormalization(0.75, true);
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : String(error);
+            throw new Error(
+              /lavadspx|normalization/i.test(msg)
+                ? "Audio normalization requires the lavadspx plugin on the connected Lavalink node."
+                : msg
+            );
+          }
+        }
+        activeSet.add("normalize");
+        break;
+      }
+      case "echo": {
+        const dspx = fm.lavalinkLavaDspxPlugin;
+        if (!dspx || typeof dspx.toggleEcho !== "function") {
+          throw new Error("Echo filter requires the lavadspx plugin on Lavalink.");
+        }
+        if (!flags?.lavalinkLavaDspxPlugin?.echo) {
+          try {
+            await dspx.toggleEcho(0.4, 0.5);
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : String(error);
+            throw new Error(
+              /lavadspx|echo/i.test(msg)
+                ? "Echo filter requires the lavadspx plugin on the connected Lavalink node."
+                : msg
+            );
+          }
+        }
+        activeSet.add("echo");
+        break;
+      }
+    }
+  }
+
+  private async disableFilterPreset(
+    player: Player,
+    guildId: string,
+    preset: FilterPreset,
+    activeSet: Set<FilterPreset>
+  ): Promise<void> {
+    if (EQ_PRESET_MAP[preset]) {
+      await player.filterManager.clearEQ();
+      this.eqBandsMap.delete(guildId);
+      activeSet.delete(preset);
+      return;
     }
 
-    this.activeFilters.set(guildId, preset);
+    const fm = player.filterManager;
+    const flags = fm.filters;
+    switch (preset) {
+      case "none":
+        break;
+      case "nightcore":
+        if (flags?.nightcore) await fm.toggleNightcore();
+        activeSet.delete("nightcore");
+        break;
+      case "vaporwave":
+        if (flags?.vaporwave) await fm.toggleVaporwave();
+        activeSet.delete("vaporwave");
+        break;
+      case "8d":
+        if (flags?.rotation) await fm.toggleRotation(0.2);
+        activeSet.delete("8d");
+        break;
+      case "karaoke":
+        if (flags?.karaoke) await fm.toggleKaraoke();
+        activeSet.delete("karaoke");
+        break;
+      case "lowpass":
+        if (flags?.lowPass) await fm.toggleLowPass();
+        activeSet.delete("lowpass");
+        break;
+      case "tremolo":
+        if (flags?.tremolo) await fm.toggleTremolo();
+        activeSet.delete("tremolo");
+        break;
+      case "vibrato":
+        if (flags?.vibrato) await fm.toggleVibrato();
+        activeSet.delete("vibrato");
+        break;
+      case "normalize":
+        if (
+          flags?.lavalinkLavaDspxPlugin?.normalization &&
+          typeof fm.lavalinkLavaDspxPlugin?.toggleNormalization === "function"
+        ) {
+          await fm.lavalinkLavaDspxPlugin.toggleNormalization(0.75, true).catch(() => {});
+        }
+        activeSet.delete("normalize");
+        break;
+      case "echo":
+        if (
+          flags?.lavalinkLavaDspxPlugin?.echo &&
+          typeof fm.lavalinkLavaDspxPlugin?.toggleEcho === "function"
+        ) {
+          await fm.lavalinkLavaDspxPlugin.toggleEcho(0.4, 0.5).catch(() => {});
+        }
+        activeSet.delete("echo");
+        break;
+    }
+  }
+
+  async applyFilter(
+    guildId: string,
+    preset: FilterPreset,
+    opts?: { stack?: boolean }
+  ): Promise<FilterPreset> {
+    if (preset === "none") {
+      await this.clearFilters(guildId);
+      return "none";
+    }
+    const player = this.getPlayer(guildId);
+    if (!player) throw new Error("No active player in this server.");
+
+    const activeSet = opts?.stack ? this.getActiveFilterSet(guildId) : new Set<FilterPreset>();
+    if (!opts?.stack) {
+      await player.filterManager.resetFilters();
+      if (typeof player.filterManager.clearEQ === "function") {
+        await player.filterManager.clearEQ().catch(() => {});
+      }
+      this.timescales.delete(guildId);
+      this.eqBandsMap.delete(guildId);
+      this.audioOutputMap.set(guildId, "stereo");
+      this.activeFilterSets.set(guildId, activeSet);
+    }
+
+    await this.enableFilterPreset(player, guildId, preset, activeSet);
+    this.syncPrimaryActiveFilter(guildId);
     this.emitStateChange(guildId);
     return preset;
+  }
+
+  async toggleFilter(guildId: string, preset: FilterPreset): Promise<FilterPreset[]> {
+    if (preset === "none") {
+      await this.clearFilters(guildId);
+      return [];
+    }
+    const player = this.getPlayer(guildId);
+    if (!player) throw new Error("No active player in this server.");
+
+    const activeSet = this.getActiveFilterSet(guildId);
+    if (activeSet.has(preset)) {
+      await this.disableFilterPreset(player, guildId, preset, activeSet);
+    } else {
+      await this.enableFilterPreset(player, guildId, preset, activeSet);
+    }
+    this.syncPrimaryActiveFilter(guildId);
+    this.emitStateChange(guildId);
+    return [...activeSet];
+  }
+
+  async setEqualizerBands(
+    guildId: string,
+    bands: EqualizerBandDTO[]
+  ): Promise<EqualizerBandDTO[]> {
+    const player = this.getPlayer(guildId);
+    if (!player) throw new Error("No active player in this server.");
+
+    const sanitized: { band: number; gain: number }[] = [];
+    const seenBands = new Set<number>();
+    for (const entry of bands) {
+      const band = Math.round(entry.band);
+      if (!Number.isInteger(band) || band < 0 || band > 14 || !Number.isFinite(entry.gain)) {
+        continue;
+      }
+      if (seenBands.has(band)) continue;
+      seenBands.add(band);
+      sanitized.push({
+        band,
+        gain: Math.round(Math.max(-0.25, Math.min(1.0, entry.gain)) * 1000) / 1000,
+      });
+    }
+    if (sanitized.length === 0) {
+      throw new Error("Provide at least one valid equalizer band (0-14).");
+    }
+
+    const base = this.eqBandsMap.get(guildId) ?? this.normalizeFullEqBands([]);
+    const merged = base.map((b) => ({ band: b.band, gain: b.gain }));
+    for (const s of sanitized) {
+      merged[s.band] = { band: s.band, gain: s.gain };
+    }
+
+    await player.filterManager.setEQ(sanitized);
+    this.eqBandsMap.set(guildId, merged);
+
+    const activeSet = this.activeFilterSets.get(guildId);
+    if (activeSet) {
+      for (const existing of [...activeSet]) {
+        if (EQ_PRESET_MAP[existing]) activeSet.delete(existing);
+      }
+    }
+    this.syncPrimaryActiveFilter(guildId);
+    this.emitStateChange(guildId);
+    return merged;
+  }
+
+  async setAudioOutput(guildId: string, output: AudioOutputMode): Promise<AudioOutputMode> {
+    if (!VALID_AUDIO_OUTPUTS.has(output)) {
+      throw new Error("Audio output must be one of: stereo, mono, left, right.");
+    }
+    const player = this.getPlayer(guildId);
+    if (!player) throw new Error("No active player in this server.");
+    await player.filterManager.setAudioOutput(output);
+    this.audioOutputMap.set(guildId, output);
+    this.emitStateChange(guildId);
+    return output;
+  }
+
+  async clearFilters(guildId: string): Promise<void> {
+    const player = this.getPlayer(guildId);
+    if (!player) throw new Error("No active player in this server.");
+    await player.filterManager.resetFilters();
+    if (typeof player.filterManager.clearEQ === "function") {
+      await player.filterManager.clearEQ().catch(() => {});
+    }
+    this.timescales.delete(guildId);
+    this.activeFilterSets.delete(guildId);
+    this.eqBandsMap.delete(guildId);
+    this.audioOutputMap.set(guildId, "stereo");
+    this.activeFilters.set(guildId, "none");
+    this.emitStateChange(guildId);
   }
 
   async setTimescale(
@@ -4689,7 +5396,13 @@ export class MusicService {
     await player.filterManager.setSpeed(next.speed);
     await player.filterManager.setPitch(next.pitch);
     this.timescales.set(guildId, next);
-    this.activeFilters.set(guildId, "none");
+    // setSpeed/setPitch override nightcore & vaporwave while preserving stacked EQ/DSP filters
+    const activeSet = this.activeFilterSets.get(guildId);
+    if (activeSet) {
+      activeSet.delete("nightcore");
+      activeSet.delete("vaporwave");
+    }
+    this.syncPrimaryActiveFilter(guildId);
     this.emitStateChange(guildId);
     return next;
   }
@@ -4799,7 +5512,7 @@ export class MusicService {
   }
 
   async clearEffects(guildId: string): Promise<void> {
-    await this.applyFilter(guildId, "none");
+    await this.clearFilters(guildId);
   }
 
   private async handleAutoplay(player: Player, lastPlayedTrack: Track): Promise<void> {
@@ -4807,6 +5520,13 @@ export class MusicService {
     if (this.getRepeatMode(player.guildId) === "queue") return;
     if (this.stuckRecoveries.get(player.guildId)?.recovering) return;
     if (!lastPlayedTrack?.info?.title) return;
+    if (
+      lastPlayedTrack.info.isStream ||
+      isSpecialTrackFlag(lastPlayedTrack, "isRadio") ||
+      isSpecialTrackFlag(lastPlayedTrack, "isTts")
+    ) {
+      return;
+    }
 
     try {
       const excludedIds = new Set<string>([lastPlayedTrack.info.identifier]);
@@ -5049,6 +5769,7 @@ export class MusicService {
     if (settings.stay247) {
       this.clearInactivityTimer(guildId);
     }
+    void this.syncSponsorBlockForGuild(guildId).catch(() => {});
 
     const player = this.getPlayer(guildId);
     if (!player) return;
@@ -5167,8 +5888,40 @@ export class MusicService {
     return false;
   }
 
-  clearVoteSkip(guildId: string): void {
+  private clearAllVoteActions(guildId: string): void {
     this.voteSkips.delete(guildId);
+    this.voteActionVoters.delete(guildId);
+  }
+
+  private clearVoteAction(guildId: string, action: VoteActionType): void {
+    if (action === "skip") {
+      this.voteSkips.delete(guildId);
+    }
+    const perGuild = this.voteActionVoters.get(guildId);
+    if (perGuild) {
+      perGuild.delete(action);
+      if (perGuild.size === 0) {
+        this.voteActionVoters.delete(guildId);
+      }
+    }
+  }
+
+  private getVoteActionSet(guildId: string, action: VoteActionType): Set<string> | undefined {
+    if (action === "skip") {
+      const legacy = this.voteSkips.get(guildId);
+      const modern = this.voteActionVoters.get(guildId)?.get("skip");
+      if (legacy && modern) {
+        for (const id of legacy) modern.add(id);
+        this.voteSkips.delete(guildId);
+        return modern;
+      }
+      return modern ?? legacy;
+    }
+    return this.voteActionVoters.get(guildId)?.get(action);
+  }
+
+  clearVoteSkip(guildId: string): void {
+    this.clearVoteAction(guildId, "skip");
   }
 
   getVoteSkipState(guildId: string, listeners?: ListenerDTO[]): VoteSkipStateDTO {
@@ -5178,13 +5931,13 @@ export class MusicService {
       ? activeListeners.filter((l) => !l.deafened)
       : activeListeners;
     const eligibleIds = new Set(eligible.map((l) => l.id));
-    const currentSet = this.voteSkips.get(guildId);
+    const currentSet = this.getVoteActionSet(guildId, "skip");
     if (currentSet) {
       for (const id of [...currentSet]) {
         if (!eligibleIds.has(id)) currentSet.delete(id);
       }
       if (currentSet.size === 0) {
-        this.voteSkips.delete(guildId);
+        this.clearVoteAction(guildId, "skip");
       }
     }
     const voters = currentSet ? [...currentSet] : [];
@@ -5199,52 +5952,92 @@ export class MusicService {
     };
   }
 
-  async castVoteSkip(
+  async castVoteAction(
     guildId: string,
-    userId: string
-  ): Promise<{ skipped: boolean; voters: number; required: number; alreadyVoted: boolean }> {
+    userId: string,
+    action: VoteActionType
+  ): Promise<{ passed: boolean; voters: number; required: number; alreadyVoted: boolean }> {
     const player = this.getPlayer(guildId);
     if (!player || !player.queue.current) {
       throw new Error("Nothing is currently playing.");
     }
     const settings = this.db.getGuildSettings(guildId);
     if (!settings.voteSkipEnabled) {
-      throw new Error("Vote-skip is not enabled on this server (DJ role required).");
+      throw new Error("Vote controls are not enabled on this server (DJ role required).");
     }
     const listeners = this.getActiveListeners(guildId);
     const listener = listeners.find((l) => l.id === userId);
     if (!listener) {
-      throw new Error("You must be in the bot's voice channel to vote to skip.");
+      throw new Error("You must be in the bot's voice channel to vote.");
     }
     if (settings.ignoreDeafenedListeners && listener.deafened) {
       throw new Error(
-        "Deafened listeners cannot vote to skip while Ignore Deafened Listeners is enabled."
+        "Deafened listeners cannot vote while Ignore Deafened Listeners is enabled."
       );
     }
-    let set = this.voteSkips.get(guildId);
+
+    let perGuild = this.voteActionVoters.get(guildId);
+    if (!perGuild) {
+      perGuild = new Map<VoteActionType, Set<string>>();
+      this.voteActionVoters.set(guildId, perGuild);
+    }
+    let set = this.getVoteActionSet(guildId, action);
     if (!set) {
       set = new Set<string>();
-      this.voteSkips.set(guildId, set);
     }
+    perGuild.set(action, set);
+
+    const eligible = settings.ignoreDeafenedListeners
+      ? listeners.filter((l) => !l.deafened)
+      : listeners;
+    const eligibleIds = new Set(eligible.map((l) => l.id));
+    for (const id of [...set]) {
+      if (!eligibleIds.has(id)) set.delete(id);
+    }
+
     const alreadyVoted = set.has(userId);
     set.add(userId);
-    const state = this.getVoteSkipState(guildId, listeners);
-    if (state.voters.length >= state.required) {
-      this.voteSkips.delete(guildId);
-      await this.skip(guildId, 1);
-      return {
-        skipped: true,
-        voters: state.voters.length,
-        required: state.required,
-        alreadyVoted,
-      };
+
+    const pct = Math.max(10, Math.min(100, settings.voteSkipPercent || 50));
+    const required = Math.max(1, Math.ceil((Math.max(1, eligible.length) * pct) / 100));
+    const voters = set.size;
+
+    if (voters >= required) {
+      this.clearVoteAction(guildId, action);
+      switch (action) {
+        case "skip":
+          await this.skip(guildId, 1);
+          break;
+        case "pause":
+          await this.togglePause(guildId);
+          break;
+        case "stop":
+          await this.dismissQueue(guildId);
+          break;
+        case "loop": {
+          const cur = this.getRepeatMode(guildId);
+          const next: RepeatModeType = cur === "off" ? "queue" : cur === "queue" ? "track" : "off";
+          await this.setRepeatMode(guildId, next);
+          break;
+        }
+      }
+      return { passed: true, voters, required, alreadyVoted };
     }
+
     this.emitStateChange(guildId);
+    return { passed: false, voters, required, alreadyVoted };
+  }
+
+  async castVoteSkip(
+    guildId: string,
+    userId: string
+  ): Promise<{ skipped: boolean; voters: number; required: number; alreadyVoted: boolean }> {
+    const res = await this.castVoteAction(guildId, userId, "skip");
     return {
-      skipped: false,
-      voters: state.voters.length,
-      required: state.required,
-      alreadyVoted,
+      skipped: res.passed,
+      voters: res.voters,
+      required: res.required,
+      alreadyVoted: res.alreadyVoted,
     };
   }
 
@@ -5298,6 +6091,12 @@ export class MusicService {
         autoplay: this.isAutoplayEnabled(guildId),
         autoplayMood: this.getAutoplayMood(guildId),
         activeFilter: "none",
+        activeFilters: [],
+        eqBands: [],
+        audioOutput: "stereo",
+        currentChapter: null,
+        chapters: [],
+        sponsorBlockEnabled: Boolean(settings.sponsorBlockEnabled),
         sleepTimer: null,
         voteSkip,
         hasSavedSession: savedCount > 0,
@@ -5334,6 +6133,12 @@ export class MusicService {
       autoplay: this.isAutoplayEnabled(guildId),
       autoplayMood: this.getAutoplayMood(guildId),
       activeFilter: this.activeFilters.get(guildId) ?? "none",
+      activeFilters: [...(this.activeFilterSets.get(guildId) ?? [])],
+      eqBands: this.eqBandsMap.get(guildId) ?? [],
+      audioOutput: this.audioOutputMap.get(guildId) ?? "stereo",
+      currentChapter: this.guildCurrentChapter.get(guildId) ?? null,
+      chapters: this.guildChapters.get(guildId) ?? [],
+      sponsorBlockEnabled: Boolean(settings.sponsorBlockEnabled),
       sleepTimer: this.getSleepTimer(guildId),
       voteSkip,
       hasSavedSession: savedCount > 0,
@@ -5377,6 +6182,13 @@ export class MusicService {
     }
     this.pendingSleepPause.clear();
     this.voteSkips.clear();
+    this.voteActionVoters.clear();
+    this.activeFilterSets.clear();
+    this.eqBandsMap.clear();
+    this.audioOutputMap.clear();
+    this.guildChapters.clear();
+    this.guildCurrentChapter.clear();
+    this.sponsorBlockSynced.clear();
     this.autoPausedByEmptyVc.clear();
     this.queueLoopWrapped.clear();
     this.activePlaylistNames.clear();

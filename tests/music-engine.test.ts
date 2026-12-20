@@ -11,6 +11,7 @@ process.env.DATA_DIR = tempDir;
 
 const { CadenceDatabase } = await import("../server/db");
 const { MusicService } = await import("../server/music");
+const { MusicQuizManager } = await import("../server/quiz");
 
 function makeDto(id: string, opts?: Partial<TrackDTO>): TrackDTO {
   return {
@@ -128,10 +129,35 @@ function makeMockPlayer(guildId: string) {
   const tracks: Track[] = [];
   const previous: Track[] = [];
   const playCalls: unknown[] = [];
+  const filterState = {
+    resetCalls: 0,
+    clearEqCalls: 0,
+    eqCalls: [] as Array<Array<{ band: number; gain: number }>>,
+    audioOutputs: [] as string[],
+    speeds: [] as number[],
+    pitches: [] as number[],
+    normToggles: 0,
+    echoToggles: 0,
+  };
+  const flags = {
+    nightcore: false,
+    vaporwave: false,
+    rotation: false,
+    karaoke: false,
+    lowPass: false,
+    tremolo: false,
+    vibrato: false,
+    lavalinkLavaDspxPlugin: {
+      normalization: false,
+      echo: false,
+    },
+  };
   const state = {
     pauseCalls: 0,
     resumeCalls: 0,
     destroyCalls: 0,
+    skipCalls: 0,
+    seekCalls: [] as number[],
     repeatMode: "off" as "off" | "track" | "queue",
   };
 
@@ -201,12 +227,89 @@ function makeMockPlayer(guildId: string) {
       player.connected = false;
       player.playing = false;
     },
+    skip: async () => {
+      state.skipCalls += 1;
+      if (tracks.length > 0) {
+        player.queue.current = tracks.shift() ?? null;
+      } else {
+        player.queue.current = null;
+        player.playing = false;
+      }
+      return player;
+    },
+    seek: async (position: number) => {
+      state.seekCalls.push(position);
+      player.position = position;
+      return player;
+    },
+    filterManager: {
+      filters: flags,
+      resetFilters: async () => {
+        filterState.resetCalls += 1;
+        flags.nightcore = false;
+        flags.vaporwave = false;
+        flags.rotation = false;
+        flags.karaoke = false;
+        flags.lowPass = false;
+        flags.tremolo = false;
+        flags.vibrato = false;
+        flags.lavalinkLavaDspxPlugin.normalization = false;
+        flags.lavalinkLavaDspxPlugin.echo = false;
+      },
+      clearEQ: async () => {
+        filterState.clearEqCalls += 1;
+      },
+      setEQ: async (bands: Array<{ band: number; gain: number }>) => {
+        filterState.eqCalls.push(bands);
+      },
+      setAudioOutput: async (output: string) => {
+        filterState.audioOutputs.push(output);
+      },
+      setSpeed: async (speed: number) => {
+        filterState.speeds.push(speed);
+      },
+      setPitch: async (pitch: number) => {
+        filterState.pitches.push(pitch);
+      },
+      toggleNightcore: async () => {
+        flags.nightcore = !flags.nightcore;
+      },
+      toggleVaporwave: async () => {
+        flags.vaporwave = !flags.vaporwave;
+      },
+      toggleRotation: async () => {
+        flags.rotation = !flags.rotation;
+      },
+      toggleKaraoke: async () => {
+        flags.karaoke = !flags.karaoke;
+      },
+      toggleLowPass: async () => {
+        flags.lowPass = !flags.lowPass;
+      },
+      toggleTremolo: async () => {
+        flags.tremolo = !flags.tremolo;
+      },
+      toggleVibrato: async () => {
+        flags.vibrato = !flags.vibrato;
+      },
+      lavalinkLavaDspxPlugin: {
+        toggleNormalization: async () => {
+          filterState.normToggles += 1;
+          flags.lavalinkLavaDspxPlugin.normalization = !flags.lavalinkLavaDspxPlugin.normalization;
+        },
+        toggleEcho: async () => {
+          filterState.echoToggles += 1;
+          flags.lavalinkLavaDspxPlugin.echo = !flags.lavalinkLavaDspxPlugin.echo;
+        },
+      },
+    },
   };
 
   return {
     player: player as unknown as Player,
     playCalls,
     state,
+    filterState,
   };
 }
 
@@ -571,5 +674,315 @@ describe("MusicService engine invariants", () => {
       track: {} as never,
     });
     expect(db.getPlayHistory("u-stuck-user", 10).length).toBe(0);
+  });
+
+  test("smart queue cleanup ops modify only manual tracks and keep Autoplay tail untouched", async () => {
+    const guildId = "g-smart-queue";
+    const music = createMusic(new Map());
+    const { player } = makeMockPlayer(guildId);
+    (music.manager as unknown as { players: Map<string, Player> }).players.set(guildId, player);
+
+    const auto1 = makeLavalinkTrack("a-tail-1", { isAutoplay: true, requesterId: "absent-auto" });
+    const auto2 = makeLavalinkTrack("a-tail-2", { isAutoplay: true, requesterId: "absent-auto" });
+
+    // 1. removeDuplicates removes duplicates matching current and earlier manual tracks
+    player.queue.current = makeLavalinkTrack("dup-cur");
+    await player.queue.add([
+      makeLavalinkTrack("dup-cur"),
+      makeLavalinkTrack("m1"),
+      makeLavalinkTrack("m2"),
+      makeLavalinkTrack("m1"),
+      makeLavalinkTrack("m3"),
+      auto1,
+      auto2,
+    ]);
+    expect(await music.removeDuplicates(guildId)).toBe(2);
+    expect(player.queue.tracks.map((t) => t.info.identifier)).toEqual([
+      "m1",
+      "m2",
+      "m3",
+      "a-tail-1",
+      "a-tail-2",
+    ]);
+
+    // 2. removeByAbsentUsers drops tracks from absent users while keeping present & autoplay
+    player.queue.tracks.splice(
+      0,
+      player.queue.tracks.length,
+      makeLavalinkTrack("u-stay-1", { requesterId: "present-1" }),
+      makeLavalinkTrack("u-gone-1", { requesterId: "absent-1" }),
+      makeLavalinkTrack("u-stay-2", { requesterId: "present-2" }),
+      makeLavalinkTrack("u-gone-2", { requesterId: "absent-2" }),
+      auto1,
+      auto2
+    );
+    expect(await music.removeByAbsentUsers(guildId, new Set(["present-1", "present-2"]))).toBe(2);
+    expect(player.queue.tracks.map((t) => t.info.identifier)).toEqual([
+      "u-stay-1",
+      "u-stay-2",
+      "a-tail-1",
+      "a-tail-2",
+    ]);
+
+    // 3. removeRange removes 1-indexed inclusive manual slice without touching autoplay
+    player.queue.tracks.splice(
+      0,
+      player.queue.tracks.length,
+      makeLavalinkTrack("r1"),
+      makeLavalinkTrack("r2"),
+      makeLavalinkTrack("r3"),
+      makeLavalinkTrack("r4"),
+      auto1
+    );
+    expect(await music.removeRange(guildId, 2, 3)).toBe(2);
+    expect(player.queue.tracks.map((t) => t.info.identifier)).toEqual([
+      "r1",
+      "r4",
+      "a-tail-1",
+    ]);
+
+    // 4. reverseQueue reverses manual tracks only
+    player.queue.tracks.splice(
+      0,
+      player.queue.tracks.length,
+      makeLavalinkTrack("v1"),
+      makeLavalinkTrack("v2"),
+      makeLavalinkTrack("v3"),
+      auto1
+    );
+    expect(await music.reverseQueue(guildId)).toBe(3);
+    expect(player.queue.tracks.map((t) => t.info.identifier)).toEqual([
+      "v3",
+      "v2",
+      "v1",
+      "a-tail-1",
+    ]);
+
+    // 5. bumpTrack moves manual track to index 0 and keeps autoplay untouched
+    const bumped = await music.bumpTrack(guildId, 3);
+    expect(bumped.identifier).toBe("v1");
+    expect(player.queue.tracks.map((t) => t.info.identifier)).toEqual([
+      "v1",
+      "v3",
+      "v2",
+      "a-tail-1",
+    ]);
+    await expect(music.bumpTrack(guildId, 4)).rejects.toThrow("out of range");
+  });
+
+  test("castVoteAction handles skip, pause, stop, and loop thresholds and clears votes on pass and trackStart", async () => {
+    const guildId = "g-vote-actions";
+    db.updateGuildSettings(guildId, {
+      voteSkipEnabled: true,
+      voteSkipPercent: 60,
+      ignoreDeafenedListeners: false,
+    });
+    // 3 listeners * 60% = ceil(1.8) = 2 votes required
+    const membersMap = new Map<string, MockVcMember[]>([
+      [guildId, [makeMember("v1"), makeMember("v2"), makeMember("v3")]],
+    ]);
+    const music = createMusic(membersMap);
+    const { player, state } = makeMockPlayer(guildId);
+    (music.manager as unknown as { players: Map<string, Player> }).players.set(guildId, player);
+    player.queue.current = makeLavalinkTrack("cur");
+    await player.queue.add(makeLavalinkTrack("next-a"));
+
+    // Pause vote: 1/2 pending, 2/2 passes and toggles pause
+    const p1 = await music.castVoteAction(guildId, "v1", "pause");
+    expect(p1).toEqual({ passed: false, voters: 1, required: 2, alreadyVoted: false });
+    const pDup = await music.castVoteAction(guildId, "v1", "pause");
+    expect(pDup.alreadyVoted).toBe(true);
+    expect(pDup.passed).toBe(false);
+    const p2 = await music.castVoteAction(guildId, "v2", "pause");
+    expect(p2.passed).toBe(true);
+    expect(state.pauseCalls).toBe(1);
+    expect(player.paused).toBe(true);
+
+    // Loop vote: off -> queue on 2/2 pass
+    const l1 = await music.castVoteAction(guildId, "v1", "loop");
+    expect(l1.passed).toBe(false);
+    const l2 = await music.castVoteAction(guildId, "v3", "loop");
+    expect(l2.passed).toBe(true);
+    expect(music.getRepeatMode(guildId)).toBe("queue");
+
+    // Pending skip vote clears on trackStart
+    await music.castVoteAction(guildId, "v1", "skip");
+    expect(music.getVoteSkipState(guildId).voters).toEqual(["v1"]);
+    music.manager.emit("trackStart", player, makeLavalinkTrack("new-t"), {
+      type: "TrackStartEvent",
+      guildId,
+      track: {} as never,
+    });
+    expect(music.getVoteSkipState(guildId).voters).toEqual([]);
+
+    // Skip vote passes on 2/2
+    await music.castVoteAction(guildId, "v1", "skip");
+    const s2 = await music.castVoteAction(guildId, "v2", "skip");
+    expect(s2.passed).toBe(true);
+    expect(state.skipCalls).toBe(1);
+
+    // Stop vote passes on 2/2 and dismisses queue
+    player.queue.current = makeLavalinkTrack("stop-me");
+    await music.castVoteAction(guildId, "v1", "stop");
+    const st2 = await music.castVoteAction(guildId, "v2", "stop");
+    expect(st2.passed).toBe(true);
+    expect(player.playing).toBe(false);
+    expect(player.queue.tracks.length).toBe(0);
+  });
+
+  test("supports stackable toggleFilter/applyFilter, clamped setEqualizerBands, setAudioOutput, and clearFilters", async () => {
+    const guildId = "g-filters";
+    const music = createMusic(new Map());
+    const { player, filterState } = makeMockPlayer(guildId);
+    (music.manager as unknown as { players: Map<string, Player> }).players.set(guildId, player);
+
+    const after8d = await music.toggleFilter(guildId, "8d");
+    expect(after8d).toContain("8d");
+
+    await music.applyFilter(guildId, "echo", { stack: true });
+    const afterBass = await music.toggleFilter(guildId, "bassboost");
+    expect(afterBass).toEqual(expect.arrayContaining(["8d", "echo", "bassboost"]));
+
+    // Toggle off removes only that filter
+    const afterToggleOff = await music.toggleFilter(guildId, "8d");
+    expect(afterToggleOff).not.toContain("8d");
+    expect(afterToggleOff).toEqual(expect.arrayContaining(["echo", "bassboost"]));
+
+    // Equalizer clamping: bands outside 0..14 ignored, gains clamped to -0.25..1.0
+    const mergedEq = await music.setEqualizerBands(guildId, [
+      { band: -1, gain: 0.5 },
+      { band: 0, gain: 2.5 },
+      { band: 1, gain: -0.9 },
+      { band: 14, gain: 0.3456 },
+      { band: 15, gain: 0.5 },
+    ]);
+    expect(mergedEq.length).toBe(15);
+    expect(mergedEq[0]).toEqual({ band: 0, gain: 1 });
+    expect(mergedEq[1]).toEqual({ band: 1, gain: -0.25 });
+    expect(mergedEq[14]).toEqual({ band: 14, gain: 0.346 });
+    expect(filterState.eqCalls.at(-1)?.map((b) => b.band)).toEqual([0, 1, 14]);
+
+    // Audio output mode
+    expect(await music.setAudioOutput(guildId, "mono")).toBe("mono");
+    expect(filterState.audioOutputs).toEqual(["mono"]);
+    await expect(music.setAudioOutput(guildId, "surround" as never)).rejects.toThrow("Audio output");
+
+    // clearFilters resets activeFilters, eqBands, and audioOutput
+    await music.clearFilters(guildId);
+    expect(filterState.resetCalls).toBeGreaterThan(0);
+    expect(filterState.clearEqCalls).toBeGreaterThan(0);
+    const serialized = music.serializePlayer(player);
+    expect(serialized.activeFilters).toEqual([]);
+    expect(serialized.audioOutput).toBe("stereo");
+    expect(serialized.eqBands.every((b) => b.gain === 0)).toBe(true);
+  });
+
+  test("MusicQuizManager runs rounds, scores button (+1) and chat (+2/+1) guesses, stops, and destroys cleanly", async () => {
+    const guildId = "g-quiz";
+    const music = createMusic(new Map());
+    const { player } = makeMockPlayer(guildId);
+    (music.manager as unknown as { players: Map<string, Player> }).players.set(guildId, player);
+
+    // Stub enqueue/seek/dismissQueue so quiz runs without Lavalink
+    music.enqueue = async (_g, _v, tracks) => {
+      player.queue.current = makeLavalinkTrack(tracks[0].identifier, {
+        title: tracks[0].title,
+        author: tracks[0].author,
+        duration: tracks[0].duration,
+      });
+      return {
+        added: tracks.length,
+        skippedDuplicates: 0,
+        skippedBlocked: 0,
+        skippedTooLong: 0,
+        skippedUserLimit: 0,
+        started: true,
+        playlistName: null,
+        tracks,
+      };
+    };
+    music.seek = async () => {};
+    music.dismissQueue = async () => {};
+
+    let roundView!: { round: number; choices: Array<{ index: number; title: string }>; track: TrackDTO };
+    let endReason: string | null = null;
+    const quiz = new MusicQuizManager(music, {
+      onRoundStart: (_g, _tc, view) => {
+        roundView = view;
+      },
+      onQuizEnd: (_g, _tc, res) => {
+        endReason = res.reason;
+      },
+    });
+
+    const pool: TrackDTO[] = [
+      makeDto("q1", { title: "Midnight Drive", author: "Synthwave Kid" }),
+      makeDto("q2", { title: "Neon Rain", author: "Cyber Fox" }),
+      makeDto("q3", { title: "Solar Flare", author: "Orbit Band" }),
+      makeDto("q4", { title: "Velvet Sky", author: "Lunar Echo" }),
+    ];
+
+    try {
+      const status = await quiz.startQuiz({
+        guildId,
+        voiceChannelId: "vc-1",
+        textChannelId: "tc-1",
+        hostId: "host-1",
+        rounds: 3,
+        source: "playlist",
+        playlistTracks: pool,
+      });
+      expect(status.active).toBe(true);
+      expect(status.round).toBe(1);
+      expect(quiz.hasActiveQuiz(guildId)).toBe(true);
+
+      // Chat artist guess (+1) before title guess
+      const artistGuess = quiz.handleChatGuess(guildId, "u-chat", "Chatter", roundView.track.author);
+      expect(artistGuess).toEqual({ matched: true, via: "artist", points: 1 });
+      // Duplicate artist bonus for same user ignored
+      const dupArtist = quiz.handleChatGuess(guildId, "u-chat", "Chatter", roundView.track.author);
+      expect(dupArtist.matched).toBe(false);
+
+      // Button guess on correct choice (+1) ends round 1
+      const correctChoice = roundView.choices.find((c) => c.title === roundView.track.title)!;
+      const btnRes = quiz.submitButtonGuess(guildId, "u-btn", "Clicker", roundView.round, correctChoice.index);
+      expect(btnRes.accepted).toBe(true);
+      expect(btnRes.correct).toBe(true);
+      expect(btnRes.points).toBe(1);
+
+      // Trigger round 2 directly so we can test chat title guess (+2) without waiting 2.5s
+      const session = (quiz as unknown as { sessions: Map<string, { nextRoundTimer?: ReturnType<typeof setTimeout> }> }).sessions.get(guildId)!;
+      if (session.nextRoundTimer) clearTimeout(session.nextRoundTimer);
+      await (quiz as unknown as { startNextRound: (s: unknown) => Promise<void> }).startNextRound(session);
+
+      const titleGuess = quiz.handleChatGuess(guildId, "u-chat", "Chatter", roundView.track.title);
+      expect(titleGuess).toEqual({ matched: true, via: "title", points: 2 });
+
+      const afterScores = quiz.getStatus(guildId)!.scores;
+      expect(afterScores.find((s) => s.userId === "u-chat")?.score).toBe(3);
+      expect(afterScores.find((s) => s.userId === "u-btn")?.score).toBe(1);
+
+      // stopQuiz cleans up session
+      const stopped = quiz.stopQuiz(guildId, { stopPlayback: false });
+      expect(stopped?.reason).toBe("stopped");
+      expect(endReason).toBe("stopped");
+      expect(quiz.hasActiveQuiz(guildId)).toBe(false);
+
+      // destroy stops any active quiz without throwing
+      await quiz.startQuiz({
+        guildId: "g-quiz-2",
+        voiceChannelId: "vc-1",
+        textChannelId: "tc-1",
+        hostId: "host-1",
+        rounds: 3,
+        source: "playlist",
+        playlistTracks: pool,
+      });
+      expect(quiz.hasActiveQuiz("g-quiz-2")).toBe(true);
+      quiz.destroy();
+      expect(quiz.hasActiveQuiz("g-quiz-2")).toBe(false);
+    } finally {
+      quiz.destroy();
+    }
   });
 });

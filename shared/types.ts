@@ -69,16 +69,89 @@ export interface UserPreferencesDTO {
   monthlyWrappedDm?: boolean;
 }
 
+export type SponsorBlockSegment =
+  | "sponsor"
+  | "selfpromo"
+  | "interaction"
+  | "intro"
+  | "outro"
+  | "preview"
+  | "music_offtopic"
+  | "filler";
+
+export type AudioOutputMode = "stereo" | "mono" | "left" | "right";
+
+export interface EqualizerBandDTO {
+  band: number;
+  gain: number;
+}
+
+export interface TrackChapterDTO {
+  name: string;
+  start: number;
+  end: number;
+  duration: number;
+}
+
+export type VoteActionType = "skip" | "pause" | "stop" | "loop";
+
+export interface RadioStationDTO {
+  id: string;
+  name: string;
+  genre: string;
+  description: string;
+  streamUrl: string;
+  homepage?: string;
+}
+
+export interface WhoKnowsEntryDTO {
+  userId: string;
+  username: string;
+  avatarUrl: string | null;
+  plays: number;
+  durationMs: number;
+}
+
+export interface WhoKnowsDTO {
+  guildId: string;
+  artist: string;
+  totalPlays: number;
+  crownUserId: string | null;
+  topTrackTitle: string | null;
+  entries: WhoKnowsEntryDTO[];
+}
+
+export interface ServerLeaderboardDTO {
+  guildId: string;
+  period: WrappedPeriod;
+  totalPlays: number;
+  totalDurationMs: number;
+  topListeners: WhoKnowsEntryDTO[];
+  topArtists: { name: string; plays: number }[];
+  topTracks: { title: string; author: string; plays: number }[];
+}
+
 export type FilterPreset =
   | "none"
   | "bassboost"
+  | "bassboost_low"
+  | "bassboost_high"
+  | "better_music"
+  | "rock"
+  | "pop"
+  | "electronic"
+  | "classic"
+  | "gaming"
+  | "full_sound"
   | "nightcore"
   | "vaporwave"
   | "8d"
   | "karaoke"
   | "lowpass"
   | "tremolo"
-  | "vibrato";
+  | "vibrato"
+  | "normalize"
+  | "echo";
 
 export interface TrackContributorDTO {
   id: string;
@@ -146,6 +219,12 @@ export interface PlayerStateDTO {
   autoplay: boolean;
   autoplayMood: AutoplayMood;
   activeFilter: FilterPreset;
+  activeFilters?: FilterPreset[];
+  eqBands?: EqualizerBandDTO[];
+  audioOutput?: AudioOutputMode;
+  currentChapter?: TrackChapterDTO | null;
+  chapters?: TrackChapterDTO[];
+  sponsorBlockEnabled?: boolean;
   sleepTimer?: SleepTimerDTO | null;
   voteSkip?: VoteSkipStateDTO | null;
   hasSavedSession?: boolean;
@@ -210,6 +289,14 @@ export interface GuildSettingsDTO {
   timezone: string;
   monthlyWrappedEnabled: boolean;
   monthlyWrappedChannelId: string | null;
+  voiceChannelStatusEnabled: boolean;
+  voiceChannelStatusTemplate: string;
+  announceNowPlaying: boolean;
+  allowedTextChannelIds: string[];
+  allowedVoiceChannelIds: string[];
+  sponsorBlockEnabled: boolean;
+  sponsorBlockSegments: SponsorBlockSegment[];
+  ttsAnnouncements: boolean;
   roles?: { id: string; name: string }[];
   textChannels?: { id: string; name: string }[];
 }
@@ -337,6 +424,8 @@ export interface AppMetaDTO {
   oauthConfigured: boolean;
   redirectUri: string;
   appVersion?: string;
+  discordActivityEnabled?: boolean;
+  multiBotCount?: number;
 }
 
 export interface SetupStatusDTO {
@@ -442,6 +531,8 @@ export interface SystemInfoDTO {
   devDependencies: Record<string, string>;
   logCount: number;
   update?: UpdateStatusDTO;
+  discordActivityEnabled?: boolean;
+  multiBotCount?: number;
 }
 
 export type WsClientMessage =
@@ -475,6 +566,11 @@ export type WsClientMessage =
   | { type: "refreshAutoplay"; guildId: string }
   | { type: "restoreSession"; guildId: string }
   | { type: "setFilter"; guildId: string; preset: FilterPreset }
+  | { type: "setEq"; guildId: string; bands: EqualizerBandDTO[] }
+  | { type: "setAudioOutput"; guildId: string; output: AudioOutputMode }
+  | { type: "toggleFilter"; guildId: string; preset: FilterPreset }
+  | { type: "clearFilters"; guildId: string }
+  | { type: "playRadio"; guildId: string; stationId?: string; url?: string; name?: string }
   | {
       type: "setSleepTimer";
       guildId: string;

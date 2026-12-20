@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   AppMetaDTO,
+  AudioOutputMode,
   AutoplayMood,
   EnqueueMode,
+  EqualizerBandDTO,
   FilterPreset,
   GuildSettingsDTO,
   HistoryEntryDTO,
@@ -21,6 +23,7 @@ import type {
   WsClientMessage,
   WsServerMessage,
 } from "@shared/types";
+import { getActivityHeaders, resolveApiUrl, resolveWsUrl } from "../utils/discordActivity";
 import {
   applyThemePreferences,
   loadCachedPreferences,
@@ -134,8 +137,7 @@ export function useCadenceSocket(
 
     const connect = () => {
       if (disposed) return;
-      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      const ws = new WebSocket(resolveWsUrl("/ws"));
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -546,9 +548,9 @@ export function useCadenceSocket(
   );
 
   const persistPrefsHttp = useCallback((patch: Partial<UserPreferencesDTO>) => {
-    void fetch("/api/preferences", {
+    void fetch(resolveApiUrl("/api/preferences"), {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...getActivityHeaders() },
       body: JSON.stringify(patch),
     }).catch(() => {});
   }, []);
@@ -557,7 +559,9 @@ export function useCadenceSocket(
     if (loadingMoreHistory || !historyHasMore) return;
     setLoadingMoreHistory(true);
     try {
-      const res = await fetch(`/api/history?limit=50&offset=${history.length}`);
+      const res = await fetch(resolveApiUrl(`/api/history?limit=50&offset=${history.length}`), {
+        headers: getActivityHeaders(),
+      });
       if (!res.ok) return;
       const data = (await res.json()) as {
         entries?: HistoryEntryDTO[];
@@ -682,6 +686,16 @@ export function useCadenceSocket(
       send({ type: "duplicatePlaylistAsLocal", playlistId }),
     setFilter: (preset: FilterPreset) =>
       selectedGuildId && send({ type: "setFilter", guildId: selectedGuildId, preset }),
+    setEq: (bands: EqualizerBandDTO[]) =>
+      selectedGuildId && send({ type: "setEq", guildId: selectedGuildId, bands }),
+    setAudioOutput: (output: AudioOutputMode) =>
+      selectedGuildId && send({ type: "setAudioOutput", guildId: selectedGuildId, output }),
+    toggleFilter: (preset: FilterPreset) =>
+      selectedGuildId && send({ type: "toggleFilter", guildId: selectedGuildId, preset }),
+    clearFilters: () =>
+      selectedGuildId && send({ type: "clearFilters", guildId: selectedGuildId }),
+    playRadio: (opts: { stationId?: string; url?: string; name?: string }) =>
+      selectedGuildId && send({ type: "playRadio", guildId: selectedGuildId, ...opts }),
     setSleepTimer: (
       mode: SleepTimerMode | "off",
       minutes?: number,

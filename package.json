@@ -1,6 +1,6 @@
 {
   "name": "cadence",
-  "version": "0.3.9",
+  "version": "0.4.0",
   "description": "All-in-one Discord music bot and real-time web dashboard built with TypeScript & Bun.",
   "type": "module",
   "private": true,
@@ -17,6 +17,7 @@
     "verify": "bun run typecheck && bun test && bun run build:web"
   },
   "dependencies": {
+    "@discord/embedded-app-sdk": "^2.5.0",
     "discord.js": "^14.28.1",
     "hono": "^4.13.19",
     "lavalink-client": "^2.11.2",

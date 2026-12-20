@@ -5,7 +5,8 @@ import { createBunWebSocket } from "hono/bun";
 import { getCookie } from "hono/cookie";
 import type { WSContext } from "hono/ws";
 import type { ToastLevel, WsClientMessage, WsServerMessage } from "@shared/types";
-import { getSessionFromContext } from "./auth";
+import { findRadioStation } from "@shared/radio";
+import { getSessionFromContext, getSessionFromToken } from "./auth";
 import type { CadenceBot } from "./bot";
 import type { CadenceDatabase, SessionRecord } from "./db";
 import { fetchLyrics } from "./lyrics";
@@ -33,7 +34,9 @@ export class CadenceWsHub {
 
   handleUpgrade() {
     return async (c: Context, next: () => Promise<void>) => {
-      const session = getSessionFromContext(c, this.db);
+      const session =
+        getSessionFromContext(c, this.db) ??
+        getSessionFromToken(c.req.query("token"), this.db);
       if (!session) {
         return c.text("Unauthorized", 401);
       }
@@ -774,6 +777,89 @@ export class CadenceWsHub {
           return;
         }
 
+        case "setEq": {
+          await this.requireSameVoice(msg.guildId, user.id);
+          this.requirePrivileged(msg.guildId, user.id);
+          await this.bot.music.setEqualizerBands(msg.guildId, msg.bands);
+          return;
+        }
+
+        case "setAudioOutput": {
+          await this.requireSameVoice(msg.guildId, user.id);
+          this.requirePrivileged(msg.guildId, user.id);
+          await this.bot.music.setAudioOutput(msg.guildId, msg.output);
+          this.sendToast(ws, "info", `Audio output set to ${msg.output}`);
+          return;
+        }
+
+        case "toggleFilter": {
+          await this.requireSameVoice(msg.guildId, user.id);
+          this.requirePrivileged(msg.guildId, user.id);
+          const active = await this.bot.music.toggleFilter(msg.guildId, msg.preset);
+          this.sendToast(
+            ws,
+            "info",
+            active.length === 0
+              ? "Filters reset"
+              : active.includes(msg.preset)
+                ? `Enabled ${msg.preset} filter`
+                : `Disabled ${msg.preset} filter`
+          );
+          return;
+        }
+
+        case "clearFilters": {
+          await this.requireSameVoice(msg.guildId, user.id);
+          this.requirePrivileged(msg.guildId, user.id);
+          await this.bot.music.clearFilters(msg.guildId);
+          this.sendToast(ws, "info", "Filters reset");
+          return;
+        }
+
+        case "playRadio": {
+          const vcId = await this.requireSameVoice(msg.guildId, user.id);
+          this.requirePrivileged(msg.guildId, user.id);
+          let streamUrl: string | null = null;
+          let stationTitle = (msg.name || "").trim();
+
+          if (msg.stationId) {
+            const station = findRadioStation(msg.stationId);
+            if (!station) {
+              throw new Error("Radio station not found.");
+            }
+            streamUrl = station.streamUrl;
+            stationTitle = stationTitle || station.name;
+          } else if (msg.url) {
+            const trimmedUrl = msg.url.trim();
+            if (!/^https?:\/\/\S+$/i.test(trimmedUrl)) {
+              throw new Error("Please provide a valid http:// or https:// radio stream URL.");
+            }
+            let parsed: URL;
+            try {
+              parsed = new URL(trimmedUrl);
+            } catch {
+              throw new Error("Please provide a valid http:// or https:// radio stream URL.");
+            }
+            if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+              throw new Error("Please provide a valid http:// or https:// radio stream URL.");
+            }
+            streamUrl = parsed.toString();
+            stationTitle = stationTitle || parsed.hostname;
+          } else {
+            throw new Error("Specify a radio station or stream URL.");
+          }
+
+          const track = await this.bot.music.playRadioStream(
+            msg.guildId,
+            vcId,
+            streamUrl,
+            stationTitle,
+            requester
+          );
+          this.sendToast(ws, "success", `Playing radio "${track.title || stationTitle}"`);
+          return;
+        }
+
         case "setSleepTimer": {
           await this.requireSameVoice(msg.guildId, user.id);
           this.requirePrivileged(msg.guildId, user.id);
@@ -850,8 +936,19 @@ export class CadenceWsHub {
           if (!this.bot.isGuildAdmin(msg.guildId, user.id)) {
             throw new Error("Server settings require Admin role, Manage Server permission, or Owner access.");
           }
+          if (!msg.settings || typeof msg.settings !== "object" || Array.isArray(msg.settings)) {
+            throw new Error("Invalid settings payload.");
+          }
+          const prev = this.db.getGuildSettings(msg.guildId);
           const updated = this.db.updateGuildSettings(msg.guildId, msg.settings);
           this.bot.music.onGuildSettingsUpdated(msg.guildId);
+          const sponsorBlockChanged =
+            updated.sponsorBlockEnabled !== prev.sponsorBlockEnabled ||
+            updated.sponsorBlockSegments.length !== prev.sponsorBlockSegments.length ||
+            updated.sponsorBlockSegments.some((seg, i) => seg !== prev.sponsorBlockSegments[i]);
+          if (sponsorBlockChanged) {
+            void this.bot.music.syncSponsorBlockForGuild(msg.guildId, true).catch(() => {});
+          }
           if (msg.settings.liveLyricsInChat !== undefined) {
             this.bot.onLiveLyricsSettingChanged(msg.guildId, updated.liveLyricsInChat);
           }

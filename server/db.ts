@@ -17,12 +17,16 @@ import type {
   QueueSnapshotDTO,
   RepeatModeType,
   SearchSource,
+  ServerLeaderboardDTO,
+  SponsorBlockSegment,
   SupportedLocale,
   ThemeAccentId,
   TrackContributorDTO,
   TrackDTO,
   UserPreferencesDTO,
   UserProfileDTO,
+  WhoKnowsDTO,
+  WhoKnowsEntryDTO,
   WrappedPeriod,
   WrappedScope,
 } from "@shared/types";
@@ -60,6 +64,26 @@ const VALID_AUTOPLAY_CLICKS = new Set<AutoplayClickBehavior>([
   "queue_next",
   "queue_end",
 ]);
+
+const VALID_SPONSORBLOCK_SEGMENTS = new Set<SponsorBlockSegment>([
+  "sponsor",
+  "selfpromo",
+  "interaction",
+  "intro",
+  "outro",
+  "preview",
+  "music_offtopic",
+  "filler",
+]);
+
+const DEFAULT_SPONSORBLOCK_SEGMENTS: SponsorBlockSegment[] = [
+  "sponsor",
+  "selfpromo",
+  "interaction",
+  "music_offtopic",
+];
+
+const DEFAULT_VC_STATUS_TEMPLATE = "🎵 {title} - {artist}";
 
 const DEFAULT_USER_PREFERENCES: UserPreferencesDTO = {
   playlistSort: "recent_activity",
@@ -137,6 +161,29 @@ function normalizeBlacklistedTerms(value: unknown, fallback: string[] = []): str
     if (out.length >= 50) break;
   }
   return out;
+}
+
+function normalizeSponsorBlockSegments(
+  value: unknown,
+  fallback: SponsorBlockSegment[] = [...DEFAULT_SPONSORBLOCK_SEGMENTS]
+): SponsorBlockSegment[] {
+  if (!Array.isArray(value)) return [...fallback];
+  const out: SponsorBlockSegment[] = [];
+  const seen = new Set<SponsorBlockSegment>();
+  for (const item of value) {
+    if (typeof item !== "string") continue;
+    const seg = item.trim() as SponsorBlockSegment;
+    if (!VALID_SPONSORBLOCK_SEGMENTS.has(seg) || seen.has(seg)) continue;
+    seen.add(seg);
+    out.push(seg);
+  }
+  return out;
+}
+
+function normalizeVoiceStatusTemplate(value: unknown, fallback = DEFAULT_VC_STATUS_TEMPLATE): string {
+  if (typeof value !== "string") return fallback;
+  const trimmed = value.trim().slice(0, 200);
+  return trimmed || DEFAULT_VC_STATUS_TEMPLATE;
 }
 
 function normalizeTrackStuckTimeoutMs(value: unknown, fallback = 20000): number {
@@ -235,6 +282,14 @@ interface GuildSettingsRow {
   monthly_wrapped_enabled?: number;
   monthly_wrapped_channel_id?: string | null;
   last_wrapped_month?: string | null;
+  voice_channel_status_enabled?: number;
+  voice_channel_status_template?: string | null;
+  announce_now_playing?: number;
+  allowed_text_channel_ids_json?: string | null;
+  allowed_voice_channel_ids_json?: string | null;
+  sponsorblock_enabled?: number;
+  sponsorblock_segments_json?: string | null;
+  tts_announcements?: number;
 }
 
 interface PlaylistRow {
@@ -319,6 +374,9 @@ export class CadenceDatabase {
       accessRoleIds: [...(s.accessRoleIds ?? [])],
       adminRoleIds: [...(s.adminRoleIds ?? [])],
       blacklistedTerms: [...(s.blacklistedTerms ?? [])],
+      allowedTextChannelIds: [...(s.allowedTextChannelIds ?? [])],
+      allowedVoiceChannelIds: [...(s.allowedVoiceChannelIds ?? [])],
+      sponsorBlockSegments: [...(s.sponsorBlockSegments ?? DEFAULT_SPONSORBLOCK_SEGMENTS)],
     };
   }
 
@@ -596,6 +654,46 @@ export class CadenceDatabase {
         `ALTER TABLE guild_settings ADD COLUMN last_wrapped_month TEXT`
       );
     }
+    if (!guildCols.includes("voice_channel_status_enabled")) {
+      this.db.exec(
+        `ALTER TABLE guild_settings ADD COLUMN voice_channel_status_enabled INTEGER NOT NULL DEFAULT 1`
+      );
+    }
+    if (!guildCols.includes("voice_channel_status_template")) {
+      this.db.exec(
+        `ALTER TABLE guild_settings ADD COLUMN voice_channel_status_template TEXT NOT NULL DEFAULT '🎵 {title} - {artist}'`
+      );
+    }
+    if (!guildCols.includes("announce_now_playing")) {
+      this.db.exec(
+        `ALTER TABLE guild_settings ADD COLUMN announce_now_playing INTEGER NOT NULL DEFAULT 1`
+      );
+    }
+    if (!guildCols.includes("allowed_text_channel_ids_json")) {
+      this.db.exec(
+        `ALTER TABLE guild_settings ADD COLUMN allowed_text_channel_ids_json TEXT NOT NULL DEFAULT '[]'`
+      );
+    }
+    if (!guildCols.includes("allowed_voice_channel_ids_json")) {
+      this.db.exec(
+        `ALTER TABLE guild_settings ADD COLUMN allowed_voice_channel_ids_json TEXT NOT NULL DEFAULT '[]'`
+      );
+    }
+    if (!guildCols.includes("sponsorblock_enabled")) {
+      this.db.exec(
+        `ALTER TABLE guild_settings ADD COLUMN sponsorblock_enabled INTEGER NOT NULL DEFAULT 0`
+      );
+    }
+    if (!guildCols.includes("sponsorblock_segments_json")) {
+      this.db.exec(
+        `ALTER TABLE guild_settings ADD COLUMN sponsorblock_segments_json TEXT NOT NULL DEFAULT '["sponsor","selfpromo","interaction","music_offtopic"]'`
+      );
+    }
+    if (!guildCols.includes("tts_announcements")) {
+      this.db.exec(
+        `ALTER TABLE guild_settings ADD COLUMN tts_announcements INTEGER NOT NULL DEFAULT 0`
+      );
+    }
 
     const appConfigCols = this.db
       .query<{ name: string }, []>(`PRAGMA table_info(app_config)`)
@@ -698,7 +796,7 @@ export class CadenceDatabase {
 
     const row = this.db
       .query<GuildSettingsRow, [string]>(
-        `SELECT guild_id, prefix, default_volume, dj_role_id, access_role_ids_json, admin_role_ids_json, stay_247, autoplay, allow_duplicates, pause_on_empty, pause_on_empty_seconds, empty_vc_disconnect_minutes, ignore_deafened_listeners, default_play_next, related_play_next, max_history, live_lyrics_in_chat, live_lyrics_repost_newest, ytm_hide_music_videos, vote_skip_enabled, vote_skip_percent, max_tracks_per_user, fair_queue, max_track_duration_minutes, blacklisted_terms_json, request_channel_id, timezone, timezone_explicit, monthly_wrapped_enabled, monthly_wrapped_channel_id
+        `SELECT guild_id, prefix, default_volume, dj_role_id, access_role_ids_json, admin_role_ids_json, stay_247, autoplay, allow_duplicates, pause_on_empty, pause_on_empty_seconds, empty_vc_disconnect_minutes, ignore_deafened_listeners, default_play_next, related_play_next, max_history, live_lyrics_in_chat, live_lyrics_repost_newest, ytm_hide_music_videos, vote_skip_enabled, vote_skip_percent, max_tracks_per_user, fair_queue, max_track_duration_minutes, blacklisted_terms_json, request_channel_id, timezone, timezone_explicit, monthly_wrapped_enabled, monthly_wrapped_channel_id, voice_channel_status_enabled, voice_channel_status_template, announce_now_playing, allowed_text_channel_ids_json, allowed_voice_channel_ids_json, sponsorblock_enabled, sponsorblock_segments_json, tts_announcements
          FROM guild_settings WHERE guild_id = ?`
       )
       .get(guildId);
@@ -736,6 +834,14 @@ export class CadenceDatabase {
         timezone: sysTz,
         monthlyWrappedEnabled: false,
         monthlyWrappedChannelId: null,
+        voiceChannelStatusEnabled: true,
+        voiceChannelStatusTemplate: DEFAULT_VC_STATUS_TEMPLATE,
+        announceNowPlaying: true,
+        allowedTextChannelIds: [],
+        allowedVoiceChannelIds: [],
+        sponsorBlockEnabled: false,
+        sponsorBlockSegments: [...DEFAULT_SPONSORBLOCK_SEGMENTS],
+        ttsAnnouncements: false,
       });
     }
 
@@ -745,6 +851,18 @@ export class CadenceDatabase {
         parsedBlacklist = normalizeBlacklistedTerms(JSON.parse(row.blacklisted_terms_json), []);
       } catch {
         parsedBlacklist = [];
+      }
+    }
+
+    let parsedSponsorSegments: SponsorBlockSegment[] = [...DEFAULT_SPONSORBLOCK_SEGMENTS];
+    if (row.sponsorblock_segments_json) {
+      try {
+        parsedSponsorSegments = normalizeSponsorBlockSegments(
+          JSON.parse(row.sponsorblock_segments_json),
+          DEFAULT_SPONSORBLOCK_SEGMENTS
+        );
+      } catch {
+        parsedSponsorSegments = [...DEFAULT_SPONSORBLOCK_SEGMENTS];
       }
     }
 
@@ -787,6 +905,21 @@ export class CadenceDatabase {
             : sysTz,
       monthlyWrappedEnabled: row.monthly_wrapped_enabled === 1,
       monthlyWrappedChannelId: row.monthly_wrapped_channel_id ?? null,
+      voiceChannelStatusEnabled:
+        row.voice_channel_status_enabled === undefined
+          ? true
+          : row.voice_channel_status_enabled === 1,
+      voiceChannelStatusTemplate: normalizeVoiceStatusTemplate(
+        row.voice_channel_status_template,
+        DEFAULT_VC_STATUS_TEMPLATE
+      ),
+      announceNowPlaying:
+        row.announce_now_playing === undefined ? true : row.announce_now_playing === 1,
+      allowedTextChannelIds: this.parseRoleIdList(row.allowed_text_channel_ids_json),
+      allowedVoiceChannelIds: this.parseRoleIdList(row.allowed_voice_channel_ids_json),
+      sponsorBlockEnabled: row.sponsorblock_enabled === 1,
+      sponsorBlockSegments: parsedSponsorSegments,
+      ttsAnnouncements: row.tts_announcements === 1,
     });
   }
 
@@ -828,6 +961,14 @@ export class CadenceDatabase {
         : fallback;
     const sanitizedAccessRoles = sanitizeRoleList(patch.accessRoleIds, current.accessRoleIds ?? []);
     const sanitizedAdminRoles = sanitizeRoleList(patch.adminRoleIds, current.adminRoleIds ?? []);
+    const sanitizedAllowedTextChannels = sanitizeRoleList(
+      patch.allowedTextChannelIds,
+      current.allowedTextChannelIds ?? []
+    );
+    const sanitizedAllowedVoiceChannels = sanitizeRoleList(
+      patch.allowedVoiceChannelIds,
+      current.allowedVoiceChannelIds ?? []
+    );
     const next: GuildSettingsDTO = {
       guildId,
       prefix:
@@ -910,12 +1051,38 @@ export class CadenceDatabase {
         patch.monthlyWrappedChannelId === undefined
           ? current.monthlyWrappedChannelId
           : patch.monthlyWrappedChannelId?.trim() || null,
+      voiceChannelStatusEnabled:
+        typeof patch.voiceChannelStatusEnabled === "boolean"
+          ? patch.voiceChannelStatusEnabled
+          : current.voiceChannelStatusEnabled,
+      voiceChannelStatusTemplate: normalizeVoiceStatusTemplate(
+        patch.voiceChannelStatusTemplate,
+        current.voiceChannelStatusTemplate
+      ),
+      announceNowPlaying:
+        typeof patch.announceNowPlaying === "boolean"
+          ? patch.announceNowPlaying
+          : current.announceNowPlaying,
+      allowedTextChannelIds: sanitizedAllowedTextChannels,
+      allowedVoiceChannelIds: sanitizedAllowedVoiceChannels,
+      sponsorBlockEnabled:
+        typeof patch.sponsorBlockEnabled === "boolean"
+          ? patch.sponsorBlockEnabled
+          : current.sponsorBlockEnabled,
+      sponsorBlockSegments:
+        patch.sponsorBlockSegments !== undefined
+          ? normalizeSponsorBlockSegments(patch.sponsorBlockSegments, current.sponsorBlockSegments)
+          : current.sponsorBlockSegments,
+      ttsAnnouncements:
+        typeof patch.ttsAnnouncements === "boolean"
+          ? patch.ttsAnnouncements
+          : current.ttsAnnouncements,
     };
 
     this.db
       .query(
-        `INSERT INTO guild_settings (guild_id, prefix, default_volume, dj_role_id, access_role_ids_json, admin_role_ids_json, stay_247, autoplay, allow_duplicates, pause_on_empty, pause_on_empty_seconds, empty_vc_disconnect_minutes, ignore_deafened_listeners, default_play_next, related_play_next, max_history, live_lyrics_in_chat, live_lyrics_repost_newest, ytm_hide_music_videos, vote_skip_enabled, vote_skip_percent, max_tracks_per_user, fair_queue, max_track_duration_minutes, blacklisted_terms_json, request_channel_id, timezone, timezone_explicit, monthly_wrapped_enabled, monthly_wrapped_channel_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO guild_settings (guild_id, prefix, default_volume, dj_role_id, access_role_ids_json, admin_role_ids_json, stay_247, autoplay, allow_duplicates, pause_on_empty, pause_on_empty_seconds, empty_vc_disconnect_minutes, ignore_deafened_listeners, default_play_next, related_play_next, max_history, live_lyrics_in_chat, live_lyrics_repost_newest, ytm_hide_music_videos, vote_skip_enabled, vote_skip_percent, max_tracks_per_user, fair_queue, max_track_duration_minutes, blacklisted_terms_json, request_channel_id, timezone, timezone_explicit, monthly_wrapped_enabled, monthly_wrapped_channel_id, voice_channel_status_enabled, voice_channel_status_template, announce_now_playing, allowed_text_channel_ids_json, allowed_voice_channel_ids_json, sponsorblock_enabled, sponsorblock_segments_json, tts_announcements)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(guild_id) DO UPDATE SET
            prefix = excluded.prefix,
            default_volume = excluded.default_volume,
@@ -945,7 +1112,15 @@ export class CadenceDatabase {
            timezone = excluded.timezone,
            timezone_explicit = excluded.timezone_explicit,
            monthly_wrapped_enabled = excluded.monthly_wrapped_enabled,
-           monthly_wrapped_channel_id = excluded.monthly_wrapped_channel_id`
+           monthly_wrapped_channel_id = excluded.monthly_wrapped_channel_id,
+           voice_channel_status_enabled = excluded.voice_channel_status_enabled,
+           voice_channel_status_template = excluded.voice_channel_status_template,
+           announce_now_playing = excluded.announce_now_playing,
+           allowed_text_channel_ids_json = excluded.allowed_text_channel_ids_json,
+           allowed_voice_channel_ids_json = excluded.allowed_voice_channel_ids_json,
+           sponsorblock_enabled = excluded.sponsorblock_enabled,
+           sponsorblock_segments_json = excluded.sponsorblock_segments_json,
+           tts_announcements = excluded.tts_announcements`
       )
       .run(
         next.guildId,
@@ -977,7 +1152,15 @@ export class CadenceDatabase {
         storedTimezone,
         timezoneExplicit ? 1 : 0,
         next.monthlyWrappedEnabled ? 1 : 0,
-        next.monthlyWrappedChannelId
+        next.monthlyWrappedChannelId,
+        next.voiceChannelStatusEnabled ? 1 : 0,
+        next.voiceChannelStatusTemplate,
+        next.announceNowPlaying ? 1 : 0,
+        JSON.stringify(next.allowedTextChannelIds ?? []),
+        JSON.stringify(next.allowedVoiceChannelIds ?? []),
+        next.sponsorBlockEnabled ? 1 : 0,
+        JSON.stringify(next.sponsorBlockSegments ?? DEFAULT_SPONSORBLOCK_SEGMENTS),
+        next.ttsAnnouncements ? 1 : 0
       );
 
     return this.cacheGuildSettings(guildId, next);
@@ -2490,6 +2673,7 @@ export class CadenceDatabase {
     title?: string;
     timezone?: string;
     targetMonthKey?: string; // e.g. "2026-10" for scheduled monthly wrapped
+    limit?: number;
   }): ListeningStatsDTO {
     const tz = normalizeTimeZone(opts.timezone, "UTC");
     const now = new Date();
@@ -2654,15 +2838,16 @@ export class CadenceDatabase {
       }
     }
 
+    const topLimit = Math.max(1, Math.min(50, Math.round(opts.limit ?? 10)));
     const topTracks = [...trackMap.values()]
       .sort((a, b) => b.plays - a.plays || b.durationMs - a.durationMs)
-      .slice(0, 10);
+      .slice(0, topLimit);
     const topArtists = [...artistMap.values()]
       .sort((a, b) => b.plays - a.plays || b.durationMs - a.durationMs)
-      .slice(0, 10);
+      .slice(0, topLimit);
     const topListeners = [...listenerMap.values()]
       .sort((a, b) => b.plays - a.plays || b.durationMs - a.durationMs)
-      .slice(0, 10);
+      .slice(0, topLimit);
 
     return {
       scope: opts.scope,
@@ -2680,6 +2865,170 @@ export class CadenceDatabase {
       topTracks,
       topArtists,
       topListeners,
+    };
+  }
+
+  getWhoKnowsArtist(guildId: string, artistQuery: string, limit = 10): WhoKnowsDTO {
+    const query = artistQuery.trim();
+    const qLower = query.toLowerCase();
+    const safeLimit = Math.max(1, Math.min(50, Math.round(limit)));
+    if (!qLower) {
+      return {
+        guildId,
+        artist: "",
+        totalPlays: 0,
+        crownUserId: null,
+        topTrackTitle: null,
+        entries: [],
+      };
+    }
+
+    const rows = this.db
+      .query<HistoryRow, [string]>(
+        `SELECT id, user_id, track_json, played_at, playlist_name, guild_id, requester_name, requester_avatar
+         FROM play_history
+         WHERE guild_id = ?
+         ORDER BY played_at DESC
+         LIMIT 25000`
+      )
+      .all(guildId);
+
+    interface MatchRecord {
+      row: HistoryRow;
+      track: TrackDTO;
+      displayArtist: string;
+    }
+
+    const exactMatches: MatchRecord[] = [];
+    const partialMatches: MatchRecord[] = [];
+
+    for (const row of rows) {
+      let track: TrackDTO;
+      try {
+        track = JSON.parse(row.track_json) as TrackDTO;
+      } catch {
+        continue;
+      }
+      if (!track || !track.title) continue;
+
+      const rawAuthor = (track.author || "").trim();
+      if (!rawAuthor) continue;
+
+      const artists = splitArtists(rawAuthor);
+      const candidates = artists.length > 0 ? artists : [rawAuthor];
+      const exactArtist = candidates.find((a) => a.trim().toLowerCase() === qLower);
+      if (exactArtist) {
+        exactMatches.push({ row, track, displayArtist: exactArtist.trim() });
+        continue;
+      }
+      const partialArtist = candidates.find((a) => a.trim().toLowerCase().includes(qLower));
+      if (partialArtist) {
+        partialMatches.push({ row, track, displayArtist: partialArtist.trim() });
+      } else if (rawAuthor.toLowerCase().includes(qLower)) {
+        partialMatches.push({ row, track, displayArtist: rawAuthor });
+      }
+    }
+
+    const matched = exactMatches.length > 0 ? exactMatches : partialMatches;
+    const entryMap = new Map<string, WhoKnowsEntryDTO>();
+    const trackCounts = new Map<string, { title: string; plays: number }>();
+    const displayCounts = new Map<string, number>();
+    let totalPlays = 0;
+
+    for (const { row, track, displayArtist } of matched) {
+      const dur = track.isStream ? 0 : Math.max(0, Number(track.duration) || 0);
+      totalPlays += 1;
+      displayCounts.set(displayArtist, (displayCounts.get(displayArtist) ?? 0) + 1);
+
+      const tKey = track.identifier || track.title.toLowerCase();
+      const existingTrack = trackCounts.get(tKey);
+      if (existingTrack) {
+        existingTrack.plays += 1;
+      } else {
+        trackCounts.set(tKey, { title: track.title, plays: 1 });
+      }
+
+      const listenerId = row.user_id;
+      const listenerName =
+        row.requester_name?.trim() ||
+        track.requester?.username?.trim() ||
+        `User ${listenerId.slice(-4)}`;
+      const listenerAvatar = row.requester_avatar ?? track.requester?.avatarUrl ?? null;
+      const existing = entryMap.get(listenerId);
+      if (existing) {
+        existing.plays += 1;
+        existing.durationMs += dur;
+        if (listenerName && existing.username.startsWith("User ")) {
+          existing.username = listenerName;
+        }
+        if (!existing.avatarUrl && listenerAvatar) {
+          existing.avatarUrl = listenerAvatar;
+        }
+      } else {
+        entryMap.set(listenerId, {
+          userId: listenerId,
+          username: listenerName,
+          avatarUrl: listenerAvatar,
+          plays: 1,
+          durationMs: dur,
+        });
+      }
+    }
+
+    const entries = [...entryMap.values()]
+      .sort((a, b) => b.plays - a.plays || b.durationMs - a.durationMs)
+      .slice(0, safeLimit);
+
+    let topDisplayArtist = query;
+    let topDisplayCount = 0;
+    for (const [name, count] of displayCounts.entries()) {
+      if (count > topDisplayCount) {
+        topDisplayCount = count;
+        topDisplayArtist = name;
+      }
+    }
+
+    let topTrackTitle: string | null = null;
+    let topTrackPlays = 0;
+    for (const t of trackCounts.values()) {
+      if (t.plays > topTrackPlays) {
+        topTrackPlays = t.plays;
+        topTrackTitle = t.title;
+      }
+    }
+
+    return {
+      guildId,
+      artist: topDisplayArtist,
+      totalPlays,
+      crownUserId: entries.length > 0 ? entries[0].userId : null,
+      topTrackTitle,
+      entries,
+    };
+  }
+
+  getServerLeaderboard(
+    guildId: string,
+    period: WrappedPeriod = "all",
+    limit = 10
+  ): ServerLeaderboardDTO {
+    const safeLimit = Math.max(1, Math.min(50, Math.round(limit)));
+    const timezone = this.getGuildSettings(guildId).timezone;
+    const stats = this.getListeningStats({
+      scope: "guild",
+      period,
+      guildId,
+      timezone,
+      limit: safeLimit,
+    });
+    return {
+      guildId,
+      period,
+      totalPlays: stats.totalPlays,
+      totalDurationMs: stats.totalDurationMs,
+      topListeners: stats.topListeners,
+      topArtists: stats.topArtists.map((a) => ({ name: a.name, plays: a.plays })),
+      topTracks: stats.topTracks.map((t) => ({ title: t.title, author: t.author, plays: t.plays })),
     };
   }
 

@@ -468,4 +468,186 @@ describe("server/db (isolated SQLite)", () => {
     expect(db.getPendingMonthlyWrappedDmUsers("2026-11")).not.toContain("dm-user-1");
     expect(db.getPendingMonthlyWrappedDmUsers("2026-12")).toContain("dm-user-1");
   });
+
+  test("persists, clamps, deduplicates, and resets v0.4.0 guild_settings columns", () => {
+    const guildId = "guild-v040";
+    const defaults = db.getGuildSettings(guildId);
+    expect(defaults.voiceChannelStatusEnabled).toBe(true);
+    expect(defaults.voiceChannelStatusTemplate).toBe("🎵 {title} - {artist}");
+    expect(defaults.announceNowPlaying).toBe(true);
+    expect(defaults.allowedTextChannelIds).toEqual([]);
+    expect(defaults.allowedVoiceChannelIds).toEqual([]);
+    expect(defaults.sponsorBlockEnabled).toBe(false);
+    expect(defaults.sponsorBlockSegments).toEqual([
+      "sponsor",
+      "selfpromo",
+      "interaction",
+      "music_offtopic",
+    ]);
+    expect(defaults.ttsAnnouncements).toBe(false);
+
+    const manyIds = Array.from({ length: 30 }, (_, i) => `chan-${i}`);
+    const updated = db.updateGuildSettings(guildId, {
+      voiceChannelStatusEnabled: false,
+      voiceChannelStatusTemplate: `  ${"x".repeat(250)}  `,
+      announceNowPlaying: false,
+      allowedTextChannelIds: ["tc-1", "tc-1", "  ", ...manyIds],
+      allowedVoiceChannelIds: ["vc-2", "vc-2", ...manyIds],
+      sponsorBlockEnabled: true,
+      sponsorBlockSegments: [
+        "sponsor",
+        "sponsor",
+        "intro",
+        "invalid_segment" as never,
+        "outro",
+      ],
+      ttsAnnouncements: true,
+    });
+
+    expect(updated.voiceChannelStatusEnabled).toBe(false);
+    expect(updated.voiceChannelStatusTemplate.length).toBe(200);
+    expect(updated.announceNowPlaying).toBe(false);
+    expect(updated.allowedTextChannelIds.length).toBe(25);
+    expect(updated.allowedTextChannelIds[0]).toBe("tc-1");
+    expect(new Set(updated.allowedTextChannelIds).size).toBe(25);
+    expect(updated.allowedVoiceChannelIds.length).toBe(25);
+    expect(updated.allowedVoiceChannelIds[0]).toBe("vc-2");
+    expect(new Set(updated.allowedVoiceChannelIds).size).toBe(25);
+    expect(updated.sponsorBlockEnabled).toBe(true);
+    expect(updated.sponsorBlockSegments).toEqual(["sponsor", "intro", "outro"]);
+    expect(updated.ttsAnnouncements).toBe(true);
+
+    // Reload from SQLite after clearing cache via reset/new read
+    (db as unknown as { guildSettingsCache: Map<string, unknown> }).guildSettingsCache.clear();
+    const reloaded = db.getGuildSettings(guildId);
+    expect(reloaded.voiceChannelStatusEnabled).toBe(false);
+    expect(reloaded.voiceChannelStatusTemplate.length).toBe(200);
+    expect(reloaded.announceNowPlaying).toBe(false);
+    expect(reloaded.allowedTextChannelIds.length).toBe(25);
+    expect(reloaded.allowedVoiceChannelIds.length).toBe(25);
+    expect(reloaded.sponsorBlockEnabled).toBe(true);
+    expect(reloaded.sponsorBlockSegments).toEqual(["sponsor", "intro", "outro"]);
+    expect(reloaded.ttsAnnouncements).toBe(true);
+
+    // Blank template falls back to default
+    const blankTemplate = db.updateGuildSettings(guildId, { voiceChannelStatusTemplate: "   " });
+    expect(blankTemplate.voiceChannelStatusTemplate).toBe("🎵 {title} - {artist}");
+
+    // Reset restores all 8 columns to defaults
+    const reset = db.resetGuildSettings(guildId);
+    expect(reset.voiceChannelStatusEnabled).toBe(true);
+    expect(reset.voiceChannelStatusTemplate).toBe("🎵 {title} - {artist}");
+    expect(reset.announceNowPlaying).toBe(true);
+    expect(reset.allowedTextChannelIds).toEqual([]);
+    expect(reset.allowedVoiceChannelIds).toEqual([]);
+    expect(reset.sponsorBlockEnabled).toBe(false);
+    expect(reset.sponsorBlockSegments).toEqual([
+      "sponsor",
+      "selfpromo",
+      "interaction",
+      "music_offtopic",
+    ]);
+    expect(reset.ttsAnnouncements).toBe(false);
+  });
+
+  test("computes getWhoKnowsArtist with splitArtists collaboration matching and getServerLeaderboard periods", () => {
+    const guildId = "guild-wk-lb";
+    db.updateGuildSettings(guildId, { timezone: "UTC" });
+
+    const collabTrack = {
+      encoded: "",
+      identifier: "wk-1",
+      title: "Starlight Collab",
+      author: "Nova feat. Echo",
+      duration: 200_000,
+      uri: null,
+      artworkUrl: null,
+      sourceName: "youtube",
+      isStream: false,
+    };
+    const commaCollab = {
+      encoded: "",
+      identifier: "wk-2",
+      title: "Pulse",
+      author: "Echo, Drift",
+      duration: 180_000,
+      uri: null,
+      artworkUrl: null,
+      sourceName: "youtube",
+      isStream: false,
+    };
+    const soloOther = {
+      encoded: "",
+      identifier: "wk-3",
+      title: "Horizon",
+      author: "Soloist",
+      duration: 210_000,
+      uri: null,
+      artworkUrl: null,
+      sourceName: "youtube",
+      isStream: false,
+    };
+
+    db.recordPlayHistory("wk-alice", collabTrack, null, 0, { guildId, username: "Alice" });
+    db.recordPlayHistory("wk-alice", commaCollab, null, 0, { guildId, username: "Alice" });
+    db.recordPlayHistory("wk-alice", commaCollab, null, 0, { guildId, username: "Alice" });
+    db.recordPlayHistory("wk-alice", commaCollab, null, 0, { guildId, username: "Alice" });
+    db.recordPlayHistory("wk-bob", collabTrack, null, 0, { guildId, username: "Bob" });
+    db.recordPlayHistory("wk-carol", soloOther, null, 0, { guildId, username: "Carol" });
+
+    const whoEcho = db.getWhoKnowsArtist(guildId, "echo");
+    expect(whoEcho.artist).toBe("Echo");
+    expect(whoEcho.totalPlays).toBe(5);
+    expect(whoEcho.crownUserId).toBe("wk-alice");
+    expect(whoEcho.topTrackTitle).toBe("Pulse");
+    expect(whoEcho.entries.map((e) => [e.userId, e.plays])).toEqual([
+      ["wk-alice", 4],
+      ["wk-bob", 1],
+    ]);
+
+    const emptyWk = db.getWhoKnowsArtist(guildId, "Unknown Artist");
+    expect(emptyWk.totalPlays).toBe(0);
+    expect(emptyWk.crownUserId).toBeNull();
+    expect(emptyWk.entries).toEqual([]);
+
+    // Insert historical plays across year and older-than-year boundaries
+    const sqlite = (db as unknown as { db: { query: (sql: string) => { run: (...args: unknown[]) => void } } }).db;
+    const now = new Date();
+    const prevMonthSameYear =
+      now.getUTCMonth() > 0
+        ? Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 15)
+        : null;
+    const twoYearsAgo = Date.UTC(now.getUTCFullYear() - 2, 5, 15);
+    if (prevMonthSameYear !== null) {
+      sqlite
+        .query(
+          `INSERT INTO play_history (user_id, track_json, played_at, playlist_name, guild_id, requester_name, requester_avatar)
+           VALUES (?, ?, ?, NULL, ?, ?, NULL)`
+        )
+        .run("wk-dave", JSON.stringify(soloOther), prevMonthSameYear, guildId, "Dave");
+    }
+    sqlite
+      .query(
+        `INSERT INTO play_history (user_id, track_json, played_at, playlist_name, guild_id, requester_name, requester_avatar)
+         VALUES (?, ?, ?, NULL, ?, ?, NULL)`
+      )
+      .run("wk-eve", JSON.stringify(soloOther), twoYearsAgo, guildId, "Eve");
+
+    const monthLb = db.getServerLeaderboard(guildId, "month");
+    const yearLb = db.getServerLeaderboard(guildId, "year");
+    const allLb = db.getServerLeaderboard(guildId, "all");
+
+    expect(monthLb.period).toBe("month");
+    expect(monthLb.totalPlays).toBe(6);
+    expect(monthLb.topListeners[0].userId).toBe("wk-alice");
+    expect(monthLb.topListeners[0].plays).toBe(4);
+
+    expect(yearLb.period).toBe("year");
+    expect(yearLb.totalPlays).toBe(prevMonthSameYear !== null ? 7 : 6);
+
+    expect(allLb.period).toBe("all");
+    expect(allLb.totalPlays).toBe(prevMonthSameYear !== null ? 8 : 7);
+    expect(allLb.topListeners.some((l) => l.userId === "wk-eve")).toBe(true);
+    expect(monthLb.topListeners.some((l) => l.userId === "wk-eve")).toBe(false);
+  });
 });

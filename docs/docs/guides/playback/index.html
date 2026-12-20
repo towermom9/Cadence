@@ -90,6 +90,26 @@
           <li><strong>7 Autoplay Moods:</strong> Choose between <code>All</code>, <code>Familiar</code>, <code>Discover</code>, <code>Popular</code>, <code>Deep Cuts</code>, <code>Chill</code>, and <code>Upbeat</code>, and customize what happens when you click an Autoplay song in <strong>Settings -&gt; Playback</strong>.</li>
         </ul>
 
+        <h2 id="vc-status-and-stage">Voice Channel Status, Stage Auto-Speaker &amp; Dynamic Presence</h2>
+        <ul>
+          <li><strong>Voice Channel Status Templates:</strong> Configure under <strong>Settings -&gt; Server</strong> or <code>/settings vcstatus enabled:true [template]</code>. Cadence updates the connected voice channel status (for example <code>🎵 {title} - {artist}</code>, max 200 chars, supporting <code>{title}</code>, <code>{artist}</code>, and <code>{duration}</code>) automatically using the <code>SetVoiceChannelStatus</code> invite permission, with built-in throttling and graceful fallback when Discord rate-limits or denies permission.</li>
+          <li><strong>Stage Channel Auto-Speaker:</strong> When joining a Discord Stage channel, Cadence automatically attempts to unsuppress itself to speak (falling back to <em>Request to Speak</em> if needed) and updates the Stage topic cleanly.</li>
+          <li><strong>Dynamic Bot Presence:</strong> Automatically reflects the active track in Discord bot presence (throttled to avoid gateway spam).</li>
+          <li><strong>Silent Announce Toggle:</strong> Set <code>announce:false</code> on <code>/settings vcstatus</code> (or toggle <strong>Announce Now Playing</strong> in <strong>Settings -&gt; Server</strong>) to keep chat quiet without auto-posting the Music Controller embed on every track start.</li>
+          <li><strong>Controller <code>+ Add</code> Quick-Add Modal:</strong> The Discord Music Controller Row 2 features <code>Leave</code>, <code>❤️</code>, <code>Queue</code> (paginated 10 tracks/page), <code>+ Add</code> (opens a quick-add modal to queue a song or URL without typing a slash command), and <code>Web</code>.</li>
+        </ul>
+
+        <h2 id="smart-queue-cleanup">Smart Queue Cleanup &amp; Vote Actions</h2>
+        <p>All cleanup commands operate strictly on the manual upcoming queue and leave the Autoplay suggestion tail untouched:</p>
+        <ul>
+          <li><code>/removedupes</code> - Remove duplicate tracks from the upcoming manual queue.</li>
+          <li><code>/leavecleanup</code> - Remove queued tracks requested by members who have left the voice channel.</li>
+          <li><code>/removerange &lt;start&gt; &lt;end&gt;</code> - Remove a contiguous 1-based range of tracks from the queue.</li>
+          <li><code>/reverse</code> - Reverse the order of upcoming manual tracks.</li>
+          <li><code>/bump &lt;position&gt;</code> - Move any queued track straight to the front to play next.</li>
+          <li><strong>Vote Actions (Skip, Pause, Stop, Loop):</strong> When <strong>Vote-Skip</strong> (<code>/settings voteskip</code>) is enabled, non-DJ listeners attempting <code>/skip</code>, <code>/pause</code>, <code>/stop</code>, <code>/loop</code>, or the controller's <code>Pause</code> button automatically cast a majority vote for that action instead of being hard-blocked. Votes clear cleanly on action execution and on track start.</li>
+        </ul>
+
         <h2 id="discovery-and-artist-profiles">Artist Profiles, Session Restore &amp; Fair Queue</h2>
         <ul>
           <li><strong>Artist Profile Browsing:</strong> Click any artist name across Search, Queue, History, or Now Playing to open their dedicated artist page featuring <strong>Popular</strong> and <strong>Recent</strong> releases plus clickable related artist chips backed by YouTube Music <code>browseId</code> lookups.</li>

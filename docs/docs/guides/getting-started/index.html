@@ -113,18 +113,50 @@ docker compose up -d</code></pre>
 
         <div class="callout tip">
           <div class="callout-title">Guided Setup Wizard</div>
-          You do not need to edit any <code>.env</code> file manually. Open <code>http://localhost:8000</code> (or <code>http://localhost:8686</code> in the VPS Compose template) to walk through the 4-step First-Launch Setup Wizard: system readiness checks (SQLite, Lavalink, runtime version), live Discord Bot Token / Gateway intent / Bot Owner validation with post-interaction form checks, theme &amp; default search provider selection (plus optional Spotify, Deezer, and Apple Music keys), and final launch with a ready-made invite link.
+          You do not need to edit any <code>.env</code> file manually. Open <code>http://localhost:8000</code> (or <code>http://localhost:8686</code> in the VPS Compose template) to walk through the 4-step First-Launch Setup Wizard shown below.
         </div>
 
+        <h2 id="wizard-walkthrough">First-Step Setup Walkthrough</h2>
+        <p>Follow these visual steps on your first launch to verify services, connect your Discord application, and pick your default search platform:</p>
+
+        <h3 id="wizard-step-1">Step 1: Welcome &amp; 3-Card System Check</h3>
+        <p>Cadence checks SQLite storage, Lavalink audio connectivity (showing exact host and port such as <code>Offline (localhost:2333)</code> cleanly without truncation until Lavalink is reachable), and runtime version (<code>v0.4.0</code>). On public servers you can protect this wizard with an optional <code>SETUP_TOKEN</code>.</p>
         <figure class="doc-figure">
           <img
-            src="../../../assets/images/onboarding-wizard-preview.png"
-            alt="Cadence 4-step First-Launch Setup Wizard showing System Check cards for SQLite Storage, Lavalink Audio Engine, and Cadence Runtime along with ready-out-of-the-box capability badges"
+            src="../../../assets/images/setup-step-1.png"
+            alt="Cadence v0.4.0 Setup Wizard Step 1 Welcome and 3-card System Check displaying SQLite Storage, Lavalink status Offline (localhost:2333), and Runtime version"
             loading="lazy"
             decoding="async"
           />
-          <figcaption>First-Launch Setup Wizard (Step 1) - System Check, runtime readiness, and zero-config onboarding</figcaption>
+          <figcaption>Step 1 - Welcome &amp; 3-Card System Check (SQLite Storage, Lavalink Engine, and Cadence v0.4.0 Runtime)</figcaption>
         </figure>
+
+        <h3 id="wizard-step-2">Step 2: Discord App, Token Check &amp; Redirect URL</h3>
+        <p>Paste your Discord Bot Token, Client ID, and Client Secret. Cadence verifies the token and Gateway Intents (Server Members and Message Content) live, detects the Bot Owner ID automatically, validates fields after interaction, and gives you a one-click copy button for your exact OAuth2 Redirect URL.</p>
+        <figure class="doc-figure">
+          <img
+            src="../../../assets/images/setup-step-2.png"
+            alt="Cadence Setup Wizard Step 2 Discord App configuration showing token verification, Bot Owner detection, placeholder IDs, and copied Redirect URL"
+            loading="lazy"
+            decoding="async"
+          />
+          <figcaption>Step 2 - Discord App Verification, Auto-Detected Owner ID, and One-Click OAuth2 Redirect URL Copy</figcaption>
+        </figure>
+
+        <h3 id="wizard-step-3">Step 3: Search Platforms, Theme &amp; Optional Provider Keys</h3>
+        <p>Choose your bot command prefix, default search platform (YouTube Music, YouTube, Spotify, Deezer, or SoundCloud), and interface accent color. Expand the optional provider snippet to copy a ready-to-use <code>.env</code> block for Spotify, Deezer, Apple Music, Flowery TTS, Discord Activity, or Multi-Bot worker tokens.</p>
+        <figure class="doc-figure">
+          <img
+            src="../../../assets/images/setup-step-3.png"
+            alt="Cadence Setup Wizard Step 3 Search Platforms and theme customization with expanded copyable .env snippet and Copy Snippet button"
+            loading="lazy"
+            decoding="async"
+          />
+          <figcaption>Step 3 - Search Platforms, Accent Theme, and Expandable Optional <code>.env</code> Snippet with Copy Button</figcaption>
+        </figure>
+
+        <h3 id="wizard-step-4">Step 4: Launch &amp; Invite</h3>
+        <p>Save your configuration to bring the bot online immediately, sync all 53 global slash commands, and generate an invite link that includes <code>SetVoiceChannelStatus</code> permissions so Voice Channel Status updates work right away.</p>
 
         <h2 id="next-steps">Next Steps</h2>
         <ol>

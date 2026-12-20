@@ -1913,6 +1913,18 @@ export function createManagerServer(
         }
       }
 
+      if (method === "POST" && path === "/api/manager/open-data") {
+        try {
+          await manager.openFolder("data");
+          return jsonResponse({ ok: true });
+        } catch (err) {
+          return jsonResponse(
+            { error: err instanceof Error ? err.message : String(err) },
+            500
+          );
+        }
+      }
+
       if (method === "POST" && path === "/api/manager/open-web") {
         const cfg = manager.getConfig();
         const url = cfg.dashboardUrl || `http://localhost:${cfg.cadencePort}`;

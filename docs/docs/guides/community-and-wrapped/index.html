@@ -79,7 +79,7 @@
         <h2 id="community-playlists">Shared Server Community Playlists</h2>
         <p>Community Playlists live per-server inside <code>guild_playlists</code> so members can build shared soundtracks together across both Discord and the Web Dashboard:</p>
         <ul>
-          <li><strong>Create &amp; Collaborate:</strong> Use <code>/community create</code>, <code>/community add</code>, <code>/community savequeue</code>, <code>/community view</code>, and <code>/community play [shuffle]</code> in Discord, or manage them in the <strong>Community</strong> tab on the web dashboard. Every added song records contributor attribution (<code>Added by &lt;username&gt;</code>).</li>
+          <li><strong>Create &amp; Collaborate:</strong> Use <code>/community create</code>, <code>/community add</code>, <code>/community savequeue</code>, <code>/community view</code>, <code>/community play [shuffle]</code>, <code>/community remove</code>, <code>/community rename</code>, and <code>/community delete</code> in Discord (with live name autocomplete), or manage them in the <strong>Community</strong> tab on the web dashboard. Every added song records contributor attribution (<code>Added by &lt;username&gt;</code>).</li>
           <li><strong>Make Community:</strong> Publish any local personal playlist directly to the active server's Community tab in one click.</li>
           <li><strong>Make Local Copy:</strong> Clone any synced online playlist (YouTube / Spotify) into an editable personal local copy, or save a community playlist for offline/personal editing.</li>
         </ul>
@@ -106,6 +106,14 @@
           <li><strong>Vote-Skip (<code>/settings voteskip</code>):</strong> Let non-DJ listeners vote to skip using a configurable percentage threshold (<code>10% - 100%</code>) of active VC listeners (respecting <code>ignoreDeafenedListeners</code>).</li>
           <li><strong>Sleep Timer (<code>/sleeptimer</code>):</strong> Schedule automatic <code>pause</code> or <code>disconnect</code> after <code>1 - 480</code> minutes or at the end of the current track.</li>
           <li><strong>Session Restore (<code>/restore</code>):</strong> Reconnect and restore the server's saved queue snapshot (previous, current, upcoming tracks, repeat mode, and volume) after restarts or disconnects.</li>
+        </ul>
+
+        <h2 id="community-games-and-radio">Music Quiz, Live Radio, /whoknows &amp; Leaderboard</h2>
+        <ul>
+          <li><strong>VC Guess-the-Song Quiz (<code>/quiz start|stop|status</code>):</strong> Launch an interactive <code>3 - 15</code> round music guessing game in your voice channel. Choose from Server History, genre packs (Pop Hits, Rock Anthems, Electronic / EDM, Anime Openings, Hip-Hop, K-Pop, 2000s Throwbacks, 2010s Hits), or a Personal Playlist. Listeners earn points with both multiple-choice buttons (<code>+1</code>) and live chat guesses (<code>+2</code> for track title, <code>+1</code> for artist), tracked on a live scoreboard embed.</li>
+          <li><strong>Curated Live Radio (<code>/radio &lt;station&gt;</code>):</strong> Stream 10 built-in commercial-free SomaFM stations with autocomplete (<em>Groove Salad</em>, <em>Drone Zone</em>, <em>DEF CON Radio</em>, <em>Lush</em>, <em>Space Station Soma</em>, <em>Indie Pop Rocks!</em>, <em>Secret Agent</em>, <em>Deep Space One</em>, <em>Beat Blender</em>, and <em>Sonic Universe</em>) or any direct <code>http://</code>/<code>https://</code> audio stream URL. Also exposed via <code>GET /api/radio/stations</code> and WebSocket <code>playRadio</code>. Radio streams bypass track guardrails and stay out of play history, snapshots, and Autoplay.</li>
+          <li><strong>Artist Crowns (<code>/whoknows [artist]</code>):</strong> See who listens to an artist the most in your server (defaults to the current track's artist), using multi-artist collaboration matching and awarding the crown badge to the top listener along with the guild's top track.</li>
+          <li><strong>Server Listening Leaderboard (<code>/leaderboard [period]</code>):</strong> Rank your server's top listeners across <code>This Month</code>, <code>This Year</code>, or <code>All Time</code> (also served at <code>GET /api/stats/leaderboard?period=month|year|all</code>).</li>
         </ul>
 
         <h2 id="wrapped">Personal &amp; Server Wrapped PNG Cards</h2>

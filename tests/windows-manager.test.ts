@@ -314,6 +314,9 @@ describe("PortableManager persistence and HTTP endpoints", () => {
     expect(html).toContain("in-deezer-arl");
     expect(html).toContain("sw-apple-enabled");
     expect(html).toContain("in-apple-token");
+    expect(html).toContain("in-additional-bot-tokens");
+    expect(html).toContain("sw-discord-activity");
+    expect(html).toContain("sw-flowery-tts");
     expect(html).not.toContain("\u2014");
     expect(html).not.toContain("cdn.");
   });
@@ -455,6 +458,8 @@ describe("PortableManager persistence and HTTP endpoints", () => {
       ytVersion: "yt-snap-123",
       lavasrcVersion: "d169a9f",
       lavalyricsVersion: "1.1.0",
+      sponsorblockVersion: "3.0.1",
+      lavadspxVersion: "0.0.5",
     });
 
     expect(transformed).toContain("address: 127.0.0.1");
@@ -464,6 +469,16 @@ describe("PortableManager persistence and HTTP endpoints", () => {
     expect(transformed).toContain("youtube-plugin:${YT_PLUGIN_VERSION:yt-snap-123}");
     expect(transformed).toContain("lavasrc-plugin:${LAVASRC_PLUGIN_VERSION:d169a9f}");
     expect(transformed).toContain("lavalyrics-plugin:${LAVALYRICS_PLUGIN_VERSION:1.1.0}");
+    expect(transformed).toContain("sponsorblock-plugin:${SPONSORBLOCK_PLUGIN_VERSION:3.0.1}");
+    expect(transformed).toContain("lavadspx-plugin:${LAVADSPX_PLUGIN_VERSION:0.0.5}");
+    expect(transformed).toContain("repository: https://jitpack.io");
+  });
+
+  test("POST /api/manager/open-data route exists and is wired in windows/manager.ts", () => {
+    const repoRoot = resolve(import.meta.dir, "..");
+    const mgrSrc = readFileSync(join(repoRoot, "windows", "manager.ts"), "utf8");
+    expect(mgrSrc).toContain('path === "/api/manager/open-data"');
+    expect(mgrSrc).toContain('manager.openFolder("data")');
   });
 
   test("GET /api/manager/logs returns redacted log entries", async () => {
@@ -477,14 +492,19 @@ describe("PortableManager persistence and HTTP endpoints", () => {
 
   test("Tauri v2 desktop project config, Cargo.toml, and RGBA icons are valid and synced", () => {
     const repoRoot = resolve(import.meta.dir, "..");
+    const pkg = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as {
+      version: string;
+    };
     const tauriConf = JSON.parse(
       readFileSync(join(repoRoot, "desktop", "src-tauri", "tauri.conf.json"), "utf8")
-    ) as { productName: string; app?: { windows?: Array<{ title?: string }> } };
+    ) as { productName: string; version: string; app?: { windows?: Array<{ title?: string }> } };
     expect(tauriConf.productName).toBe("Cadence");
+    expect(tauriConf.version).toBe(pkg.version);
     expect(tauriConf.app?.windows?.[0]?.title).toBe("Cadence Manager");
 
     const cargoToml = readFileSync(join(repoRoot, "desktop", "src-tauri", "Cargo.toml"), "utf8");
     expect(cargoToml).toContain('name = "Cadence"');
+    expect(cargoToml).toContain(`version = "${pkg.version}"`);
     expect(cargoToml).toContain("tray-icon");
     expect(cargoToml).toContain("tauri-plugin-single-instance");
 

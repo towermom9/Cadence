@@ -27,6 +27,21 @@ function parseBoolean(raw: string | undefined, fallback: boolean): boolean {
   return fallback;
 }
 
+function parseTokenList(raw: string | undefined, primaryToken: string): string[] {
+  if (!raw) return [];
+  const seen = new Set<string>();
+  const primary = primaryToken.trim();
+  if (primary) seen.add(primary);
+  const out: string[] = [];
+  for (const part of raw.split(",")) {
+    const token = part.trim();
+    if (!isConfiguredValue(token) || seen.has(token)) continue;
+    seen.add(token);
+    out.push(token);
+  }
+  return out;
+}
+
 function resolveSessionSecret(dataDir: string): string {
   const envSecret = process.env.SESSION_SECRET?.trim();
   if (envSecret && envSecret !== "change-me" && envSecret !== "change-me-to-a-random-string") {
@@ -98,6 +113,9 @@ export interface RuntimeConfig {
   botPrefix: string;
   defaultSearchSource: SearchSource;
   trackStuckTimeoutMs: number;
+  discordActivityEnabled: boolean;
+  floweryTtsEnabled: boolean;
+  additionalBotTokens: string[];
   audioPrecache: {
     enabled: boolean;
     maxMb: number;
@@ -147,6 +165,10 @@ function buildConfigState(stored: StoredAppConfig | null): Omit<RuntimeConfig, "
       ? Math.max(5000, Math.min(60000, Math.round(rawStuckTimeout)))
       : Math.max(5000, Math.min(60000, envStuckTimeout));
 
+  const discordActivityEnabled = parseBoolean(process.env.DISCORD_ACTIVITY_ENABLED, false);
+  const floweryTtsEnabled = parseBoolean(process.env.FLOWERY_TTS_ENABLED, false);
+  const additionalBotTokens = parseTokenList(process.env.ADDITIONAL_BOT_TOKENS, discordToken);
+
   const hasBotToken = isConfiguredValue(discordToken);
   const hasOAuthConfig =
     isConfiguredValue(discordClientId) && isConfiguredValue(discordClientSecret);
@@ -167,6 +189,9 @@ function buildConfigState(stored: StoredAppConfig | null): Omit<RuntimeConfig, "
     botPrefix,
     defaultSearchSource,
     trackStuckTimeoutMs,
+    discordActivityEnabled,
+    floweryTtsEnabled,
+    additionalBotTokens,
     isSecureCookie: dashboardUrl.startsWith("https://"),
   };
 }

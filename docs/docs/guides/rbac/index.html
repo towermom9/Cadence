@@ -97,21 +97,28 @@
               <tr>
                 <td><strong>Tier 2 &middot; DJ</strong></td>
                 <td>Members with DJ Role, or alone in VC with bot</td>
-                <td>Skip, back, seek, volume, loop, shuffle, autoplay, DSP filters, queue reordering/clearing, stop/disconnect</td>
+                <td>Pause, resume, back, skip, seek, volume, loop, shuffle, autoplay, DSP/EQ/audio output, queue cleanup &amp; reordering, stop/disconnect (non-DJs fall back to majority vote on pause/skip/stop/loop when Vote-Skip is enabled)</td>
               </tr>
               <tr>
                 <td><strong>Tier 3 &middot; Admin</strong></td>
                 <td>Custom Admin Roles or Discord Manage Server / Admin</td>
-                <td>Live auto-saving <strong>Settings -&gt; Server</strong> tab and <code>/settings</code> commands</td>
+                <td>Live auto-saving <strong>Settings -&gt; Server</strong> tab, <code>/settings</code> subcommands, and interactive Components v2 <code>/settings panel</code></td>
               </tr>
               <tr>
                 <td><strong>Tier 4 &middot; Owner</strong></td>
                 <td>Server Owner or Bot Owner</td>
-                <td><strong>Settings -&gt; System</strong> tab: domain management, runtime &amp; Lavalink diagnostics, redacted debug logs</td>
+                <td><strong>Settings -&gt; System</strong> tab: domain management, runtime &amp; Lavalink diagnostics, Discord Activity/Multi-Bot counts, redacted debug logs</td>
               </tr>
             </tbody>
           </table>
         </div>
+
+        <h2 id="components-v2-panel">Components v2 Settings Panel &amp; Channel Restrictions</h2>
+        <ul>
+          <li><strong>Interactive <code>/settings panel</code>:</strong> Tier 3 Admins can run <code>/settings panel</code> in Discord to open a native Discord <strong>Components v2</strong> control panel featuring <code>RoleSelectMenu</code> pickers (DJ, Access, Admin roles), <code>ChannelSelectMenu</code> pickers (Allowed Text Channels, Allowed Voice Channels, Request Channel), and 10 live toggle buttons (zero cluttered embeds or legacy command memorization).</li>
+          <li><strong>Allowed Text &amp; Voice Channels:</strong> Restrict bot usage to specific channels using <code>/settings channels</code>, <code>/settings panel</code>, or <strong>Settings -&gt; Server</strong> (<code>allowedTextChannelIds</code> and <code>allowedVoiceChannelIds</code>, up to 25 IDs each). Non-Admin users running commands in disallowed text channels receive an ephemeral notice, and connections to disallowed voice channels are blocked.</li>
+          <li><strong>Strict DJ RBAC on Playback Controls:</strong> <code>/pause</code>, <code>/resume</code>, <code>/back</code>, prefix equivalents, and controller <code>Pause</code>/<code>Back</code> buttons now enforce Tier 2 DJ permissions (or majority vote fallback on pause/skip/stop/loop when Vote-Skip is on).</li>
+        </ul>
 
         <h2 id="owner-only-invites">Bot Owner-Only Server Invites (Invite Protection)</h2>
         <p>Keep private or self-hosted Cadence instances locked exclusively to servers approved by the Bot Owner:</p>
@@ -135,8 +142,15 @@
           <li>Copy the updated OAuth2 Redirect URI (<code>&lt;domain&gt;/api/auth/callback</code>) and register it under <strong>Discord Developer Portal -&gt; OAuth2 -&gt; General -&gt; Redirects</strong>.</li>
         </ol>
 
-        <h2 id="security">Security Policy &amp; Hardening</h2>
-        <p>For full details on Cadence's defense-in-depth controls (HMAC-SHA256 signed cookies, OAuth2 CSRF protection, timing-safe <code>SETUP_TOKEN</code> lock, signed internal audio pre-cache endpoints, non-SVG artwork proxy allowlist, HTTP security headers, log redaction, and loopback-only desktop manager), our self-hosting hardening checklist, and how to report a vulnerability privately, see <a class="inline-link" href="https://github.com/towermom9/Cadence/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">SECURITY.md</a>.</p>
+        <h2 id="security">Security Policy, CSP, Rate Limiting &amp; Activity Auth</h2>
+        <p>Cadence layers multiple built-in security controls across HTTP, WebSocket, and Discord surfaces:</p>
+        <ul>
+          <li><strong>Content-Security-Policy (CSP):</strong> Emits strict <code>Content-Security-Policy</code> headers with <code>frame-ancestors 'none'</code> and <code>X-Frame-Options: DENY</code> by default. When <code>DISCORD_ACTIVITY_ENABLED=true</code>, <code>frame-ancestors</code> relaxes strictly to <code>'self' https://discord.com https://*.discordsays.com</code> (and omits <code>X-Frame-Options</code>) so Discord can embed the Activity iframe securely.</li>
+          <li><strong>Sliding-Window Rate Limiting:</strong> Bounded in-memory rate limiter returning HTTP <code>429</code> with <code>Retry-After</code> headers: <code>60/min</code> on <code>/api/setup/*</code>, <code>60/min</code> on <code>/api/auth/*</code>, and <code>180/min</code> on <code>/api/artwork</code> per client IP (using <code>cf-connecting-ip</code> or the first <code>x-forwarded-for</code> entry).</li>
+          <li><strong>Discord Activity &amp; WebSocket Token Auth:</strong> Supports <code>Authorization: Bearer &lt;token&gt;</code> on REST routes (falling back to the signed HttpOnly session cookie) and <code>?token=&lt;token&gt;</code> on <code>/ws</code> upgrades for Discord Embedded App contexts where third-party iframe cookies are unavailable.</li>
+          <li><strong>Cross-Guild IDOR Protection &amp; Multi-Bot Isolation:</strong> Stats endpoints such as <code>/api/stats/whoknows</code> and <code>/api/stats/leaderboard</code> enforce guild membership checks (<code>403</code>) and strict parameter validation (<code>400</code>). Worker bots spawned via <code>ADDITIONAL_BOT_TOKENS</code> share the hardened API/database layer while skipping duplicate slash registration and Wrapped scheduling.</li>
+        </ul>
+        <p>For full details on HMAC-SHA256 signed cookies, OAuth2 CSRF protection, timing-safe <code>SETUP_TOKEN</code> lock, signed internal audio pre-cache endpoints, non-SVG artwork proxy allowlist, log redaction, loopback-only desktop manager, and private vulnerability reporting, see <a class="inline-link" href="https://github.com/towermom9/Cadence/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">SECURITY.md</a>.</p>
 
         <div class="pager">
           <a class="pager-link prev" href="../community-and-wrapped/">

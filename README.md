@@ -38,20 +38,54 @@ A free and open-source Discord music bot and real-time web dashboard inspired by
 
 ---
 
+## Screenshots & Live Previews
+
+<p align="center">
+  <img src="./docs/assets/images/dashboard-overview.png" alt="Cadence web dashboard playing Instant Crush with live Up Next timeline queue, album artwork, Chorus 1:00 chapter badge, FX (2) audio effects, and Autoplay" width="100%" />
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/assets/images/dashboard-home.png" alt="Cadence Home view showing Listen Again 5x2 grid with album covers and 2x2 playlist collages" width="100%" /><br />
+      <strong>Home &amp; Discovery</strong> - Listen Again grid &amp; 2x2 playlist collages
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/assets/images/dashboard-lyrics.png" alt="Cadence Now Playing view displaying live synced LRCLIB lyrics scrolling with playback" width="100%" /><br />
+      <strong>Live Synced Lyrics</strong> - Click-to-seek LRCLIB &amp; LavaLyrics
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/assets/images/portable-manager-preview.png" alt="Cadence Manager v0.4.0 native desktop application showing server controls, Lavalink status, and live console" width="100%" /><br />
+      <strong>Cadence Manager v0.4.0</strong> - Native Tauri v2 desktop app &amp; tray
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/assets/images/onboarding-wizard-preview.png" alt="Cadence v0.4.0 First-Launch Setup Wizard Step 1 System Check showing SQLite, Lavalink, and runtime status cards" width="100%" /><br />
+      <strong>First-Launch Setup Wizard</strong> - Zero-config 4-step onboarding
+    </td>
+  </tr>
+</table>
+
+---
+
 ## Features
 
 ### Cadence's core highlights:
 - `Unified Single-Process Architecture` running the Discord bot (`discord.js`), HTTP/OAuth2 + WebSocket server (`Hono` on `Bun`), React 19 web dashboard, and `bun:sqlite` storage in one lightweight container - no MongoDB or IPC bridge required.
-- `Pre-Bundled Self-Contained Lavalink Image` that automatically resolves and bundles the latest `youtube-plugin` (beta/snapshot), `LavaSrc`, and `LavaLyrics` JARs from `maven.lavalink.dev` for ~7-second cold starts and zero host config file mounts.
-- `YouTube Music Inspired Web Dashboard` with real-time 60fps progress interpolation, instant logarithmic volume curve (`x^1.6`), live Up Next / Lyrics / Related tabs, right-click context menus, and mobile PWA bottom-bar navigation.
-- `True Timeline Queue with Full Drag & Drop` supporting past history, the active track, and upcoming queue items - drag the currently playing song anywhere in the timeline without interrupting playback, keep manual queue tracks strictly separated from Autoplay suggestions, and enjoy near-instant transitions via background **next-track pre-resolution** and **signed in-memory audio pre-caching**.
+- `Pre-Bundled Self-Contained Lavalink Image` that automatically resolves and bundles the latest `youtube-plugin` (beta/snapshot), `LavaSrc`, `LavaLyrics`, `SponsorBlock`, and `LavaDSPX` JARs from `maven.lavalink.dev` and `jitpack.io` for fast cold starts and zero host config file mounts.
+- `YouTube Music Inspired Web Dashboard` with real-time 60fps progress interpolation, instant logarithmic volume curve (`x^1.6`), live Up Next / Lyrics / Related tabs, YouTube Chapter badges, stackable Audio Effects popover (`FX`), right-click context menus, and mobile PWA bottom-bar navigation.
+- `SponsorBlock Auto-Skip, Chapters, 15-Band EQ & LavaDSPX` with automatic non-music segment skipping (8 configurable categories), interactive chapter pills, 20 stackable filter presets (10 `EQList` presets + DSP + `normalize` / `echo`), custom 15-band equalizer, `Stereo`/`Mono`/`Left`/`Right` audio output routing, and optional Flowery TTS (`/tts`).
+- `True Timeline Queue with Full Drag & Drop` supporting past history, the active track, and upcoming queue items - drag the currently playing song anywhere in the timeline without interrupting playback, keep manual queue tracks strictly separated from Autoplay suggestions, clean up queues fast (`/removedupes`, `/leavecleanup`, `/removerange`, `/reverse`, `/bump`), and enjoy near-instant transitions via background **next-track pre-resolution** and **signed in-memory audio pre-caching**.
 - `Smart Autoplay with 7 Moods` (`All`, `Familiar`, `Discover`, `Popular`, `Deep Cuts`, `Chill`, `Upbeat`) powered by listener history, liked tracks, and YouTube Music radio mixes, with customizable click behavior (`Play now`, `Play next`, or `Add to end`).
-- `Synced ELRC & LRC Lyrics` via LavaLyrics and LRCLIB with word-tag stripping, click-any-line-to-seek, and smooth auto-scroll that automatically pauses when you scroll manually.
+- `Synced ELRC & LRC Lyrics` via LavaLyrics and LRCLIB (with Spotify & Deezer lyrics sources enabled) featuring word-tag stripping, click-any-line-to-seek, and smooth auto-scroll that automatically pauses when you scroll manually.
+- `Community Games, Radio & Discovery Stats` with `/quiz` (voice channel Guess-the-Song game), `/radio` (10 curated SomaFM live streams or custom stream URLs), `/whoknows` (artist crowns), and `/leaderboard` (`month`, `year`, `all`).
 - `Dynamic Theme Accents, Custom Colors & AMOLED Mode` with 9 preset accents, custom hex color swatches with live WCAG contrast validation, true `#000000` AMOLED surfaces, and artwork Ambience glow.
-- `Accessibility, Internationalization & Localization` designed around Material 3 adaptive clarity and W3C Web Accessibility Initiative / WCAG 2.2 principles (High Contrast, Reduce Motion, `90%-130%` Text Scale, Enhanced Keyboard Focus Rings, `>= 44px` Touch Targets, Skip Link, Screen Reader Track Announcements, typeable sliders, mobile touch queue drag, and multi-language support across English, Spanish, Japanese, Indonesian, German, and French). See [LOCALIZATION.md](LOCALIZATION.md).
-- `4-Tier Discord Role-Based Access Control` cascading cleanly from **Tier 1 (User)** -> **Tier 2 (DJ)** -> **Tier 3 (Admin / Server Settings)** -> **Tier 4 (Server Owner & Bot Owner / System Diagnostics)** using your logged-in Discord identity with automatic OAuth2 token refresh, mutual server cache fallback, and optional **Bot Owner-Only Server Invites** (`ownerOnlyInvites`).
+- `Accessibility, Internationalization & Localization` designed around Material 3 adaptive clarity and W3C Web Accessibility Initiative / WCAG 2.2 principles (High Contrast, Reduce Motion, `90%-130%` Text Scale, Enhanced Keyboard Focus Rings, `>= 44px` Touch Targets, Skip Link, Screen Reader Track Announcements, typeable sliders, mobile touch queue drag, and localized web UI + Discord slash commands across English, Spanish, Japanese, Indonesian, German, and French). See [LOCALIZATION.md](LOCALIZATION.md).
+- `4-Tier Discord Role-Based Access, CSP & Rate Limiting` cascading cleanly from **Tier 1 (User)** -> **Tier 2 (DJ)** -> **Tier 3 (Admin / Server Settings)** -> **Tier 4 (Server Owner & Bot Owner / System Diagnostics)** with DJ/vote-action RBAC on playback controls, `allowedTextChannelIds`/`allowedVoiceChannelIds` restrictions, `Content-Security-Policy` headers, sliding-window API rate limiting, Bearer/WS token auth for Discord Activity, and optional **Bot Owner-Only Server Invites** (`ownerOnlyInvites`).
+- `Discord Activity & Multi-Bot Worker Pooling` with lazy `@discord/embedded-app-sdk` support (`DISCORD_ACTIVITY_ENABLED=true`) to launch Cadence directly inside Discord voice channels, plus optional comma-separated `ADDITIONAL_BOT_TOKENS` worker bots sharing audio and SQLite state.
 - `Guided 4-Step Web Onboarding Wizard` that validates your Discord Bot Token and Gateway Intents live, generates your OAuth2 Redirect URI, and launches the bot without touching config files.
-- `Vocard-Style Discord VC Chat Controller` that automatically posts interactive Now Playing controls (`Back`, `Pause/Resume`, `Skip`, `Leave`, `❤️`, `Queue`, `Web`) into your voice channel's text chat - even when playback is started from the web dashboard.
+- `Vocard-Style Discord VC Chat Controller & Components v2` that posts interactive Now Playing controls (`Back`, `Pause/Resume`, `Skip`, `Leave`, `❤️`, `Queue`, `+ Add` quick-add modal, `Web`), updates Voice Channel Status templates, auto-requests/promotes speakers in Stage Channels, updates throttled bot presence, and renders an interactive Components v2 `/settings panel` with Role & Channel select menus.
 
 <details>
   <summary><strong>Web Dashboard &amp; Library Features</strong></summary>
@@ -77,22 +111,31 @@ A free and open-source Discord music bot and real-time web dashboard inspired by
 </details>
 
 <details>
-  <summary><strong>Discord Slash &amp; Prefix Commands (42 Commands)</strong></summary>
+  <summary><strong>Discord Slash &amp; Prefix Commands (53 Commands)</strong></summary>
 
 - **Playback & Search**:
   - `/play <query> [source]` - Queue a song or playlist with live autocomplete from recent history & YouTube suggestions.
   - `/playnext <query> [source]` - Queue a track or playlist right after the current song (or set as default via `/settings playnext`).
   - `/playnow <query> [source]` - Insert track at the front of the queue and play immediately.
   - `/search <query> [source]` - Search and pick from an interactive dropdown menu.
-  - `/connect`, `/pause`, `/resume`, `/skip [amount]` (with optional Vote-Skip for non-DJs), `/skipto <position>`, `/back`, `/replay`, `/seek <seconds>`, `/forward [seconds]`, `/rewind [seconds]`, `/stop`, `/restore` (restore the last saved queue session after a restart)
-- **Audio, Queue & History**:
-  - `/volume <0-100>`, `/loop <off|track|queue>`, `/autoplay`, `/sleeptimer [minutes|end_of_track|off] [action]`, `/filter <preset>` (9 DSP presets: `bassboost`, `nightcore`, `vaporwave`, `8d`, `karaoke`, `lowpass`, `tremolo`, `vibrato`, `none`), `/speed <0.5-2.0>`, `/pitch <0.5-2.0>`, `/cleareffect`
-  - `/queue`, `/related`, `/history`, `/nowplaying`, `/grab`, `/shuffle`, `/move <from> <to>`, `/swap <first> <second>`, `/remove <position>`, `/clear`, `/lyrics`
-- **Playlists, Wrapped, Settings & Utility**:
-  - `/playlist <list|view|create|add|savequeue|remove|rename|play|delete>` - Manage and play your personal playlists from Discord.
-  - `/community <list|view|create|add|savequeue|play>` - Collaborate on shared per-server **Community Playlists** with contributor attribution (`Added by <username>`).
+  - `/radio <station>` - Play one of 10 curated SomaFM live streams (autocomplete) or a direct stream URL.
+  - `/tts <text> [voice]` - Speak a short message aloud in your voice channel via Flowery TTS (when `FLOWERY_TTS_ENABLED=true`).
+  - `/connect`, `/pause`, `/resume`, `/skip [amount]` (with vote-skip/pause/stop/loop fallback for non-DJs), `/skipto <position>`, `/back`, `/replay`, `/seek <seconds>`, `/forward [seconds]`, `/rewind [seconds]`, `/stop`, `/restore` (restore the last saved queue session after a restart)
+- **Audio, Queue & Cleanup**:
+  - `/volume <0-100>`, `/loop <off|track|queue>`, `/autoplay`, `/sleeptimer [minutes|end_of_track|off] [action]`
+  - `/filter <preset> [stack]` - Apply or stack 20 presets (`none`, `bassboost`, `bassboost_low`, `bassboost_high`, `better_music`, `rock`, `pop`, `electronic`, `classic`, `gaming`, `full_sound`, `nightcore`, `vaporwave`, `8d`, `karaoke`, `lowpass`, `tremolo`, `vibrato`, `normalize`, `echo`).
+  - `/eq [preset] [band] [gain] [output]` - Adjust 10 `EQList` presets, custom 15-band gains (`0-14`, `-0.25` to `1.0`), or output routing (`stereo`, `mono`, `left`, `right`).
+  - `/speed <0.5-2.0>`, `/pitch <0.5-2.0>`, `/cleareffect`
+  - `/queue` (paginated), `/related`, `/history` (paginated), `/nowplaying`, `/grab`, `/shuffle`, `/move <from> <to>`, `/swap <first> <second>`, `/remove <position>`, `/clear`, `/lyrics`
+  - `/removedupes`, `/leavecleanup`, `/removerange <start> <end>`, `/reverse`, `/bump <position>` - Smart queue cleanup & management tools (manual queue only; Autoplay tail stays untouched).
+- **Playlists, Games, Stats, Settings & Utility**:
+  - `/playlist <list|view|create|add|savequeue|remove|rename|play|import|sync|delete>` - Manage, import from URL, sync, and play your personal playlists from Discord.
+  - `/community <list|view|create|add|savequeue|play|remove|rename|delete>` - Full management for shared per-server **Community Playlists** with contributor attribution (`Added by <username>`).
+  - `/quiz <start|stop|status>` - Run a voice channel Guess-the-Song music quiz (`3-15` rounds, button & chat guessing, live scoreboard).
+  - `/whoknows [artist]` - See who listens to an artist most in your server, complete with the crown holder badge.
+  - `/leaderboard [period]` - View the server listening leaderboard (`This Month`, `This Year`, `All Time`).
   - `/wrapped [scope] [period] [dm]` - Generate Personal or Server Wrapped listening stats and a PNG summary card (sent via DM or in-channel, plus optional scheduled monthly delivery).
-  - `/settings <view|volume|247|autoplay|dj|duplicates|prefix|emptyvc|playnext|related|maxhistory|lyrics|ytmvideos|guard|requestchannel|voteskip|queue|timezone|wrapped|reset>` - Configure server settings including live synced chat lyrics (with keep-as-newest-message mode), YouTube Music official video hiding, max track duration & song blacklist guardrails, dedicated `#music-requests` channel mode, Vote-Skip threshold, Fair Queue round-robin, per-user track limits, and monthly Wrapped channel (Tier 3 Admin / Owner).
+  - `/settings <view|panel|volume|247|autoplay|dj|roles|channels|duplicates|prefix|emptyvc|vcstatus|playnext|related|maxhistory|lyrics|ytmvideos|guard|sponsorblock|requestchannel|voteskip|queue|timezone|wrapped|reset>` - All 25 server configuration subcommands, including the interactive Components v2 `/settings panel` (Tier 3 Admin / Owner).
   - `/dashboard`, `/ping`, `/help`
   - Plus customizable prefix commands (`?play`, `?playnext`, `?connect`, `?skip`, `?skipto`, `?back`, `?replay`, `?forward`, `?rewind`, `?pause`, `?resume`, `?stop`, `?restore`, `?volume`, `?loop`, `?shuffle`, `?move`, `?swap`, `?clear`, `?autoplay`, `?sleeptimer`/`?sleep`, `?cleareffect`, `?queue`, `?related`, `?history`, `?grab`, `?np`) and optional **Dedicated Request Channel** mode (type any song title or URL without a prefix).
 
@@ -142,6 +185,9 @@ services:
       - INTERNAL_CALLBACK_URL=${INTERNAL_CALLBACK_URL:-http://cadence:8000}
       - AUDIO_PRECACHE_ENABLED=${AUDIO_PRECACHE_ENABLED:-true}
       - AUDIO_PRECACHE_MAX_MB=${AUDIO_PRECACHE_MAX_MB:-64}
+      - FLOWERY_TTS_ENABLED=${FLOWERY_TTS_ENABLED:-false}
+      - DISCORD_ACTIVITY_ENABLED=${DISCORD_ACTIVITY_ENABLED:-false}
+      - ADDITIONAL_BOT_TOKENS=${ADDITIONAL_BOT_TOKENS:-}
     ports:
       - "${CADENCE_PORT:-8686}:8000"
     volumes:
@@ -166,11 +212,14 @@ services:
       - TRACK_STUCK_THRESHOLD_MS=${TRACK_STUCK_THRESHOLD_MS:-20000}
       - SPOTIFY_CLIENT_ID=${SPOTIFY_CLIENT_ID:-}
       - SPOTIFY_CLIENT_SECRET=${SPOTIFY_CLIENT_SECRET:-}
+      - SPOTIFY_PREFER_PARTNER_API=${SPOTIFY_PREFER_PARTNER_API:-true}
+      - SPOTIFY_SP_DC=${SPOTIFY_SP_DC:-}
       - DEEZER_ENABLED=${DEEZER_ENABLED:-false}
       - DEEZER_ARL=${DEEZER_ARL:-}
       - DEEZER_MASTER_KEY=${DEEZER_MASTER_KEY:-}
       - APPLE_MUSIC_ENABLED=${APPLE_MUSIC_ENABLED:-false}
       - APPLE_MUSIC_TOKEN=${APPLE_MUSIC_TOKEN:-}
+      - FLOWERY_TTS_ENABLED=${FLOWERY_TTS_ENABLED:-false}
       - YT_OAUTH_ENABLED=${YT_OAUTH_ENABLED:-false}
       - YT_OAUTH_REFRESH_TOKEN=${YT_OAUTH_REFRESH_TOKEN:-}
       - YT_CIPHER_URL=http://yt-cipher:8001
@@ -218,17 +267,17 @@ docker compose up -d --build
 
 Then open **[http://localhost:8686](http://localhost:8686)** (or your configured `DASHBOARD_URL`) to complete the 4-step **Web Onboarding Wizard**.
 
-### Option 3: Native Desktop App (.zip) - Windows, macOS & Linux Desktop
-Run **Cadence Manager** as a native **Tauri v2** desktop application (standalone window + native system tray + close-to-tray) with zero manual setup. *(For headless Linux servers/VPS without a desktop GUI, use Option 1 or Option 2 Docker Compose above.)*
+### Option 3: Native Desktop App (`v0.4.0` .zip) - Windows, macOS & Linux Desktop
+Run **Cadence Manager** as a native **Tauri v2** desktop application (instant branded splash screen + standalone window + native system tray + close-to-tray) with zero manual setup. *(For headless Linux servers/VPS without a desktop GUI, use Option 1 or Option 2 Docker Compose above.)*
 
 1. Download and extract the archive for your platform from [GitHub Releases](https://github.com/towermom9/Cadence/releases) (automatically published with `CHANGELOG.md` notes and `SHA256SUMS.txt`), or build locally with `bun run scripts/build-portable.ts --target=<target>`:
    - **Windows (`x86-64` / `arm64`)**: `Cadence_windows_x86-64-v<version>.zip`, `Cadence_windows_arm64-v<version>.zip` - double-click **`Cadence.exe`** (native WebView2 window + System Tray icon).
    - **macOS (`x86-64` / `arm64`)**: `Cadence_mac_x86-64-v<version>.zip`, `Cadence_mac_arm64-v<version>.zip` - open **`Cadence.app`** (or **`Cadence.command`**).
    - **Linux Desktop (`x86-64` / `arm64`)**: `Cadence_linux_x86-64-v<version>.zip`, `Cadence_linux_arm64-v<version>.zip` - run **`./cadence`** (or **`./start-cadence.sh`**; requires `libwebkit2gtk-4.1-0`).
    - *Note: 32-bit `x86` systems are unsupported because Bun and modern Lavalink v4 (Java 17+) require 64-bit (`x86-64` or `arm64`) runtimes.*
-2. The native **Cadence Manager** window opens directly (backed locally at `http://127.0.0.1:8787`), and closing the window minimizes to your System Tray.
+2. The native **Cadence Manager** window opens immediately with a branded `v0.4.0` splash glow (backed locally at `http://127.0.0.1:8787`), and closing the window minimizes to your System Tray with quick actions including **Open Data Folder** and **Check for Updates**.
 3. If Java 17+ is not installed, click **Install Portable Java 21** inside Cadence Manager to download an isolated Temurin 21 JRE into `./jre/`.
-4. Toggle **Start at Login** (per-user HKCU Run on Windows, LaunchAgent on macOS, XDG autostart on Linux), monitor live redacted logs, back up `data/cadence.sqlite`, and click **Open Cadence Web App** for the music dashboard (`http://localhost:8000`).
+4. Configure **Discord Activity**, **Flowery TTS**, and **Additional Bot Tokens** directly in Manager settings, toggle **Start at Login** (per-user HKCU Run on Windows, LaunchAgent on macOS, XDG autostart on Linux), monitor live redacted logs, back up `data/cadence.sqlite`, and click **Open Cadence Web App** for the music dashboard (`http://localhost:8000`). Bundled Lavalink plugins include `sponsorblock-plugin` and `lavadspx-plugin` alongside YouTube, LavaSrc, and LavaLyrics.
 
 <details>
   <summary><strong>Discord Developer Portal Setup Checklist</strong></summary>
@@ -261,6 +310,9 @@ Copy [.env.example](./.env.example) to `.env` if you want to pre-configure crede
 | `DISCORD_CLIENT_ID` | *(empty)* | Discord OAuth2 Application Client ID |
 | `DISCORD_CLIENT_SECRET` | *(empty)* | Discord OAuth2 Application Client Secret |
 | `OWNER_USER_ID` | *(empty)* | Optional Discord User ID override for Bot Owner tier |
+| `ADDITIONAL_BOT_TOKENS` | *(empty)* | Optional comma-separated extra Discord bot tokens for multi-bot worker pooling |
+| `DISCORD_ACTIVITY_ENABLED` | `false` | Enable Discord Embedded App / Activity mode (`/.proxy` auth & relaxed `frame-ancestors` CSP) |
+| `FLOWERY_TTS_ENABLED` | `false` | Enable Flowery TTS Lavalink audio source for `/tts` and idle voice announcements |
 | `TRACK_STUCK_THRESHOLD_MS` | `20000` | Stuck-track recovery threshold in ms (`5000-60000`, shared with Lavalink) |
 | `AUDIO_PRECACHE_ENABLED` | `true` | Enable signed in-memory next-track audio pre-caching for near-instant song transitions |
 | `AUDIO_PRECACHE_MAX_MB` | `64` | Maximum memory budget in MB (`16-512`) for pre-cached upcoming audio tracks |

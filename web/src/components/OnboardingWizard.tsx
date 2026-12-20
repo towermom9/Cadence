@@ -35,7 +35,7 @@ import {
   loadCachedPreferences,
   saveCachedPreferences,
 } from "../utils/theme";
-import { CadenceBanner, CadenceIcon } from "./CadenceBrand";
+import { CadenceBanner } from "./CadenceBrand";
 
 interface Props {
   onComplete: () => Promise<void>;
@@ -290,14 +290,11 @@ export function OnboardingWizard({ onComplete }: Props) {
       <div className="relative w-full max-w-2xl rounded-2xl border border-white/10 bg-[#121212]/95 p-4 shadow-2xl backdrop-blur-xl sm:p-8">
         {/* Header & Step Progress */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/8 pb-5">
-          <div className="flex items-center gap-3">
-            <CadenceIcon className="h-9 w-9 shrink-0" />
-            <div>
-              <CadenceBanner className="h-6" />
-              <p className="mt-1 text-xs text-zinc-400">
-                Guided first-time setup - no manual config editing required
-              </p>
-            </div>
+          <div>
+            <CadenceBanner className="h-7" />
+            <p className="mt-1 text-xs text-zinc-400">
+              Guided first-time setup - no manual config editing required
+            </p>
           </div>
 
           <nav aria-label="Setup steps" className="flex flex-wrap items-center gap-1.5">
@@ -379,17 +376,17 @@ export function OnboardingWizard({ onComplete }: Props) {
               </div>
 
               <div className="grid gap-2.5 sm:grid-cols-3">
-                <div className="flex items-center gap-2.5 rounded-xl border border-white/8 bg-white/[0.03] px-3.5 py-2.5">
-                  <Database className="h-4 w-4 shrink-0 text-emerald-400" />
+                <div className="flex items-start gap-2.5 rounded-xl border border-white/8 bg-white/[0.03] px-3.5 py-2.5">
+                  <Database className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
                   <div className="min-w-0">
                     <p className="text-xs font-medium text-white">SQLite Storage</p>
                     <p className="text-[11px] text-emerald-400">Ready (built-in)</p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2.5 rounded-xl border border-white/8 bg-white/[0.03] px-3.5 py-2.5">
+                <div className="flex items-start gap-2.5 rounded-xl border border-white/8 bg-white/[0.03] px-3.5 py-2.5">
                   <Radio
-                    className={`h-4 w-4 shrink-0 ${
+                    className={`mt-0.5 h-4 w-4 shrink-0 ${
                       setupStatus?.lavalinkReachable
                         ? "text-emerald-400"
                         : "text-amber-400"
@@ -398,7 +395,7 @@ export function OnboardingWizard({ onComplete }: Props) {
                   <div className="min-w-0">
                     <p className="text-xs font-medium text-white">Lavalink Audio Engine</p>
                     <p
-                      className={`truncate text-[11px] ${
+                      className={`break-words text-[11px] ${
                         setupStatus?.lavalinkReachable
                           ? "text-emerald-400"
                           : "text-amber-300"
@@ -408,16 +405,16 @@ export function OnboardingWizard({ onComplete }: Props) {
                         ? "Checking..."
                         : setupStatus?.lavalinkReachable
                           ? `Connected${setupStatus.lavalinkVersion ? ` (v${setupStatus.lavalinkVersion})` : ""}`
-                          : `Not detected at ${setupStatus?.lavalinkHost ?? "localhost"}:${setupStatus?.lavalinkPort ?? 2333}`}
+                          : `Offline (${setupStatus?.lavalinkHost ?? "localhost"}:${setupStatus?.lavalinkPort ?? 2333})`}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2.5 rounded-xl border border-white/8 bg-white/[0.03] px-3.5 py-2.5">
-                  <Server className="h-4 w-4 shrink-0 text-emerald-400" />
+                <div className="flex items-start gap-2.5 rounded-xl border border-white/8 bg-white/[0.03] px-3.5 py-2.5">
+                  <Server className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
                   <div className="min-w-0">
                     <p className="text-xs font-medium text-white">Cadence Runtime</p>
-                    <p className="truncate text-[11px] text-emerald-400">
+                    <p className="break-words text-[11px] text-emerald-400">
                       v{__CADENCE_VERSION__} (self-contained)
                     </p>
                   </div>

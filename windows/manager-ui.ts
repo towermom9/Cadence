@@ -1,5 +1,5 @@
 export function renderManagerHtml(opts?: { version?: string }): string {
-  const version = (opts?.version || "0.3.1").replace(/[<>&"']/g, "");
+  const version = (opts?.version || "0.4.0").replace(/[<>&"']/g, "");
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -412,6 +412,18 @@ export function renderManagerHtml(opts?: { version?: string }): string {
             <label for="in-yt-refresh">YouTube OAuth Refresh Token</label>
             <input id="in-yt-refresh" type="password" placeholder="Optional refresh token" autocomplete="off" />
           </div>
+          <div class="input-group" style="grid-column: span 2;">
+            <label for="in-additional-bot-tokens">Additional Bot Tokens</label>
+            <input id="in-additional-bot-tokens" type="password" placeholder="Optional comma-separated extra bot tokens" autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="field-row">
+          <div>
+            <div class="field-label">Discord Activity Enabled</div>
+            <div class="field-desc">Enable Discord Embedded App / Activity mode support.</div>
+          </div>
+          <button id="sw-discord-activity" class="switch" type="button" role="switch" aria-checked="false" aria-label="Discord Activity enabled"><span></span></button>
         </div>
 
         <div class="field-row">
@@ -423,7 +435,7 @@ export function renderManagerHtml(opts?: { version?: string }): string {
         </div>
 
         <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:10px;">
-          <div style="font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;">Music Providers (Spotify, Deezer, Apple Music)</div>
+          <div style="font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;">Music Providers (Spotify, Deezer, Apple Music, Flowery TTS)</div>
           <div class="grid-2">
             <div class="input-group">
               <label for="in-spotify-id">Spotify Client ID</label>
@@ -472,6 +484,13 @@ export function renderManagerHtml(opts?: { version?: string }): string {
           <div class="input-group">
             <label for="in-apple-token">Apple Music Token</label>
             <input id="in-apple-token" type="password" placeholder="Optional Media API token" autocomplete="off" />
+          </div>
+          <div class="field-row">
+            <div>
+              <div class="field-label">Flowery TTS Enabled</div>
+              <div class="field-desc">Enable Flowery text-to-speech audio source in Lavalink (requires restart).</div>
+            </div>
+            <button id="sw-flowery-tts" class="switch" type="button" role="switch" aria-checked="false" aria-label="Flowery TTS enabled"><span></span></button>
           </div>
         </div>
 
@@ -686,6 +705,8 @@ export function renderManagerHtml(opts?: { version?: string }): string {
         $("in-owner-id").value = e.OWNER_USER_ID || "";
         $("in-ll-pass").value = e.LAVALINK_PASSWORD || "";
         $("in-yt-refresh").value = e.YT_OAUTH_REFRESH_TOKEN || "";
+        $("in-additional-bot-tokens").value = e.ADDITIONAL_BOT_TOKENS || "";
+        setSwitch($("sw-discord-activity"), String(e.DISCORD_ACTIVITY_ENABLED || "").toLowerCase() === "true");
         setSwitch($("sw-yt-oauth"), String(e.YT_OAUTH_ENABLED || "").toLowerCase() === "true");
         $("in-spotify-id").value = e.SPOTIFY_CLIENT_ID || "";
         $("in-spotify-secret").value = e.SPOTIFY_CLIENT_SECRET || "";
@@ -696,6 +717,7 @@ export function renderManagerHtml(opts?: { version?: string }): string {
         $("in-deezer-arl").value = e.DEEZER_ARL || "";
         setSwitch($("sw-apple-enabled"), String(e.APPLE_MUSIC_ENABLED || "").toLowerCase() === "true");
         $("in-apple-token").value = e.APPLE_MUSIC_TOKEN || "";
+        setSwitch($("sw-flowery-tts"), String(e.FLOWERY_TTS_ENABLED || "").toLowerCase() === "true");
         state.configLoaded = true;
       } catch {}
     }
@@ -768,6 +790,8 @@ export function renderManagerHtml(opts?: { version?: string }): string {
           DISCORD_CLIENT_SECRET: $("in-client-secret").value.trim(),
           OWNER_USER_ID: $("in-owner-id").value.trim(),
           LAVALINK_PASSWORD: $("in-ll-pass").value.trim() || "youshallnotpass",
+          ADDITIONAL_BOT_TOKENS: $("in-additional-bot-tokens").value.trim(),
+          DISCORD_ACTIVITY_ENABLED: getSwitch($("sw-discord-activity")) ? "true" : "false",
           YT_OAUTH_ENABLED: getSwitch($("sw-yt-oauth")) ? "true" : "false",
           YT_OAUTH_REFRESH_TOKEN: $("in-yt-refresh").value.trim(),
           SPOTIFY_CLIENT_ID: $("in-spotify-id").value.trim(),
@@ -778,7 +802,8 @@ export function renderManagerHtml(opts?: { version?: string }): string {
           DEEZER_MASTER_KEY: $("in-deezer-key").value.trim(),
           DEEZER_ARL: $("in-deezer-arl").value.trim(),
           APPLE_MUSIC_ENABLED: getSwitch($("sw-apple-enabled")) ? "true" : "false",
-          APPLE_MUSIC_TOKEN: $("in-apple-token").value.trim()
+          APPLE_MUSIC_TOKEN: $("in-apple-token").value.trim(),
+          FLOWERY_TTS_ENABLED: getSwitch($("sw-flowery-tts")) ? "true" : "false"
         }
       };
       try {

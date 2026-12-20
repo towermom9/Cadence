@@ -5,6 +5,7 @@ installDebugLogger();
 import { CadenceBot } from "./bot";
 import { applyStoredConfig, config } from "./config";
 import { CadenceDatabase } from "./db";
+import { MultiBotCoordinator, type WorkerBotLike } from "./multiBot";
 import { createWebApp } from "./web";
 import { CadenceWsHub } from "./ws";
 
@@ -67,6 +68,32 @@ async function main() {
     console.error("[Bot] Failed to log in to Discord:", error);
   });
 
+  let multiBot: MultiBotCoordinator<WorkerBotLike> | null = null;
+  if (config.additionalBotTokens.length > 0) {
+    multiBot = new MultiBotCoordinator({
+      primaryBot: bot,
+      db,
+      tokens: config.additionalBotTokens,
+      createWorkerBot: ({ token, workerIndex, db: workerDb }) => {
+        const workerBot = new CadenceBot(workerDb, undefined, undefined, {
+          isWorkerInstance: true,
+          workerIndex,
+        });
+        return {
+          start: async () => {
+            await workerBot.client.login(token);
+          },
+          stop: () => workerBot.stop(),
+          isReady: () => workerBot.isReady(),
+          client: workerBot.client,
+        };
+      },
+    });
+    void multiBot.startAll().catch((error) => {
+      console.error("[MultiBot] Failed to start worker bots:", error);
+    });
+  }
+
   const sessionPruneTimer = setInterval(() => {
     db.pruneExpiredSessions();
   }, 60 * 60 * 1000);
@@ -78,6 +105,9 @@ async function main() {
     console.log(`[Cadence] Received ${signal}, shutting down...`);
     clearInterval(sessionPruneTimer);
     server.stop(true);
+    if (multiBot) {
+      await multiBot.stopAll().catch(() => {});
+    }
     await bot.stop().catch(() => {});
     db.close();
     process.exit(0);

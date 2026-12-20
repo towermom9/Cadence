@@ -68,15 +68,21 @@
     },
     {
       section: "Guides / Getting Started",
-      title: "Quick Launch & Web Onboarding Wizard",
-      path: "docs/guides/getting-started/#quick-launch",
-      content: "git clone docker compose up -d localhost 8000 8686 4-step Web Onboarding Wizard validate Discord Bot Token intents OAuth2 Redirect URI.",
+      title: "Quick Launch & 3-Step Visual Setup Walkthrough",
+      path: "docs/guides/getting-started/#wizard-walkthrough",
+      content: "git clone docker compose up -d localhost 8000 8686 4-step Web Onboarding Wizard Step 1 System Check Step 2 Discord App token intents Owner Detection Redirect URI Step 3 Search Platforms env snippet.",
     },
     {
       section: "Guides / Installation",
       title: "Pre-Built GHCR Docker Compose Stack",
       path: "docs/guides/installation/#docker-compose",
-      content: "ghcr.io/towermom9/cadence ghcr.io/towermom9/cadence-lavalink yt-cipher spotify-tokener _JAVA_OPTIONS DATA_DIR CADENCE_PORT CADENCE_DATA_DIR OWNER_USER_ID INTERNAL_CALLBACK_URL AUDIO_PRECACHE_ENABLED TRACK_STUCK_THRESHOLD_MS Portainer Dokploy Coolify.",
+      content: "ghcr.io/towermom9/cadence ghcr.io/towermom9/cadence-lavalink yt-cipher spotify-tokener _JAVA_OPTIONS DATA_DIR CADENCE_PORT CADENCE_DATA_DIR OWNER_USER_ID INTERNAL_CALLBACK_URL AUDIO_PRECACHE_ENABLED TRACK_STUCK_THRESHOLD_MS FLOWERY_TTS_ENABLED DISCORD_ACTIVITY_ENABLED ADDITIONAL_BOT_TOKENS Portainer Dokploy Coolify.",
+    },
+    {
+      section: "Guides / Installation",
+      title: "Discord Activity & Multi-Bot Worker Setup",
+      path: "docs/guides/installation/#discord-activity",
+      content: "DISCORD_ACTIVITY_ENABLED embedded-app-sdk /.proxy URL Mapping Discord Developer Portal Activities ADDITIONAL_BOT_TOKENS multi-bot worker pooling.",
     },
     {
       section: "Guides / Installation",
@@ -86,33 +92,33 @@
     },
     {
       section: "Guides / Portable Desktop App",
-      title: "Single-Executable Portable Releases (Windows, macOS & Linux)",
+      title: "Native Desktop App v0.4.0 (Windows, macOS & Linux)",
       path: "docs/guides/portable/#downloads",
-      content: "Portable Desktop App single-exe standalone zip Windows x86-64 ARM64 macOS Apple Silicon Intel Linux Cadence.exe Cadence.command cadence tar bun compile zero dependencies.",
+      content: "Portable Desktop App v0.4.0 Tauri v2 instant splash screen standalone zip Windows x86-64 ARM64 macOS Apple Silicon Intel Linux Cadence.exe Cadence.app Cadence.command cadence Check for Updates Open Data Folder sponsorblock-plugin lavadspx-plugin.",
     },
     {
       section: "Guides / Portable Desktop App",
-      title: "Portable Manager Dashboard, Tray & Autostart",
+      title: "Cadence Manager Controls, Tray & Settings",
       path: "docs/guides/portable/#manager-dashboard",
-      content: "Windows System Tray Manager Dashboard 127.0.0.1 8787 Install Portable Java 21 Temurin jre Start with Windows login autostart redacted logs backup cadence.sqlite macOS LaunchAgent Linux systemd.",
+      content: "Windows System Tray Manager Dashboard 127.0.0.1 8787 Install Portable Java 21 Temurin jre Start with Windows login autostart redacted logs backup cadence.sqlite DISCORD_ACTIVITY_ENABLED FLOWERY_TTS_ENABLED ADDITIONAL_BOT_TOKENS.",
     },
     {
       section: "Guides / Discord Setup",
-      title: "Privileged Gateway Intents & OAuth2 Redirects",
+      title: "Privileged Gateway Intents, OAuth2 Redirects & Wizard",
       path: "docs/guides/discord-setup/#developer-portal",
-      content: "Discord Developer Portal Server Members Intent Message Content Intent OAuth2 callback /api/auth/callback invite link.",
+      content: "Discord Developer Portal Server Members Intent Message Content Intent SetVoiceChannelStatus OAuth2 callback /api/auth/callback invite link 53 global slash commands localized.",
     },
     {
       section: "Guides / Playback & Empty VC",
-      title: "Timeline Queue & Non-Interrupting Drag-and-Drop",
-      path: "docs/guides/playback/#timeline-queue",
-      content: "previous current manual queue autoplay timeline drag and drop reorder without interrupting playback.",
+      title: "Timeline Queue, Voice Channel Status & Stage Auto-Speaker",
+      path: "docs/guides/playback/#vc-status-and-stage",
+      content: "previous current manual queue autoplay timeline drag and drop Voice Channel Status template {title} {artist} {duration} Stage Channel auto-speaker dynamic bot presence silent announce toggle + Add modal.",
     },
     {
       section: "Guides / Playback & Empty VC",
-      title: "Auto Server Switch, Artist Profiles & Session Restore",
-      path: "docs/guides/playback/#vc-auto-switch",
-      content: "Automatically switches Play on Server dashboard Queue Loop skips Autoplay 7 Autoplay moods All Familiar Discover Popular Deep Cuts Chill Upbeat Artist profile Popular Recent browseId /restore Vote-Skip Fair Queue Sleep Timer.",
+      title: "Smart Queue Cleanup, Vote Actions & Session Restore",
+      path: "docs/guides/playback/#smart-queue-cleanup",
+      content: "Automatically switches Play on Server Queue Loop skips Autoplay 7 Autoplay moods Artist profile /restore /removedupes /leavecleanup /removerange /reverse /bump vote skip pause stop loop Fair Queue Sleep Timer.",
     },
     {
       section: "Guides / Playback & Empty VC",
@@ -128,21 +134,21 @@
     },
     {
       section: "Guides / Audio Pre-Caching & DSP",
-      title: "Real-Time DSP Audio Filters, Speed & Pitch",
+      title: "SponsorBlock, Chapters, 15-Band EQ, LavaDSPX & Flowery TTS",
       path: "docs/guides/audio-performance/#dsp-effects",
-      content: "/filter /speed /pitch /cleareffect Nightcore Bass Boost Soft Vocal Vibrato Vaporwave Karaoke 8D Audio timescale.",
+      content: "SponsorBlock auto-skip 8 segments YouTube Chapters /filter 20 presets stackable /eq 10 EQList presets 15-band equalizer Stereo Mono Left Right LavaDSPX normalize echo /speed /pitch /cleareffect /tts Flowery TTS.",
     },
     {
       section: "Guides / Community, Live Lyrics & Wrapped",
-      title: "Community Playlists, Live Chat Lyrics & Monthly Wrapped",
-      path: "docs/guides/community-and-wrapped/#community-playlists",
-      content: "/community guild playlists public DJ editable /lyrics live synced chat lyrics SuppressNotifications liveLyricsRepostNewest /wrapped timezone monthly stats Music Controller.",
+      title: "Community Playlists, Quiz, Radio, WhoKnows & Leaderboard",
+      path: "docs/guides/community-and-wrapped/#community-games-and-radio",
+      content: "/community remove rename delete guild playlists /quiz Guess-the-Song /radio SomaFM 10 stations /whoknows artist crowns /leaderboard month year all /lyrics live synced chat lyrics SuppressNotifications /wrapped timezone.",
     },
     {
       section: "Guides / RBAC & Domains",
-      title: "4-Tier Permission Matrix & Owner-Only Server Invites",
+      title: "4-Tier Permission Matrix, Components v2 Panel & Channel Limits",
       path: "docs/guides/rbac/#permission-matrix",
-      content: "Tier 1 User Basic Access Roles Tier 2 DJ Role alone in VC Tier 3 Admin Manage Server Server Settings Tier 4 Server Owner Bot Owner System Settings ownerOnlyInvites OWNER_USER_ID Events.GuildCreate AuditLogEvent.BotAdd DM notification.",
+      content: "Tier 1 User Basic Access Roles Tier 2 DJ Role pause resume back vote fallback Tier 3 Admin /settings panel Components v2 Role Channel select menus allowedTextChannelIds allowedVoiceChannelIds Tier 4 Owner ownerOnlyInvites OWNER_USER_ID.",
     },
     {
       section: "Guides / RBAC & Domains",
@@ -152,9 +158,9 @@
     },
     {
       section: "Guides / RBAC & Security",
-      title: "Security Policy, Built-In Controls & Vulnerability Reporting",
+      title: "Security Policy, CSP, Rate Limiting & Activity Auth",
       path: "docs/guides/rbac/#security",
-      content: "SECURITY.md vulnerability reporting private advisory HMAC-SHA256 HttpOnly SameSite Lax session cookie OAuth2 CSRF SETUP_TOKEN audio-cache SSRF artwork proxy non-SVG security headers X-Content-Type-Options X-Frame-Options Permissions-Policy Referrer-Policy redaction loopback 127.0.0.1 8787.",
+      content: "SECURITY.md Content-Security-Policy frame-ancestors sliding-window rate limit 429 Retry-After Bearer token WS ?token= Discord Activity Multi-Bot workers HMAC-SHA256 HttpOnly SameSite Lax OAuth2 CSRF SETUP_TOKEN audio-cache SSRF artwork proxy redaction.",
     },
     {
       section: "Guides / Accessibility",
@@ -164,21 +170,21 @@
     },
     {
       section: "Guides / Internationalization & Localization",
-      title: "Internationalization, Localization, BCP 47 & Languages",
+      title: "Internationalization, Localization & Multi-Language Commands",
       path: "docs/guides/localization/#standards",
-      content: "Internationalization Localization BCP 47 RFC 5646 browser language detection ICU placeholders LOCALIZATION.md English Spanish Japanese Indonesian German French.",
+      content: "Internationalization Localization browser language detection LOCALIZATION.md English Spanish Japanese Indonesian German French Discord slash command localizations 53 commands.",
     },
     {
       section: "Reference / Commands",
-      title: "Discord Slash Commands & Prefix Aliases",
+      title: "53 Discord Slash Commands & Prefix Aliases",
       path: "docs/reference/commands/#slash-commands",
-      content: "/play /playnext /playnow /search /connect /pause /resume /skip /skipto /back /replay /seek /forward /rewind /stop /restore /volume /loop /shuffle /move /swap /remove /clear /history /grab /autoplay /sleeptimer /related /community /wrapped /filter /speed /pitch /cleareffect /queue /nowplaying /lyrics /playlist /settings maxhistory voteskip fairqueue timezone live lyrics ytmvideos guard blacklist requestchannel /dashboard /help /ping community playlist.",
+      content: "/play /playnext /playnow /search /radio /tts /connect /pause /resume /skip /skipto /back /replay /seek /forward /rewind /stop /restore /volume /loop /shuffle /move /swap /remove /clear /removedupes /leavecleanup /removerange /reverse /bump /history /grab /autoplay /sleeptimer /related /community /quiz /whoknows /leaderboard /wrapped /filter /eq /speed /pitch /cleareffect /queue /nowplaying /lyrics /playlist /settings /dashboard /help /ping.",
     },
     {
       section: "Reference / Commands",
-      title: "Playlist & Settings Subcommands & Hotkeys",
+      title: "Playlist, Community & 25 Settings Subcommands",
       path: "docs/reference/commands/#playlist-commands",
-      content: "playlist list view create add savequeue remove rename play delete settings view volume 247 autoplay dj duplicates prefix emptyvc playnext maxhistory reset keyboard shortcuts Space Left Right = - m s r + g h.",
+      content: "playlist list view create add savequeue remove rename play import sync delete community list view create add savequeue play remove rename delete settings view panel volume 247 autoplay dj roles channels duplicates prefix emptyvc vcstatus playnext related maxhistory lyrics ytmvideos guard sponsorblock requestchannel voteskip queue timezone wrapped reset.",
     },
     {
       section: "Reference / Troubleshooting",
@@ -409,6 +415,53 @@
       }
     });
     wrap.appendChild(btn);
+  }
+
+  // Progressive-enhancement gallery tabs on the landing page
+  for (const gallery of document.querySelectorAll("[data-gallery]")) {
+    const tabs = [...gallery.querySelectorAll('[role="tab"]')];
+    const panels = [...gallery.querySelectorAll('[role="tabpanel"]')];
+    if (tabs.length === 0 || panels.length === 0) continue;
+
+    gallery.classList.add("gallery-tabs-ready");
+
+    const activateTab = (nextIdx, focusTab = false) => {
+      const clamped = (nextIdx + tabs.length) % tabs.length;
+      tabs.forEach((tab, idx) => {
+        const selected = idx === clamped;
+        tab.setAttribute("aria-selected", selected ? "true" : "false");
+        tab.tabIndex = selected ? 0 : -1;
+        if (selected && focusTab) tab.focus();
+      });
+      panels.forEach((panel, idx) => {
+        panel.hidden = idx !== clamped;
+      });
+    };
+
+    const initialIdx = Math.max(
+      0,
+      tabs.findIndex((t) => t.getAttribute("aria-selected") === "true")
+    );
+    activateTab(initialIdx, false);
+
+    tabs.forEach((tab, idx) => {
+      tab.addEventListener("click", () => activateTab(idx, false));
+      tab.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowRight") {
+          e.preventDefault();
+          activateTab(idx + 1, true);
+        } else if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          activateTab(idx - 1, true);
+        } else if (e.key === "Home") {
+          e.preventDefault();
+          activateTab(0, true);
+        } else if (e.key === "End") {
+          e.preventDefault();
+          activateTab(tabs.length - 1, true);
+        }
+      });
+    });
   }
 
   // Search Modal (Ctrl+K / Cmd+K)

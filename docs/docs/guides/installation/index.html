@@ -74,7 +74,7 @@
         <h2 id="stack-architecture">Audio &amp; App Stack</h2>
         <ul>
           <li><strong><code>cadence</code></strong> - Discord bot, Hono HTTP/OAuth2 + WebSocket server, React 19 UI, and <code>bun:sqlite</code>.</li>
-          <li><strong><code>lavalink</code></strong> - Self-contained Lavalink v4 image (<code>ghcr.io/towermom9/cadence-lavalink:latest</code>) with pre-bundled <code>youtube-plugin</code>, <code>lavasrc-plugin</code>, and <code>lavalyrics-plugin</code>.</li>
+          <li><strong><code>lavalink</code></strong> - Self-contained Lavalink v4 image (<code>ghcr.io/towermom9/cadence-lavalink:latest</code>) with pre-bundled <code>youtube-plugin</code>, <code>lavasrc-plugin</code>, <code>lavalyrics-plugin</code>, <code>sponsorblock-plugin</code>, and <code>lavadspx-plugin</code>.</li>
           <li><strong><code>yt-cipher</code></strong> - YouTube signature cipher helper for Lavalink.</li>
           <li><strong><code>spotify-tokener</code></strong> - Anonymous Spotify token service for LavaSrc metadata resolution.</li>
         </ul>
@@ -104,6 +104,9 @@ services:
       - INTERNAL_CALLBACK_URL=${INTERNAL_CALLBACK_URL:-http://cadence:8000}
       - AUDIO_PRECACHE_ENABLED=${AUDIO_PRECACHE_ENABLED:-true}
       - AUDIO_PRECACHE_MAX_MB=${AUDIO_PRECACHE_MAX_MB:-64}
+      - FLOWERY_TTS_ENABLED=${FLOWERY_TTS_ENABLED:-false}
+      - DISCORD_ACTIVITY_ENABLED=${DISCORD_ACTIVITY_ENABLED:-false}
+      - ADDITIONAL_BOT_TOKENS=${ADDITIONAL_BOT_TOKENS:-}
     ports:
       - "${CADENCE_PORT:-8686}:8000"
     volumes:
@@ -126,6 +129,18 @@ services:
       - SERVER_PORT=2333
       - LAVALINK_SERVER_PASSWORD=${LAVALINK_PASSWORD:-youshallnotpass}
       - TRACK_STUCK_THRESHOLD_MS=${TRACK_STUCK_THRESHOLD_MS:-20000}
+      - SPOTIFY_CLIENT_ID=${SPOTIFY_CLIENT_ID:-}
+      - SPOTIFY_CLIENT_SECRET=${SPOTIFY_CLIENT_SECRET:-}
+      - SPOTIFY_PREFER_PARTNER_API=${SPOTIFY_PREFER_PARTNER_API:-true}
+      - SPOTIFY_SP_DC=${SPOTIFY_SP_DC:-}
+      - DEEZER_ENABLED=${DEEZER_ENABLED:-false}
+      - DEEZER_ARL=${DEEZER_ARL:-}
+      - DEEZER_MASTER_KEY=${DEEZER_MASTER_KEY:-}
+      - APPLE_MUSIC_ENABLED=${APPLE_MUSIC_ENABLED:-false}
+      - APPLE_MUSIC_TOKEN=${APPLE_MUSIC_TOKEN:-}
+      - FLOWERY_TTS_ENABLED=${FLOWERY_TTS_ENABLED:-false}
+      - YT_OAUTH_ENABLED=${YT_OAUTH_ENABLED:-false}
+      - YT_OAUTH_REFRESH_TOKEN=${YT_OAUTH_REFRESH_TOKEN:-}
       - YT_CIPHER_URL=http://yt-cipher:8001
       - YT_CIPHER_PASSWORD=${YT_CIPHER_PASSWORD:-}
       - SPOTIFY_TOKEN_ENDPOINT=http://spotify-tokener:49152/api/token
@@ -200,13 +215,28 @@ networks:
               </tr>
               <tr>
                 <td><code>AUDIO_PRECACHE_MAX_MINUTES</code></td>
-                <td><code>20</code></td>
-                <td>Maximum track length in minutes eligible for local pre-caching</td>
+                <td><code>15</code></td>
+                <td>Maximum track length in minutes (clamped <code>1 - 60</code>) eligible for local pre-caching</td>
               </tr>
               <tr>
                 <td><code>TRACK_STUCK_THRESHOLD_MS</code></td>
                 <td><code>20000</code></td>
                 <td>Milliseconds before Lavalink triggers automatic stuck-track seek/replay recovery</td>
+              </tr>
+              <tr>
+                <td><code>FLOWERY_TTS_ENABLED</code></td>
+                <td><code>false</code></td>
+                <td>Enable Flowery TTS Lavalink source for <code>/tts</code> and idle voice announcements (pass to both <code>cadence</code> and <code>lavalink</code>)</td>
+              </tr>
+              <tr>
+                <td><code>DISCORD_ACTIVITY_ENABLED</code></td>
+                <td><code>false</code></td>
+                <td>Enable Discord Embedded App / Activity mode (<code>/.proxy</code> auth and relaxed <code>frame-ancestors</code> CSP)</td>
+              </tr>
+              <tr>
+                <td><code>ADDITIONAL_BOT_TOKENS</code></td>
+                <td>*(empty)*</td>
+                <td>Optional comma-separated extra Discord bot tokens for multi-bot worker pooling</td>
               </tr>
               <tr>
                 <td><code>OWNER_USER_ID</code></td>
@@ -275,6 +305,23 @@ bun run dev:web</code></pre>
           </table>
         </div>
         <p>See the full <a class="inline-link" href="../portable/">Portable Desktop App</a> guide for tray Manager UI features, one-click Portable Java 21 installation, macOS Gatekeeper notes, and login autostart options.</p>
+
+        <h2 id="discord-activity">Discord Activity (Embedded App) Setup</h2>
+        <p>Cadence can run directly inside Discord voice channels using the lazily loaded <code>@discord/embedded-app-sdk</code> bundle (only downloaded inside a Discord Activity iframe):</p>
+        <ol>
+          <li>Set <code>DISCORD_ACTIVITY_ENABLED=true</code> in <code>.env</code> (or toggle it inside <strong>Cadence Manager</strong> on desktop) and restart Cadence. This relaxes the <code>Content-Security-Policy</code> header to <code>frame-ancestors 'self' https://discord.com https://*.discordsays.com</code> and omits <code>X-Frame-Options: DENY</code>.</li>
+          <li>In the <a class="inline-link" href="https://discord.com/developers/applications" target="_blank" rel="noopener noreferrer">Discord Developer Portal</a>, open <strong>Activities -&gt; URL Mappings</strong>.</li>
+          <li>Map root prefix <code>/</code> to your public HTTPS Cadence domain (for example <code>music.example.com</code>). Cadence automatically routes Activity API and WebSocket calls through <code>/.proxy/api/*</code> and <code>/.proxy/ws</code>.</li>
+          <li>Verify your OAuth2 Redirect URI is registered under <strong>OAuth2 -&gt; General -&gt; Redirects</strong>. Activity sessions exchange authorization codes via <code>POST /api/activity/token</code> and authenticate requests with in-memory Bearer / <code>?token=</code> WebSocket tokens.</li>
+        </ol>
+
+        <h2 id="multi-bot">Multi-Bot Worker Pooling</h2>
+        <p>Run multiple Discord bots backed by a single Lavalink node and SQLite database to serve busy communities across multiple voice channels simultaneously:</p>
+        <ol>
+          <li>Create additional Discord bot applications and enable <strong>Server Members Intent</strong> (plus <strong>Message Content Intent</strong> for prefix commands) on each bot.</li>
+          <li>Provide their tokens as a comma-separated list in <code>ADDITIONAL_BOT_TOKENS</code> (duplicates matching <code>DISCORD_TOKEN</code> are ignored automatically).</li>
+          <li>Restart Cadence. <code>MultiBotCoordinator</code> logs each worker in while keeping slash command sync and monthly Wrapped scheduling strictly on the primary bot so commands are never duplicated.</li>
+        </ol>
 
         <h2 id="reverse-proxy">Reverse Proxy &amp; HTTPS</h2>
         <ul>

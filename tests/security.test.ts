@@ -386,13 +386,173 @@ describe("security, RBAC, IDOR, and redaction", () => {
     }
   });
 
-  test("sets standard security headers on HTTP responses", async () => {
-    const res = await app.request("/api/health");
-    expect(res.status).toBe(200);
-    expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
-    expect(res.headers.get("Referrer-Policy")).toBe("no-referrer");
-    expect(res.headers.get("X-Frame-Options")).toBe("DENY");
-    expect(res.headers.get("Permissions-Policy")).toBe("camera=(), microphone=(), geolocation=()");
+  test("sets standard security headers and toggles CSP frame-ancestors for Discord Activities", async () => {
+    const prevActivity = config.discordActivityEnabled;
+    try {
+      config.discordActivityEnabled = false;
+      const res = await app.request("/api/health");
+      expect(res.status).toBe(200);
+      expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(res.headers.get("Referrer-Policy")).toBe("no-referrer");
+      expect(res.headers.get("X-Frame-Options")).toBe("DENY");
+      expect(res.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+      expect(res.headers.get("Permissions-Policy")).toBe("camera=(), microphone=(), geolocation=()");
+
+      config.discordActivityEnabled = true;
+      const embedRes = await app.request("/api/health");
+      expect(embedRes.status).toBe(200);
+      expect(embedRes.headers.get("X-Frame-Options")).toBeNull();
+      const csp = embedRes.headers.get("Content-Security-Policy") ?? "";
+      expect(csp).toContain("https://discord.com");
+      expect(csp).toContain("https://*.discordsays.com");
+      expect(csp).not.toContain("frame-ancestors 'none'");
+    } finally {
+      config.discordActivityEnabled = prevActivity;
+    }
+  });
+
+  test("rate limits /api/setup/status after 60 rapid requests per client IP with 429 and Retry-After", async () => {
+    const clientIp = "198.51.100.77";
+    for (let i = 0; i < 60; i++) {
+      const res = await app.request("/api/setup/status", {
+        headers: { "x-forwarded-for": clientIp },
+      });
+      expect(res.status).not.toBe(429);
+    }
+
+    const limited = await app.request("/api/setup/status", {
+      headers: { "x-forwarded-for": clientIp },
+    });
+    expect(limited.status).toBe(429);
+    const retryAfter = Number.parseInt(limited.headers.get("Retry-After") ?? "0", 10);
+    expect(retryAfter).toBeGreaterThanOrEqual(1);
+
+    // Distinct IP is not blocked
+    const otherIp = await app.request("/api/setup/status", {
+      headers: { "x-forwarded-for": "198.51.100.78" },
+    });
+    expect(otherIp.status).not.toBe(429);
+  });
+
+  test("authenticates /api/me with Authorization Bearer signed session token", async () => {
+    const user = { id: "u-bearer", username: "bearer", globalName: "Bearer User", avatarUrl: null };
+    const session = db.createSession(user, "tok-bearer");
+    const signedToken = createSignedSessionCookie(session.id);
+
+    const okRes = await app.request("/api/me", {
+      headers: { Authorization: `Bearer ${signedToken}` },
+    });
+    expect(okRes.status).toBe(200);
+    const body = (await okRes.json()) as { authenticated: boolean; user: { id: string } };
+    expect(body.authenticated).toBe(true);
+    expect(body.user.id).toBe(user.id);
+
+    const badRes = await app.request("/api/me", {
+      headers: { Authorization: "Bearer invalid.token" },
+    });
+    expect(badRes.status).toBe(401);
+  });
+
+  test("enforces cross-guild IDOR 403 guards and period validation on /api/stats/whoknows and /api/stats/leaderboard", async () => {
+    const guildId = "sec-guild-wk-lb";
+    const memberUser = { id: "u-wk-member", username: "wkmember", globalName: "WK Member", avatarUrl: null };
+    const outsiderUser = { id: "u-wk-outsider", username: "wkout", globalName: "WK Outsider", avatarUrl: null };
+
+    const memberSession = db.createSession(memberUser, "tok-wkm");
+    const outsiderSession = db.createSession(outsiderUser, "tok-wko");
+
+    db.recordPlayHistory(
+      memberUser.id,
+      {
+        encoded: "",
+        identifier: "wk-sec-1",
+        title: "Guard Track",
+        author: "Guard Artist",
+        duration: 180_000,
+        uri: null,
+        artworkUrl: null,
+        sourceName: "youtube",
+        isStream: false,
+      },
+      null,
+      0,
+      { guildId, username: "WK Member" }
+    );
+
+    const membersMap = new Map([[memberUser.id, makeMember(memberUser.id)]]);
+    const mockGuild = {
+      id: guildId,
+      name: "WK Guild",
+      ownerId: "u-owner",
+      members: {
+        cache: {
+          get: (id: string) => membersMap.get(id),
+          has: (id: string) => membersMap.has(id),
+        },
+        fetch: async (id: string) => membersMap.get(id) ?? null,
+      },
+      voiceStates: { cache: new Map() },
+    };
+
+    const internal = bot as unknown as {
+      client: {
+        guilds: {
+          cache: {
+            get: (id: string) => typeof mockGuild | undefined;
+            values: () => IterableIterator<typeof mockGuild>;
+          };
+        };
+      };
+    };
+    const prevGet = internal.client.guilds.cache.get;
+    const prevValues = internal.client.guilds.cache.values;
+
+    try {
+      internal.client.guilds.cache.get = (id: string) => (id === guildId ? mockGuild : undefined);
+      internal.client.guilds.cache.values = () => [mockGuild].values();
+
+      const outsiderCookie = `${SESSION_COOKIE_NAME}=${createSignedSessionCookie(outsiderSession.id)}`;
+      const memberCookie = `${SESSION_COOKIE_NAME}=${createSignedSessionCookie(memberSession.id)}`;
+
+      expect(
+        (
+          await app.request(`/api/stats/whoknows?guildId=${guildId}&artist=Guard+Artist`, {
+            headers: { Cookie: outsiderCookie },
+          })
+        ).status
+      ).toBe(403);
+
+      expect(
+        (
+          await app.request(`/api/stats/leaderboard?guildId=${guildId}&period=all`, {
+            headers: { Cookie: outsiderCookie },
+          })
+        ).status
+      ).toBe(403);
+
+      expect(
+        (
+          await app.request(`/api/stats/leaderboard?guildId=${guildId}&period=week`, {
+            headers: { Cookie: memberCookie },
+          })
+        ).status
+      ).toBe(400);
+
+      const wkOk = await app.request(`/api/stats/whoknows?guildId=${guildId}&artist=Guard+Artist`, {
+        headers: { Cookie: memberCookie },
+      });
+      expect(wkOk.status).toBe(200);
+      expect(((await wkOk.json()) as { totalPlays: number }).totalPlays).toBe(1);
+
+      const lbOk = await app.request(`/api/stats/leaderboard?guildId=${guildId}&period=month`, {
+        headers: { Cookie: memberCookie },
+      });
+      expect(lbOk.status).toBe(200);
+      expect(((await lbOk.json()) as { period: string; totalPlays: number }).period).toBe("month");
+    } finally {
+      internal.client.guilds.cache.get = prevGet;
+      internal.client.guilds.cache.values = prevValues;
+    }
   });
 
   test("rejects disallowed hosts and SVG responses on /api/artwork", async () => {

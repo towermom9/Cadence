@@ -56,21 +56,24 @@
     <main class="home-main">
       <section class="hero-split">
         <div>
-          <div class="hero-kicker">TypeScript &middot; Bun &middot; React 19 &middot; Lavalink v4</div>
+          <div class="hero-kicker">
+            <span class="hero-kicker-dot" aria-hidden="true"></span>
+            <span>v0.4.0 &middot; TypeScript &middot; Bun &middot; React 19 &middot; Lavalink v4</span>
+          </div>
           <h1 class="hero-title">
             <span class="gradient">Cadence</span><br />
             Music Bot &amp; Dashboard
           </h1>
           <p class="hero-tagline">
-            Free, open-source Discord music bot and real-time YouTube Music style web dashboard - deploy via Docker Compose or single-executable Portable Desktop apps for Windows, macOS, and Linux.
+            Free, open-source Discord music bot and real-time YouTube Music style web dashboard - deploy via Docker Compose, Discord Activity, or native Tauri v2 Desktop apps for Windows, macOS, and Linux.
           </p>
           <div class="hero-actions">
             <a class="btn btn-brand" href="./docs/guides/getting-started/">Get Started</a>
-            <a class="btn btn-alt" href="./docs/guides/portable/">Portable Desktop App</a>
-            <a class="btn btn-alt" href="./docs/guides/installation/">Docker Compose</a>
-            <a class="btn btn-alt" href="./docs/reference/commands/">42 Commands</a>
-            <a class="btn btn-alt" href="./docs/guides/audio-performance/">Pre-Caching &amp; DSP</a>
-            <a class="btn btn-alt" href="./docs/guides/community-and-wrapped/">Community &amp; Wrapped</a>
+            <a class="btn btn-alt" href="./docs/guides/portable/">Desktop App v0.4.0</a>
+            <a class="btn btn-alt" href="./docs/reference/commands/">53 Commands</a>
+            <a class="btn btn-alt" href="./docs/guides/installation/">Docker &amp; Activity</a>
+            <a class="btn btn-alt" href="./docs/guides/audio-performance/">SponsorBlock &amp; EQ</a>
+            <a class="btn btn-alt" href="./docs/guides/community-and-wrapped/">Quiz, Radio &amp; Wrapped</a>
             <a class="btn btn-alt" href="./docs/reference/changelog/">Changelog</a>
             <a
               class="btn btn-alt"
@@ -80,6 +83,18 @@
             >
               GitHub
             </a>
+          </div>
+          <div class="hero-highlights" aria-label="Release highlights">
+            <span class="hero-pill">53 Commands</span>
+            <span class="hero-pill">Voice Channel Status</span>
+            <span class="hero-pill">Stage Auto-Speaker</span>
+            <span class="hero-pill">SponsorBlock &amp; Chapters</span>
+            <span class="hero-pill">15-Band EQ &amp; Normalization</span>
+            <span class="hero-pill">Quiz, Radio &amp; /whoknows</span>
+            <span class="hero-pill">Discord Activity</span>
+            <span class="hero-pill">Multi-Bot Workers</span>
+            <span class="hero-pill">Components v2</span>
+            <span class="hero-pill">Desktop App v0.4.0</span>
           </div>
         </div>
 
@@ -92,83 +107,203 @@
         </div>
       </section>
 
-      <figure class="doc-figure home-preview">
-        <img
-          src="./assets/images/dashboard-overview.png"
-          alt="Cadence real-time YouTube Music inspired web dashboard preview showing timeline queue, synced lyrics, and perceptual volume controls"
-          fetchpriority="high"
-          decoding="async"
-        />
-        <figcaption>Unified Web Dashboard - Timeline Queue, Live Synced Lyrics, Related Tracks, and Perceptual Volume Curve</figcaption>
-      </figure>
+      <section class="home-section" aria-labelledby="showcase-heading">
+        <div class="section-head">
+          <span class="section-kicker">Live App Showcase</span>
+          <h2 class="section-title" id="showcase-heading">Built for fast, expressive listening</h2>
+          <p class="section-desc">Explore the real-time web player, Home discovery shelf, live synced LRCLIB lyrics, and the native v0.4.0 Cadence Manager desktop app.</p>
+        </div>
 
-      <section class="features-grid" aria-label="Core Features">
-        <article class="feature-card">
-          <div class="feature-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="12" cy="12" r="10" />
-              <polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none" />
-            </svg>
+        <div class="showcase-shell" data-gallery>
+          <div class="gallery-tabs" role="tablist" aria-label="Cadence screenshots">
+            <button type="button" class="gallery-tab" role="tab" id="tab-nowplaying" aria-controls="panel-nowplaying" aria-selected="true">Now Playing &amp; Queue</button>
+            <button type="button" class="gallery-tab" role="tab" id="tab-home" aria-controls="panel-home" aria-selected="false">Home &amp; Discovery</button>
+            <button type="button" class="gallery-tab" role="tab" id="tab-lyrics" aria-controls="panel-lyrics" aria-selected="false">Live Synced Lyrics</button>
+            <button type="button" class="gallery-tab" role="tab" id="tab-manager" aria-controls="panel-manager" aria-selected="false">Cadence Manager v0.4.0</button>
           </div>
-          <h3>YouTube Music Dashboard</h3>
-          <p>60fps progress interpolation, AMOLED dark mode, 9 accent themes + custom hex colors, Up Next / Lyrics / Related tabs, Artist profiles, and mobile PWA navigation.</p>
-        </article>
 
-        <article class="feature-card">
-          <div class="feature-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="2" y="3" width="20" height="14" rx="2" />
-              <line x1="8" y1="21" x2="16" y2="21" />
-              <line x1="12" y1="17" x2="12" y2="21" />
-            </svg>
-          </div>
-          <h3>Single-Exe Portable Desktop</h3>
-          <p>Run natively on Windows (x64 &amp; ARM64), macOS (Apple Silicon &amp; Intel), and Linux with one self-contained executable, tray Manager UI, and one-click Java 21 setup.</p>
-        </article>
+          <div class="gallery-panels">
+            <figure class="gallery-panel" role="tabpanel" id="panel-nowplaying" aria-labelledby="tab-nowplaying">
+              <div class="showcase-frame">
+                <img
+                  src="./assets/images/dashboard-overview.png"
+                  alt="Cadence web dashboard playing Instant Crush with Up Next timeline queue, album artwork, Chorus 1:00 chapter badge, FX (2) audio effects, and Autoplay"
+                  fetchpriority="high"
+                  decoding="async"
+                />
+              </div>
+              <figcaption><strong>Now Playing &amp; Timeline Queue</strong> - Chapter badge (<code>Chorus 1:00</code>), stacked <code>FX (2)</code> audio effects, Autoplay separation, and perceptual volume control.</figcaption>
+            </figure>
 
-        <article class="feature-card">
-          <div class="feature-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
-            </svg>
-          </div>
-          <h3>Next-Track Audio Pre-Caching</h3>
-          <p>Proactively buffers the upcoming track to bounded local storage and proxies it over <code>/api/internal/audio-cache</code> for zero-stutter gapless transitions and fast DSP presets.</p>
-        </article>
+            <figure class="gallery-panel" role="tabpanel" id="panel-home" aria-labelledby="tab-home">
+              <div class="showcase-frame">
+                <img
+                  src="./assets/images/dashboard-home.png"
+                  alt="Cadence Home view displaying the Listen again 5x2 grid with album covers and 2x2 playlist collages"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </div>
+              <figcaption><strong>Home &amp; Discovery</strong> - Pinned <em>Listen again</em> 5x2 shelf with album artwork and 2x2 playlist collages.</figcaption>
+            </figure>
 
-        <article class="feature-card">
-          <div class="feature-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M9 18V5l12-2v13" />
-              <circle cx="6" cy="18" r="3" />
-              <circle cx="18" cy="16" r="3" />
-            </svg>
-          </div>
-          <h3>42 Commands, Community &amp; Wrapped</h3>
-          <p>Uniform Discord embeds, live synced chat lyrics, guild-wide <code>/community</code> playlists, automated monthly <code>/wrapped</code> summaries, and Dedicated Request Channel mode.</p>
-        </article>
+            <figure class="gallery-panel" role="tabpanel" id="panel-lyrics" aria-labelledby="tab-lyrics">
+              <div class="showcase-frame">
+                <img
+                  src="./assets/images/dashboard-lyrics.png"
+                  alt="Cadence Now Playing lyrics tab showing synced LRCLIB lyrics scrolling with playback at 1:52"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </div>
+              <figcaption><strong>Live Synced Lyrics</strong> - Click-any-line-to-seek LRCLIB and LavaLyrics scrolling smoothly in sync with playback.</figcaption>
+            </figure>
 
-        <article class="feature-card">
-          <div class="feature-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
-            </svg>
+            <figure class="gallery-panel" role="tabpanel" id="panel-manager" aria-labelledby="tab-manager">
+              <div class="showcase-frame">
+                <img
+                  src="./assets/images/portable-manager-preview.png"
+                  alt="Cadence Manager v0.4.0 native desktop app showing server controls, Lavalink status, Java 21 detection, and live console"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </div>
+              <figcaption><strong>Cadence Manager v0.4.0</strong> - Native Tauri v2 desktop window with instant splash screen, tray actions, and bundled SponsorBlock/LavaDSPX plugins.</figcaption>
+            </figure>
           </div>
-          <h3>4-Tier RBAC &amp; Invite Protection</h3>
-          <p>Cascading Discord permissions across User, DJ, Admin, and Owner tiers, OAuth2 token refresh, and Bot Owner-only guild invite guards with instant DM alerts.</p>
-        </article>
+        </div>
+      </section>
 
-        <article class="feature-card">
-          <div class="feature-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3Z" />
-              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-              <line x1="12" y1="19" x2="12" y2="23" />
-            </svg>
-          </div>
-          <h3>Smart VC &amp; Accessible by Design</h3>
-          <p>Empty-VC auto-pause/resume, 7-mood Autoplay, WCAG 2.2 accessibility controls, 6 localized languages, and single-process SQLite persistence.</p>
-        </article>
+      <section class="home-section" aria-labelledby="setup-teaser-heading">
+        <div class="section-head">
+          <span class="section-kicker">Zero-Config Onboarding</span>
+          <h2 class="section-title" id="setup-teaser-heading">First-Launch Setup in 3 Steps</h2>
+          <p class="section-desc">No manual <code>.env</code> editing required. Cadence verifies storage, Lavalink, and your Discord bot token live right in the browser.</p>
+        </div>
+
+        <div class="setup-teaser-grid">
+          <a class="setup-step-card" href="./docs/guides/getting-started/#wizard-walkthrough">
+            <div class="setup-step-thumb">
+              <img
+                src="./assets/images/setup-step-1.png"
+                alt="Setup Wizard Step 1 Welcome and 3-card System Check for SQLite, Lavalink, and Cadence v0.4.0 runtime"
+                loading="lazy"
+                decoding="async"
+              />
+            </div>
+            <div class="setup-step-meta">Step 1</div>
+            <h3>System Check</h3>
+            <p>Instant readiness check for SQLite storage, Lavalink connection status, and runtime version.</p>
+          </a>
+
+          <a class="setup-step-card" href="./docs/guides/getting-started/#wizard-walkthrough">
+            <div class="setup-step-thumb">
+              <img
+                src="./assets/images/setup-step-2.png"
+                alt="Setup Wizard Step 2 Discord App configuration showing live token verification, owner detection, and copyable OAuth2 Redirect URL"
+                loading="lazy"
+                decoding="async"
+              />
+            </div>
+            <div class="setup-step-meta">Step 2</div>
+            <h3>Discord App &amp; OAuth2</h3>
+            <p>Live bot token and intent verification, Bot Owner detection, and one-click Redirect URL copy.</p>
+          </a>
+
+          <a class="setup-step-card" href="./docs/guides/getting-started/#wizard-walkthrough">
+            <div class="setup-step-thumb">
+              <img
+                src="./assets/images/setup-step-3.png"
+                alt="Setup Wizard Step 3 Search Platforms and optional provider keys with expandable copyable .env snippet"
+                loading="lazy"
+                decoding="async"
+              />
+            </div>
+            <div class="setup-step-meta">Step 3</div>
+            <h3>Platforms &amp; Theme</h3>
+            <p>Pick your default search provider, prefix, and accent color, with a ready-to-copy optional <code>.env</code> snippet.</p>
+          </a>
+        </div>
+
+        <div class="setup-teaser-cta">
+          <a class="btn btn-brand" href="./docs/guides/getting-started/#wizard-walkthrough">View Full Setup Walkthrough &rarr;</a>
+        </div>
+      </section>
+
+      <section class="home-section" aria-label="Core Features">
+        <div class="section-head">
+          <span class="section-kicker">Everything Included</span>
+          <h2 class="section-title">One stack for Discord voice and the web</h2>
+          <p class="section-desc">Designed for reliability, rich audio control, and effortless self-hosting across Docker and desktop.</p>
+        </div>
+        <div class="features-grid">
+          <article class="feature-card">
+            <div class="feature-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="10" />
+                <polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none" />
+              </svg>
+            </div>
+            <h3>YouTube Music Dashboard</h3>
+            <p>60fps progress interpolation, AMOLED dark mode, 9 accent themes + custom hex colors, chapter pills, stackable <code>FX</code> popover, Artist profiles, and mobile PWA navigation.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
+              </svg>
+            </div>
+            <h3>SponsorBlock, 15-Band EQ &amp; Pre-Cache</h3>
+            <p>Auto-skip non-music segments, browse YouTube Chapters, stack 20 filter presets, tune a 15-band EQ with <code>Stereo</code>/<code>Mono</code>/<code>Left</code>/<code>Right</code> output, LavaDSPX normalize/echo, and signed audio pre-caching.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M9 18V5l12-2v13" />
+                <circle cx="6" cy="18" r="3" />
+                <circle cx="18" cy="16" r="3" />
+              </svg>
+            </div>
+            <h3>53 Commands, Quiz, Radio &amp; Wrapped</h3>
+            <p>Localized Discord slash commands, Voice Channel Status, Stage auto-speaker, <code>/quiz</code>, 10 SomaFM <code>/radio</code> streams, <code>/whoknows</code> crowns, <code>/leaderboard</code>, <code>/community</code>, and monthly <code>/wrapped</code> cards.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="2" y="3" width="20" height="14" rx="2" />
+                <line x1="8" y1="21" x2="16" y2="21" />
+                <line x1="12" y1="17" x2="12" y2="21" />
+              </svg>
+            </div>
+            <h3>Native Desktop App v0.4.0</h3>
+            <p>Standalone Tauri v2 window on Windows, macOS, and Linux with instant splash screen, <strong>Check for Updates</strong> &amp; <strong>Open Data Folder</strong> tray actions, and one-click Java 21 setup.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+              </svg>
+            </div>
+            <h3>Components v2, RBAC &amp; Security</h3>
+            <p>Interactive <code>/settings panel</code> Role &amp; Channel pickers, cascading 4-tier RBAC with vote-action fallback, CSP headers, sliding-window rate limiting, and owner-only invite protection.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3Z" />
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                <line x1="12" y1="19" x2="12" y2="23" />
+              </svg>
+            </div>
+            <h3>Discord Activity &amp; Multi-Bot Workers</h3>
+            <p>Run Cadence directly inside Discord voice channels via lazy <code>@discord/embedded-app-sdk</code> auth, scale across servers with <code>ADDITIONAL_BOT_TOKENS</code>, and enjoy WCAG 2.2 accessibility in 6 languages.</p>
+          </article>
+        </div>
       </section>
     </main>
 

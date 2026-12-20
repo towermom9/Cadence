@@ -12,6 +12,8 @@ import {
 import {
   ArrowDown,
   ArrowUp,
+  Bookmark,
+  Check,
   ChevronDown,
   ChevronRight,
   Equal,
@@ -34,6 +36,7 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  Sliders,
   Sparkles,
   ThumbsUp,
   Trash2,
@@ -44,8 +47,10 @@ import {
 import { splitArtists } from "@shared/artists";
 import { collectSaveableQueueTracks } from "@shared/queue";
 import type {
+  AudioOutputMode,
   AutoplayMood,
   EnqueueMode,
+  FilterPreset,
   LyricsDTO,
   PlayerStateDTO,
   RepeatModeType,
@@ -57,6 +62,7 @@ import type {
 import type { PlaybackAnchor } from "../hooks/useCadenceSocket";
 import { useVolumeControl } from "../hooks/useVolumeControl";
 import { useI18n } from "../i18n";
+import { getActivityHeaders, resolveApiUrl } from "../utils/discordActivity";
 import { formatMs, sourceLabel } from "../utils/format";
 import { parseSyncedLyrics, stripInlineTags, type SyncedLine } from "../utils/lrc";
 import {
@@ -92,6 +98,45 @@ const AUTOPLAY_MOODS: { id: AutoplayMood; label: string }[] = [
   { id: "deep_cuts", label: "Deep cuts" },
   { id: "chill", label: "Chill" },
   { id: "upbeat", label: "Upbeat" },
+];
+
+const EQ_FILTER_PRESETS: { id: FilterPreset; label: string }[] = [
+  { id: "bassboost_low", label: "Bassboost Low" },
+  { id: "bassboost", label: "Bassboost Med" },
+  { id: "bassboost_high", label: "Bassboost High" },
+  { id: "better_music", label: "Better Music" },
+  { id: "rock", label: "Rock" },
+  { id: "pop", label: "Pop" },
+  { id: "electronic", label: "Electronic" },
+  { id: "classic", label: "Classic" },
+  { id: "gaming", label: "Gaming" },
+  { id: "full_sound", label: "Full Sound" },
+];
+
+const DSP_EFFECT_PRESETS: { id: FilterPreset; label: string }[] = [
+  { id: "nightcore", label: "Nightcore" },
+  { id: "vaporwave", label: "Vaporwave" },
+  { id: "8d", label: "8D" },
+  { id: "karaoke", label: "Karaoke" },
+  { id: "lowpass", label: "Lowpass" },
+  { id: "tremolo", label: "Tremolo" },
+  { id: "vibrato", label: "Vibrato" },
+  { id: "normalize", label: "Normalize" },
+  { id: "echo", label: "Echo" },
+];
+
+const FILTER_LABEL_MAP = new Map<FilterPreset, string>(
+  [...EQ_FILTER_PRESETS, ...DSP_EFFECT_PRESETS].map((item) => [item.id, item.label])
+);
+
+const AUDIO_OUTPUT_OPTIONS: {
+  id: AudioOutputMode;
+  labelKey: "dsp.output.stereo" | "dsp.output.mono" | "dsp.output.left" | "dsp.output.right";
+}[] = [
+  { id: "stereo", labelKey: "dsp.output.stereo" },
+  { id: "mono", labelKey: "dsp.output.mono" },
+  { id: "left", labelKey: "dsp.output.left" },
+  { id: "right", labelKey: "dsp.output.right" },
 ];
 
 function computeLiveAnchorPosition(
@@ -551,6 +596,9 @@ interface Props {
   onRemovePreviousTrack: (index: number) => void;
   onShuffle: () => void;
   onClear: () => void;
+  onToggleFilter?: (preset: FilterPreset) => void;
+  onClearFilters?: () => void;
+  onSetAudioOutput?: (output: AudioOutputMode) => void;
   onToggleLike: (track: TrackDTO) => void;
   onToggleAutoplay: (enabled: boolean) => void;
   onSetAutoplayMood: (mood: AutoplayMood) => void;
@@ -605,6 +653,9 @@ export function NowPlayingView({
   onRemovePreviousTrack,
   onShuffle,
   onClear,
+  onToggleFilter,
+  onClearFilters,
+  onSetAudioOutput,
   onToggleLike,
   onToggleAutoplay,
   onSetAutoplayMood,
@@ -635,6 +686,9 @@ export function NowPlayingView({
   const isSheetOpen = mobileSheetState !== "collapsed";
   const [mobileVolumeOpen, setMobileVolumeOpen] = useState(false);
   const [mobileSleepOpen, setMobileSleepOpen] = useState(false);
+  const [mobileEffectsOpen, setMobileEffectsOpen] = useState(false);
+  const [effectsOpen, setEffectsOpen] = useState(false);
+  const effectsMenuRef = useRef<HTMLDivElement>(null);
   const [sleepNowMs, setSleepNowMs] = useState(() => Date.now());
   const [dragSource, setDragSource] = useState<DragTimelineItem | null>(null);
   const [dragTarget, setDragTarget] = useState<DragTimelineItem | null>(null);
@@ -734,6 +788,40 @@ export function NowPlayingView({
 
   const current = playerState?.current ?? null;
   const queue = playerState?.queue ?? [];
+  const currentChapter = playerState?.currentChapter ?? null;
+  const activeFilters: FilterPreset[] = useMemo(() => {
+    if (playerState?.activeFilters && playerState.activeFilters.length > 0) {
+      return playerState.activeFilters.filter((f) => f !== "none");
+    }
+    if (playerState?.activeFilter && playerState.activeFilter !== "none") {
+      return [playerState.activeFilter];
+    }
+    return [];
+  }, [playerState?.activeFilter, playerState?.activeFilters]);
+  const activeFilterSet = useMemo(() => new Set<FilterPreset>(activeFilters), [activeFilters]);
+  const audioOutput: AudioOutputMode = playerState?.audioOutput ?? "stereo";
+  const hasActiveDsp = activeFilters.length > 0 || audioOutput !== "stereo";
+
+  useEffect(() => {
+    if (!effectsOpen) return;
+    const onDocClick = (e: globalThis.MouseEvent) => {
+      if (effectsMenuRef.current && !effectsMenuRef.current.contains(e.target as Node)) {
+        setEffectsOpen(false);
+      }
+    };
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setEffectsOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [effectsOpen]);
+
   const sleepTimerEndsAt =
     playerState?.sleepTimer?.mode === "duration" ? playerState.sleepTimer.endsAt : null;
 
@@ -1251,7 +1339,9 @@ export function NowPlayingView({
         source: seed.sourceName,
       });
       if (seed.uri) params.set("uri", seed.uri);
-      const res = await fetch(`/api/related?${params.toString()}`);
+      const res = await fetch(resolveApiUrl(`/api/related?${params.toString()}`), {
+        headers: getActivityHeaders(),
+      });
       if (res.ok) {
         const data = (await res.json()) as { tracks?: TrackDTO[] };
         setRelatedCache((prev) => ({
@@ -1294,6 +1384,177 @@ export function NowPlayingView({
     onRepeat(next);
   };
   const primaryArtist = current ? splitArtists(current.author)[0] || current.author : "";
+
+  const renderDspPanel = (compact = false) => (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-300">
+            {t("player.audioEffects")}
+          </span>
+          {activeFilters.length > 0 && (
+            <span
+              style={{
+                backgroundColor: "var(--cadence-accent)",
+                color: "var(--cadence-accent-fg)",
+              }}
+              className="rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums"
+            >
+              {activeFilters.length}
+            </span>
+          )}
+        </div>
+        {hasActiveDsp && onClearFilters && (
+          <button
+            type="button"
+            disabled={!privileged}
+            onClick={() => onClearFilters()}
+            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/12 bg-white/[0.06] px-2 py-0.5 text-[11px] font-medium text-zinc-200 transition hover:bg-white/15 hover:text-white disabled:opacity-40"
+          >
+            <RotateCcw className="h-3 w-3" />
+            {t("dsp.filters.clearAll")}
+          </button>
+        )}
+      </div>
+
+      {activeFilters.length > 0 && (
+        <div className="space-y-1">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+            {t("dsp.filters.active")}
+          </p>
+          <div className="flex flex-wrap gap-1">
+            {activeFilters.map((preset) => (
+              <button
+                key={`active-${preset}`}
+                type="button"
+                disabled={!privileged || !onToggleFilter}
+                onClick={() => onToggleFilter?.(preset)}
+                style={{
+                  backgroundColor: "rgba(var(--cadence-accent-rgb), 0.18)",
+                  borderColor: "var(--cadence-accent)",
+                }}
+                className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium text-white transition hover:brightness-110 disabled:opacity-40"
+              >
+                <span>{FILTER_LABEL_MAP.get(preset) ?? preset}</span>
+                <X className="h-2.5 w-2.5 opacity-80" />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {onSetAudioOutput && (
+        <div className="space-y-1.5 border-t border-white/8 pt-2.5">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+            {t("dsp.output.title")}
+          </p>
+          <div className="grid grid-cols-4 gap-1 rounded-lg border border-white/10 bg-[#111111] p-0.5">
+            {AUDIO_OUTPUT_OPTIONS.map((opt) => {
+              const selected = audioOutput === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={!privileged}
+                  aria-pressed={selected}
+                  onClick={() => onSetAudioOutput(opt.id)}
+                  style={
+                    selected
+                      ? {
+                          backgroundColor: "var(--cadence-accent)",
+                          color: "var(--cadence-accent-fg)",
+                        }
+                      : undefined
+                  }
+                  className={`rounded-md py-1 text-[11px] font-medium transition disabled:opacity-40 ${
+                    selected ? "shadow-sm" : "text-zinc-300 hover:bg-white/10 hover:text-white"
+                  }`}
+                >
+                  {t(opt.labelKey)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <div className={compact ? "max-h-48 space-y-2.5 overflow-y-auto pr-0.5" : "max-h-64 space-y-2.5 overflow-y-auto pr-0.5"}>
+        <div className="space-y-1.5 border-t border-white/8 pt-2.5">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+            EQ Presets
+          </p>
+          <div className="grid grid-cols-2 gap-1">
+            {EQ_FILTER_PRESETS.map((preset) => {
+              const active = activeFilterSet.has(preset.id);
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  disabled={!privileged || !onToggleFilter}
+                  aria-pressed={active}
+                  onClick={() => onToggleFilter?.(preset.id)}
+                  style={
+                    active
+                      ? {
+                          backgroundColor: "var(--cadence-accent)",
+                          color: "var(--cadence-accent-fg)",
+                          borderColor: "transparent",
+                        }
+                      : undefined
+                  }
+                  className={`flex items-center justify-between gap-1 rounded-lg border px-2 py-1.5 text-left text-[11px] font-medium transition disabled:opacity-40 ${
+                    active
+                      ? ""
+                      : "border-white/8 bg-white/[0.04] text-zinc-200 hover:border-white/20 hover:bg-white/10"
+                  }`}
+                >
+                  <span className="truncate">{preset.label}</span>
+                  {active && <Check className="h-3 w-3 shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="space-y-1.5 border-t border-white/8 pt-2.5">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+            DSP Effects
+          </p>
+          <div className="grid grid-cols-2 gap-1">
+            {DSP_EFFECT_PRESETS.map((preset) => {
+              const active = activeFilterSet.has(preset.id);
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  disabled={!privileged || !onToggleFilter}
+                  aria-pressed={active}
+                  onClick={() => onToggleFilter?.(preset.id)}
+                  style={
+                    active
+                      ? {
+                          backgroundColor: "var(--cadence-accent)",
+                          color: "var(--cadence-accent-fg)",
+                          borderColor: "transparent",
+                        }
+                      : undefined
+                  }
+                  className={`flex items-center justify-between gap-1 rounded-lg border px-2 py-1.5 text-left text-[11px] font-medium transition disabled:opacity-40 ${
+                    active
+                      ? ""
+                      : "border-white/8 bg-white/[0.04] text-zinc-200 hover:border-white/20 hover:bg-white/10"
+                  }`}
+                >
+                  <span className="truncate">{preset.label}</span>
+                  {active && <Check className="h-3 w-3 shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 
   const openTrackMenuAt = useCallback(
     (x: number, y: number, track: TrackDTO, ctx?: TrackMenuContext) => {
@@ -2095,6 +2356,15 @@ export function NowPlayingView({
                     <ArtistLinks author={current.author} track={current} onOpenArtist={onOpenArtist} />
                     <span className="text-zinc-400"> · {sourceLabel(current.sourceName)}</span>
                   </p>
+                  {currentChapter && (
+                    <div
+                      title={`${currentChapter.name} (${formatMs(currentChapter.start)})`}
+                      className="mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.08] px-2.5 py-0.5 text-[11px] font-medium text-zinc-200"
+                    >
+                      <Bookmark className="h-3 w-3 shrink-0 text-zinc-400" />
+                      <span className="truncate">{currentChapter.name}</span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Horizontal Pill Actions Strip (fades & scales cleanly on GPU as pHalf -> 1) */}
@@ -2149,6 +2419,7 @@ export function NowPlayingView({
                       disabled={!privileged}
                       onClick={() => {
                         setMobileVolumeOpen(false);
+                        setMobileEffectsOpen(false);
                         setMobileSleepOpen((v) => !v);
                       }}
                       className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 px-3.5 py-1.5 text-xs font-medium transition disabled:opacity-40 ${
@@ -2172,6 +2443,27 @@ export function NowPlayingView({
                       disabled={!privileged}
                       onClick={() => {
                         setMobileSleepOpen(false);
+                        setMobileVolumeOpen(false);
+                        setMobileEffectsOpen((v) => !v);
+                      }}
+                      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 px-3.5 py-1.5 text-xs font-medium transition disabled:opacity-40 ${
+                        mobileEffectsOpen || hasActiveDsp
+                          ? "bg-white text-black"
+                          : "bg-white/[0.08] text-zinc-100 hover:bg-white/15"
+                      }`}
+                    >
+                      <Sliders className="h-3.5 w-3.5" />
+                      <span>
+                        {activeFilters.length > 0 ? `FX (${activeFilters.length})` : "FX"}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!privileged}
+                      onClick={() => {
+                        setMobileSleepOpen(false);
+                        setMobileEffectsOpen(false);
                         setMobileVolumeOpen((v) => !v);
                       }}
                       className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 px-3.5 py-1.5 text-xs font-medium transition disabled:opacity-40 ${
@@ -2260,6 +2552,12 @@ export function NowPlayingView({
                         Off
                       </button>
                     )}
+                  </div>
+                )}
+
+                {mobileEffectsOpen && (
+                  <div className="mt-2.5 rounded-2xl border border-white/12 bg-[#141414]/95 p-3 backdrop-blur-md">
+                    {renderDspPanel(true)}
                   </div>
                 )}
 
@@ -2486,6 +2784,20 @@ export function NowPlayingView({
             </div>
           )}
         </div>
+        {currentChapter && (
+          <div className="mx-auto mt-3 hidden max-w-[460px] justify-center lg:flex">
+            <div
+              title={`${currentChapter.name} (${formatMs(currentChapter.start)})`}
+              className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.07] px-3 py-1 text-xs font-medium text-zinc-200"
+            >
+              <Bookmark className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+              <span className="truncate">{currentChapter.name}</span>
+              <span className="shrink-0 text-[10px] tabular-nums text-zinc-400">
+                {formatMs(currentChapter.start)}
+              </span>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Right Queue / Lyrics / Related Column (Desktop sidebar + 3-state Sliding Mobile Sheet: collapsed <-> half <-> full) */}
@@ -2529,7 +2841,7 @@ export function NowPlayingView({
             <span className="h-1 w-10 rounded-full bg-white/35" />
           </button>
 
-          <div className="flex shrink-0 items-center border-b border-white/10">
+          <div ref={effectsMenuRef} className="relative flex shrink-0 items-center border-b border-white/10">
             {(
               [
                 { id: "upnext", label: t("np.upNext") },
@@ -2568,6 +2880,50 @@ export function NowPlayingView({
                 </button>
               );
             })}
+            <button
+              type="button"
+              data-inline-btn="true"
+              disabled={!playerState}
+              aria-label={t("player.audioEffects")}
+              aria-expanded={effectsOpen}
+              title={t("player.audioEffects")}
+              onClick={() => {
+                if (sheetDraggedRef.current) {
+                  sheetDraggedRef.current = false;
+                  return;
+                }
+                setEffectsOpen((v) => !v);
+              }}
+              style={hasActiveDsp ? { color: "var(--cadence-accent)" } : undefined}
+              className={`relative ml-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition hover:bg-white/10 disabled:opacity-35 ${
+                effectsOpen || hasActiveDsp ? "bg-white/[0.08]" : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              <Sliders className="h-3.5 w-3.5" />
+              {activeFilters.length > 0 && (
+                <span
+                  style={{
+                    backgroundColor: "var(--cadence-accent)",
+                    color: "var(--cadence-accent-fg)",
+                  }}
+                  className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full px-0.5 text-[9px] font-bold leading-none tabular-nums"
+                >
+                  {activeFilters.length}
+                </span>
+              )}
+            </button>
+
+            {effectsOpen && (
+              <div
+                onTouchStart={(e) => e.stopPropagation()}
+                onTouchMove={(e) => e.stopPropagation()}
+                onTouchEnd={(e) => e.stopPropagation()}
+                onTouchCancel={(e) => e.stopPropagation()}
+                className="absolute right-0 top-full z-40 mt-2 w-[320px] max-w-[calc(100vw-2rem)] rounded-2xl border border-white/12 bg-[#1a1a1a]/95 p-3.5 shadow-2xl backdrop-blur-xl"
+              >
+                {renderDspPanel(false)}
+              </div>
+            )}
           </div>
         </div>
 
@@ -2997,6 +3353,15 @@ export function NowPlayingView({
                           <span className="text-zinc-400"> · {sourceLabel(current.sourceName)}</span>
                         )}
                       </p>
+                      {currentChapter && (
+                        <p
+                          title={`${currentChapter.name} (${formatMs(currentChapter.start)})`}
+                          className="mt-1 inline-flex max-w-full items-center gap-1 rounded-full border border-white/10 bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium text-zinc-300"
+                        >
+                          <Bookmark className="h-2.5 w-2.5 shrink-0 text-zinc-400" />
+                          <span className="truncate">{currentChapter.name}</span>
+                        </p>
+                      )}
                     </div>
                     <span className="shrink-0 text-xs tabular-nums text-zinc-300 lg:group-hover:hidden">
                       {current.isStream ? "LIVE" : formatMs(current.duration)}

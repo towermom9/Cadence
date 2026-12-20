@@ -19,6 +19,12 @@ import type {
   UserPreferencesDTO,
   UserProfileDTO,
 } from "@shared/types";
+import {
+  getActivityHeaders,
+  initDiscordActivity,
+  isDiscordActivity,
+  resolveApiUrl,
+} from "./utils/discordActivity";
 import { loadUiPrefs } from "./utils/theme";
 import { AppFooter } from "./components/AppFooter";
 import { ContextMenu, type ContextMenuState, type TrackMenuContext } from "./components/ContextMenu";
@@ -226,27 +232,76 @@ export function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const gPrefixUntilRef = useRef<number>(0);
   const preMuteVolumeRef = useRef<number>(50);
+  const activityGuildIdRef = useRef<string | null>(null);
+  const activityInitAttemptedRef = useRef(false);
 
   const authError = new URLSearchParams(window.location.search).get("error");
 
+  const applyMeResponse = useCallback((data: MeResponse) => {
+    setUser(data.user ?? null);
+    setIsBotOwner(Boolean(data.isBotOwner));
+    setCanAccessSystem(Boolean(data.canAccessSystem));
+    setMeta(data.meta);
+    setGuilds(data.guilds ?? []);
+    if (data.preferences) {
+      setInitialPreferences(data.preferences);
+    }
+  }, []);
+
   const loadSession = useCallback(async () => {
     try {
-      const res = await fetch("/api/me");
+      const meUrl = resolveApiUrl("/api/me");
+      const res = await fetch(meUrl, { headers: getActivityHeaders() });
       if (res.ok) {
         const data = (await res.json()) as MeResponse;
-        setUser(data.user ?? null);
-        setIsBotOwner(Boolean(data.isBotOwner));
-        setCanAccessSystem(Boolean(data.canAccessSystem));
-        setMeta(data.meta);
-        setGuilds(data.guilds ?? []);
-        if (data.preferences) {
-          setInitialPreferences(data.preferences);
+        applyMeResponse(data);
+        return;
+      }
+
+      const unauthData = (await res.json().catch(() => null)) as Partial<MeResponse> | null;
+      let fallbackMeta: AppMetaDTO | null = unauthData?.meta ?? null;
+
+      if (isDiscordActivity() && !activityInitAttemptedRef.current) {
+        activityInitAttemptedRef.current = true;
+        if (!fallbackMeta) {
+          const metaRes = await fetch(resolveApiUrl("/api/meta")).catch(() => null);
+          if (metaRes?.ok) {
+            fallbackMeta = (await metaRes.json().catch(() => null)) as AppMetaDTO | null;
+          }
         }
+        const metaWithClient = fallbackMeta as (AppMetaDTO & { discordClientId?: string | null }) | null;
+        const clientId =
+          metaWithClient?.discordClientId ||
+          fallbackMeta?.botId ||
+          (import.meta.env.VITE_DISCORD_CLIENT_ID as string | undefined) ||
+          new URLSearchParams(window.location.search).get("client_id") ||
+          "";
+
+        if (clientId) {
+          try {
+            const activity = await initDiscordActivity(clientId);
+            if (activity?.guildId) {
+              activityGuildIdRef.current = activity.guildId;
+            }
+            const retryRes = await fetch(meUrl, { headers: getActivityHeaders() });
+            if (retryRes.ok) {
+              const retryData = (await retryRes.json()) as MeResponse;
+              applyMeResponse(retryData);
+              return;
+            }
+          } catch {
+            // Fall through to unauthenticated state if Activity auth fails
+          }
+        }
+      }
+
+      setUser(null);
+      setIsBotOwner(false);
+      setCanAccessSystem(false);
+      if (fallbackMeta) {
+        setMeta(fallbackMeta);
       } else {
-        setUser(null);
-        setIsBotOwner(false);
-        setCanAccessSystem(false);
-        const metaRes = await fetch("/api/meta");
+        const metaRes = await fetch(resolveApiUrl("/api/meta"));
         if (metaRes.ok) {
           setMeta((await metaRes.json()) as AppMetaDTO);
         }
@@ -256,7 +311,7 @@ export function App() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [applyMeResponse]);
 
   useEffect(() => {
     void loadSession();
@@ -330,11 +385,13 @@ export function App() {
     };
   }, []);
 
-  // Auto-select saved/mutual guild with the bot if server didn't preselect one
+  // Auto-select Activity/saved/mutual guild with the bot if server didn't preselect one
   useEffect(() => {
     if (!socket.connected || socket.selectedGuildId) return;
+    const activityGuildId = activityGuildIdRef.current;
     const savedGuildId = loadUiPrefs().selectedGuildId;
     const preferred =
+      (activityGuildId ? guilds.find((g) => g.id === activityGuildId && g.botPresent) : null) ??
       (savedGuildId ? guilds.find((g) => g.id === savedGuildId && g.botPresent) : null) ??
       guilds.find((g) => g.botPresent);
     if (preferred) {
@@ -566,7 +623,10 @@ export function App() {
   }, []);
 
   const handleLogout = useCallback(async () => {
-    await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+    await fetch(resolveApiUrl("/api/auth/logout"), {
+      method: "POST",
+      headers: getActivityHeaders(),
+    }).catch(() => {});
     setUser(null);
     window.location.href = "/";
   }, []);
@@ -1439,6 +1499,9 @@ export function App() {
                   onRemovePreviousTrack={socket.removePreviousTrack}
                   onShuffle={socket.shuffle}
                   onClear={socket.clearQueue}
+                  onToggleFilter={socket.toggleFilter}
+                  onClearFilters={socket.clearFilters}
+                  onSetAudioOutput={socket.setAudioOutput}
                   onToggleLike={socket.toggleLike}
                   onToggleAutoplay={socket.toggleAutoplay}
                   onSetAutoplayMood={socket.setAutoplayMood}

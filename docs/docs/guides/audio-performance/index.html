@@ -127,10 +127,28 @@
           <li><strong>Helper Sidecars &amp; YouTube OAuth:</strong> Docker Compose pairs Lavalink with <code>yt-cipher</code> (<code>:8001</code>) for YouTube signature deciphering and <code>spotify-tokener</code> (<code>:49152</code>) for anonymous Spotify metadata. On flagged VPS IPs, set <code>YT_OAUTH_ENABLED=true</code> and <code>YT_OAUTH_REFRESH_TOKEN</code>.</li>
         </ul>
 
-        <h2 id="dsp-effects">DSP Presets, Speed &amp; Pitch</h2>
-        <p>Tier 2 DJs can apply real-time Lavalink audio filters from the PlayerBar / Now Playing view or Discord slash commands:</p>
+        <h2 id="dsp-effects">SponsorBlock, Chapters, 15-Band EQ &amp; DSP Effects</h2>
+        <p>Cadence bundles <code>sponsorblock-plugin</code> and <code>lavadspx-plugin</code> inside Lavalink alongside YouTube, LavaSrc (with Spotify and Deezer lyrics sources enabled), and LavaLyrics:</p>
+
+        <h3 id="sponsorblock-chapters">SponsorBlock Auto-Skip &amp; YouTube Chapters</h3>
+        <ul>
+          <li><strong>SponsorBlock Auto-Skip:</strong> Toggle automatic skipping under <strong>Settings -&gt; Server</strong> or <code>/settings sponsorblock enabled:true [segments:sponsor,selfpromo,...]</code>. Supports 8 configurable segment types: <code>sponsor</code>, <code>selfpromo</code>, <code>interaction</code>, <code>intro</code>, <code>outro</code>, <code>preview</code>, <code>music_offtopic</code>, and <code>filler</code>. Emits a toast notification whenever a segment is skipped.</li>
+          <li><strong>YouTube Chapters:</strong> Automatically displays the active chapter badge (for example <code>Chorus 1:00</code>) beneath desktop artwork, beneath the mobile title/artist, and on the active queue row.</li>
+        </ul>
+
+        <h3 id="filter-presets">20 Stackable Filter Presets &amp; LavaDSPX</h3>
+        <p>Tier 2 DJs can apply or stack 20 built-in presets from the <strong>FX</strong> popover in Now Playing or via <code>/filter &lt;preset&gt; [stack:true|false]</code>:</p>
         <div class="badge-grid">
           <span class="badge-pill"><code>bassboost</code></span>
+          <span class="badge-pill"><code>bassboost_low</code></span>
+          <span class="badge-pill"><code>bassboost_high</code></span>
+          <span class="badge-pill"><code>better_music</code></span>
+          <span class="badge-pill"><code>rock</code></span>
+          <span class="badge-pill"><code>pop</code></span>
+          <span class="badge-pill"><code>electronic</code></span>
+          <span class="badge-pill"><code>classic</code></span>
+          <span class="badge-pill"><code>gaming</code></span>
+          <span class="badge-pill"><code>full_sound</code></span>
           <span class="badge-pill"><code>nightcore</code></span>
           <span class="badge-pill"><code>vaporwave</code></span>
           <span class="badge-pill"><code>8d</code></span>
@@ -138,13 +156,20 @@
           <span class="badge-pill"><code>lowpass</code></span>
           <span class="badge-pill"><code>tremolo</code></span>
           <span class="badge-pill"><code>vibrato</code></span>
+          <span class="badge-pill"><code>normalize</code> (LavaDSPX)</span>
+          <span class="badge-pill"><code>echo</code> (LavaDSPX)</span>
           <span class="badge-pill"><code>none</code> (Reset)</span>
         </div>
         <ul>
-          <li><strong><code>/filter &lt;preset&gt;</code>:</strong> Apply or reset any of the 9 built-in DSP filter presets.</li>
+          <li><strong>Filter Stacking:</strong> Pass <code>stack:true</code> on <code>/filter</code> or toggle multiple presets inside the web <strong>FX</strong> popover (displays active count like <code>FX (2)</code>). Non-timescale filters stay active when adjusting speed or pitch.</li>
+          <li><strong>10 <code>EQList</code> Presets, 15-Band EQ &amp; Audio Output (<code>/eq</code>):</strong> Apply any of the 10 EQ presets (<code>bassboost</code>, <code>bassboost_low</code>, <code>bassboost_high</code>, <code>better_music</code>, <code>rock</code>, <code>pop</code>, <code>electronic</code>, <code>classic</code>, <code>gaming</code>, <code>full_sound</code>), fine-tune individual bands (<code>0 - 14</code>, gain <code>-0.25</code> to <code>1.0</code>), or switch Audio Output routing between <code>Stereo</code>, <code>Mono</code>, <code>Left</code>, and <code>Right</code> (also available in the web <strong>FX</strong> popover).</li>
+          <li><strong>LavaDSPX Loudness Normalization &amp; Echo:</strong> Apply <code>normalize</code> for smoother perceived loudness across tracks or <code>echo</code> for spatial reverb, powered by <code>lavadspx-plugin</code> (loaded from JitPack).</li>
           <li><strong><code>/speed &lt;0.5 - 2.0&gt;</code> &amp; <code>/pitch &lt;0.5 - 2.0&gt;</code>:</strong> Adjust timescale playback tempo and pitch independently in Discord.</li>
-          <li><strong><code>/cleareffect</code> (<code>?cleareffect</code> / <code>?resetfilter</code>):</strong> Clear all active presets, speed, and pitch modifications immediately.</li>
+          <li><strong><code>/cleareffect</code> (<code>?cleareffect</code> / <code>?resetfilter</code>):</strong> Clear all active presets, EQ adjustments, audio output overrides, speed, and pitch modifications immediately.</li>
         </ul>
+
+        <h3 id="flowery-tts">Flowery TTS (<code>/tts</code>)</h3>
+        <p>When <code>FLOWERY_TTS_ENABLED=true</code> is passed to both <code>cadence</code> and <code>lavalink</code>, listeners can run <code>/tts &lt;text&gt; [voice]</code> (up to 300 characters) to speak short messages aloud in their voice channel. Admins can also enable idle-only TTS announcements via <strong>Settings -&gt; Server</strong> or <code>/settings sponsorblock tts:true</code> (never interrupts active music playback). TTS tracks are excluded from play history, queue snapshots, Autoplay, and <code>previous</code>.</p>
 
         <div class="pager">
           <a class="pager-link prev" href="../playback/">

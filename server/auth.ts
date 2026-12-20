@@ -50,11 +50,26 @@ export function verifySignedSessionCookie(raw: string | undefined): string | nul
   return sessionId;
 }
 
-export function getSessionFromContext(c: Context, db: CadenceDatabase): SessionRecord | null {
-  const rawCookie = getCookie(c, SESSION_COOKIE_NAME);
-  const sessionId = verifySignedSessionCookie(rawCookie);
+export function getSessionFromToken(
+  rawToken: string | undefined,
+  db: CadenceDatabase
+): SessionRecord | null {
+  const sessionId = verifySignedSessionCookie(rawToken?.trim());
   if (!sessionId) return null;
   return db.getSession(sessionId);
+}
+
+export function getSessionFromContext(c: Context, db: CadenceDatabase): SessionRecord | null {
+  const authHeader = c.req.header("authorization") || c.req.header("Authorization");
+  if (authHeader) {
+    const match = authHeader.trim().match(/^Bearer\s+(.+)$/i);
+    if (match?.[1]) {
+      const tokenSession = getSessionFromToken(match[1], db);
+      if (tokenSession) return tokenSession;
+    }
+  }
+  const rawCookie = getCookie(c, SESSION_COOKIE_NAME);
+  return getSessionFromToken(rawCookie, db);
 }
 
 export function setSessionCookie(c: Context, sessionId: string): void {

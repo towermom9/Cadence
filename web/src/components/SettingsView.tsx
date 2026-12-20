@@ -12,18 +12,22 @@ import {
   Hash,
   Languages,
   Loader2,
+  MessageSquare,
   Mic2,
   Palette,
   Play,
   Plus,
+  Radio,
   RefreshCw,
   RotateCcw,
+  Scissors,
   Server,
   ShieldCheck,
   SkipForward,
   Sparkles,
   Terminal,
   Users,
+  Volume2,
   X,
 } from "lucide-react";
 import { SUPPORTED_LOCALES } from "@shared/i18n";
@@ -34,10 +38,12 @@ import type {
   DebugLogEntryDTO,
   GuildSettingsDTO,
   SearchSource,
+  SponsorBlockSegment,
   SystemInfoDTO,
   UserPreferencesDTO,
 } from "@shared/types";
 import { useI18n } from "../i18n";
+import { getActivityHeaders, resolveApiUrl } from "../utils/discordActivity";
 import {
   BACKGROUND_MODES,
   THEME_ACCENTS,
@@ -77,6 +83,19 @@ const ACCESS_TIER_LABELS: Record<AccessTier, string> = {
   user: "User",
   none: "Restricted",
 };
+
+const SPONSORBLOCK_SEGMENTS: { id: SponsorBlockSegment; label: string }[] = [
+  { id: "sponsor", label: "Sponsor" },
+  { id: "selfpromo", label: "Self-Promo" },
+  { id: "interaction", label: "Interaction" },
+  { id: "intro", label: "Intro" },
+  { id: "outro", label: "Outro" },
+  { id: "preview", label: "Preview" },
+  { id: "music_offtopic", label: "Off-Topic Music" },
+  { id: "filler", label: "Filler" },
+];
+
+const DEFAULT_VOICE_STATUS_TEMPLATE = "🎵 {title} - {artist}";
 
 type SettingsTab = "appearance" | "playback" | "accessibility" | "server" | "system";
 
@@ -369,6 +388,16 @@ export function SettingsView({
   } | null>(null);
   const [monthlyWrappedEnabled, setMonthlyWrappedEnabled] = useState(false);
   const [monthlyWrappedChannelId, setMonthlyWrappedChannelId] = useState<string>("");
+  const [voiceChannelStatusEnabled, setVoiceChannelStatusEnabled] = useState(false);
+  const [voiceChannelStatusTemplate, setVoiceChannelStatusTemplate] = useState(
+    DEFAULT_VOICE_STATUS_TEMPLATE
+  );
+  const [announceNowPlaying, setAnnounceNowPlaying] = useState(true);
+  const [allowedTextChannelIds, setAllowedTextChannelIds] = useState<string[]>([]);
+  const [allowedVoiceChannelIds, setAllowedVoiceChannelIds] = useState<string[]>([]);
+  const [sponsorBlockEnabled, setSponsorBlockEnabled] = useState(false);
+  const [sponsorBlockSegments, setSponsorBlockSegments] = useState<SponsorBlockSegment[]>([]);
+  const [ttsAnnouncements, setTtsAnnouncements] = useState(false);
   const [clockTick, setClockTick] = useState(() => Date.now());
   const [stuckTimeoutSec, setStuckTimeoutSec] = useState(20);
   const [timeoutSaving, setTimeoutSaving] = useState(false);
@@ -413,7 +442,9 @@ export function SettingsView({
     setSysLoading(true);
     setSysError(null);
     try {
-      const res = await fetch("/api/system/logs");
+      const res = await fetch(resolveApiUrl("/api/system/logs"), {
+        headers: getActivityHeaders(),
+      });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }
@@ -464,9 +495,9 @@ export function SettingsView({
     setDomainSaving(true);
     setDomainStatus(null);
     try {
-      const res = await fetch("/api/system/domain", {
+      const res = await fetch(resolveApiUrl("/api/system/domain"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...getActivityHeaders() },
         body: JSON.stringify({ dashboardUrl: clean }),
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -500,9 +531,9 @@ export function SettingsView({
     setTimeoutSaving(true);
     setTimeoutStatus(null);
     try {
-      const res = await fetch("/api/system/timeout", {
+      const res = await fetch(resolveApiUrl("/api/system/timeout"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...getActivityHeaders() },
         body: JSON.stringify({ trackStuckTimeoutMs: ms }),
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -535,9 +566,9 @@ export function SettingsView({
     setTimezoneSaving(true);
     setTimezoneStatus(null);
     try {
-      const res = await fetch("/api/system/timezone", {
+      const res = await fetch(resolveApiUrl("/api/system/timezone"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...getActivityHeaders() },
         body: JSON.stringify({ timezone: tz }),
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -570,9 +601,9 @@ export function SettingsView({
     setInvitesSaving(true);
     setInvitesStatus(null);
     try {
-      const res = await fetch("/api/system/invites", {
+      const res = await fetch(resolveApiUrl("/api/system/invites"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...getActivityHeaders() },
         body: JSON.stringify({ ownerOnlyInvites: next }),
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -606,7 +637,10 @@ export function SettingsView({
   const handleCheckUpdates = useCallback(async () => {
     setUpdateChecking(true);
     try {
-      const res = await fetch("/api/system/check-updates", { method: "POST" });
+      const res = await fetch(resolveApiUrl("/api/system/check-updates"), {
+        method: "POST",
+        headers: getActivityHeaders(),
+      });
       const data = (await res.json().catch(() => ({}))) as {
         info?: SystemInfoDTO;
       };
@@ -660,6 +694,22 @@ export function SettingsView({
     setFairQueue(Boolean(settings.fairQueue));
     setMonthlyWrappedEnabled(Boolean(settings.monthlyWrappedEnabled));
     setMonthlyWrappedChannelId(settings.monthlyWrappedChannelId ?? "");
+    setVoiceChannelStatusEnabled(Boolean(settings.voiceChannelStatusEnabled));
+    setVoiceChannelStatusTemplate(
+      settings.voiceChannelStatusTemplate || DEFAULT_VOICE_STATUS_TEMPLATE
+    );
+    setAnnounceNowPlaying(settings.announceNowPlaying !== false);
+    setAllowedTextChannelIds(
+      Array.isArray(settings.allowedTextChannelIds) ? settings.allowedTextChannelIds : []
+    );
+    setAllowedVoiceChannelIds(
+      Array.isArray(settings.allowedVoiceChannelIds) ? settings.allowedVoiceChannelIds : []
+    );
+    setSponsorBlockEnabled(Boolean(settings.sponsorBlockEnabled));
+    setSponsorBlockSegments(
+      Array.isArray(settings.sponsorBlockSegments) ? settings.sponsorBlockSegments : []
+    );
+    setTtsAnnouncements(Boolean(settings.ttsAnnouncements));
   }, [settings]);
 
   useEffect(() => {
@@ -758,6 +808,41 @@ export function SettingsView({
     setAdminRoleIds(next);
     commitServerPatch({ adminRoleIds: next });
   };
+
+  const toggleSponsorBlockSegment = (segment: SponsorBlockSegment) => {
+    const next = sponsorBlockSegments.includes(segment)
+      ? sponsorBlockSegments.filter((s) => s !== segment)
+      : [...sponsorBlockSegments, segment];
+    setSponsorBlockSegments(next);
+    commitServerPatch({ sponsorBlockSegments: next });
+  };
+
+  const toggleAllowedTextChannel = (channelId: string) => {
+    const next = allowedTextChannelIds.includes(channelId)
+      ? allowedTextChannelIds.filter((id) => id !== channelId)
+      : [...allowedTextChannelIds, channelId];
+    setAllowedTextChannelIds(next);
+    commitServerPatch({ allowedTextChannelIds: next });
+  };
+
+  const toggleAllowedVoiceChannel = (channelId: string) => {
+    const next = allowedVoiceChannelIds.includes(channelId)
+      ? allowedVoiceChannelIds.filter((id) => id !== channelId)
+      : [...allowedVoiceChannelIds, channelId];
+    setAllowedVoiceChannelIds(next);
+    commitServerPatch({ allowedVoiceChannelIds: next });
+  };
+
+  const availableTextChannels = settings?.textChannels ?? [];
+  const availableVoiceChannels =
+    (settings as (GuildSettingsDTO & { voiceChannels?: { id: string; name: string }[] }) | null)
+      ?.voiceChannels ?? [];
+  const extraTextChannelIds = allowedTextChannelIds.filter(
+    (id) => !availableTextChannels.some((ch) => ch.id === id)
+  );
+  const extraVoiceChannelIds = allowedVoiceChannelIds.filter(
+    (id) => !availableVoiceChannels.some((ch) => ch.id === id)
+  );
 
   const visibleTabs = [
     { id: "appearance" as const, label: t("settings.tab.appearance"), icon: Palette },
@@ -2042,6 +2127,368 @@ export function SettingsView({
                 </select>
               </div>
 
+              {/* Voice Channel Status, Announcements & TTS */}
+              <div className="space-y-3 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex items-start gap-2.5">
+                      <Radio className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                      <div>
+                        <p className="text-sm font-medium text-white">
+                          {t("server.vcStatus.title")}
+                        </p>
+                        <p className="text-xs text-zinc-400">
+                          {t("server.vcStatus.desc")}
+                        </p>
+                      </div>
+                    </div>
+                    <ThemeSwitch
+                      checked={voiceChannelStatusEnabled}
+                      onChange={(next) => {
+                        setVoiceChannelStatusEnabled(next);
+                        commitServerPatch({ voiceChannelStatusEnabled: next });
+                      }}
+                      label={t("server.vcStatus.title")}
+                    />
+                  </div>
+                  <div
+                    className={`space-y-1.5 pl-6 transition-opacity ${
+                      voiceChannelStatusEnabled ? "opacity-100" : "opacity-45"
+                    }`}
+                  >
+                    <label
+                      htmlFor="server-vc-status-template"
+                      className="block text-xs font-medium text-zinc-200"
+                    >
+                      {t("server.vcStatusTemplate.title")}
+                    </label>
+                    <p className="text-[11px] text-zinc-400">
+                      {t("server.vcStatusTemplate.desc")}
+                    </p>
+                    <input
+                      id="server-vc-status-template"
+                      type="text"
+                      maxLength={200}
+                      disabled={!voiceChannelStatusEnabled}
+                      value={voiceChannelStatusTemplate}
+                      onChange={(e) => {
+                        const next = e.target.value.slice(0, 200);
+                        setVoiceChannelStatusTemplate(next);
+                        commitServerPatch(
+                          { voiceChannelStatusTemplate: next },
+                          { debounce: true }
+                        );
+                      }}
+                      onBlur={() => {
+                        const normalized =
+                          voiceChannelStatusTemplate.trim().slice(0, 200) ||
+                          DEFAULT_VOICE_STATUS_TEMPLATE;
+                        if (normalized !== voiceChannelStatusTemplate) {
+                          setVoiceChannelStatusTemplate(normalized);
+                        }
+                        commitServerPatch({ voiceChannelStatusTemplate: normalized });
+                      }}
+                      placeholder={DEFAULT_VOICE_STATUS_TEMPLATE}
+                      className="w-full rounded-lg border border-white/15 bg-[#121212] px-3 py-2 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/40 disabled:opacity-50"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-4 border-t border-white/8 pt-3">
+                  <div className="flex items-start gap-2.5">
+                    <MessageSquare className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                    <div>
+                      <p className="text-sm font-medium text-white">
+                        {t("server.announceNp.title")}
+                      </p>
+                      <p className="text-xs text-zinc-400">
+                        {t("server.announceNp.desc")}
+                      </p>
+                    </div>
+                  </div>
+                  <ThemeSwitch
+                    checked={announceNowPlaying}
+                    onChange={(next) => {
+                      setAnnounceNowPlaying(next);
+                      commitServerPatch({ announceNowPlaying: next });
+                    }}
+                    label={t("server.announceNp.title")}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-4 border-t border-white/8 pt-3">
+                  <div className="flex items-start gap-2.5">
+                    <Volume2 className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                    <div>
+                      <p className="text-sm font-medium text-white">
+                        {t("server.tts.title")}
+                      </p>
+                      <p className="text-xs text-zinc-400">
+                        {t("server.tts.desc")}
+                      </p>
+                    </div>
+                  </div>
+                  <ThemeSwitch
+                    checked={ttsAnnouncements}
+                    onChange={(next) => {
+                      setTtsAnnouncements(next);
+                      commitServerPatch({ ttsAnnouncements: next });
+                    }}
+                    label={t("server.tts.title")}
+                  />
+                </div>
+              </div>
+
+              {/* SponsorBlock Auto-Skip */}
+              <div className="space-y-3 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex items-start gap-2.5">
+                    <Scissors className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                    <div>
+                      <p className="text-sm font-medium text-white">
+                        {t("server.sponsorBlock.title")}
+                      </p>
+                      <p className="text-xs text-zinc-400">
+                        {t("server.sponsorBlock.desc")}
+                      </p>
+                    </div>
+                  </div>
+                  <ThemeSwitch
+                    checked={sponsorBlockEnabled}
+                    onChange={(next) => {
+                      setSponsorBlockEnabled(next);
+                      commitServerPatch({ sponsorBlockEnabled: next });
+                    }}
+                    label={t("server.sponsorBlock.title")}
+                  />
+                </div>
+
+                <div
+                  className={`space-y-2 border-t border-white/8 pt-3 transition-opacity ${
+                    sponsorBlockEnabled ? "opacity-100" : "opacity-45"
+                  }`}
+                >
+                  <div>
+                    <p className="text-xs font-medium text-zinc-200">
+                      {t("server.sponsorBlockSegments.title")}
+                    </p>
+                    <p className="text-[11px] text-zinc-400">
+                      {t("server.sponsorBlockSegments.desc")}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {SPONSORBLOCK_SEGMENTS.map((seg) => {
+                      const selected = sponsorBlockSegments.includes(seg.id);
+                      return (
+                        <button
+                          key={seg.id}
+                          type="button"
+                          disabled={!sponsorBlockEnabled}
+                          aria-pressed={selected}
+                          onClick={() => toggleSponsorBlockSegment(seg.id)}
+                          style={
+                            selected
+                              ? {
+                                  backgroundColor: "var(--cadence-accent)",
+                                  color: "var(--cadence-accent-fg)",
+                                  borderColor: "transparent",
+                                }
+                              : undefined
+                          }
+                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition disabled:cursor-not-allowed ${
+                            selected
+                              ? ""
+                              : "border-white/12 bg-white/[0.04] text-zinc-300 hover:border-white/25 hover:text-white"
+                          }`}
+                        >
+                          {selected && <Check className="h-3 w-3" />}
+                          {seg.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Allowed Text & Voice Channels */}
+              <div className="space-y-4 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
+                <div className="flex items-start gap-2.5 border-b border-white/8 pb-3">
+                  <Hash className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                  <div>
+                    <p className="text-sm font-medium text-white">
+                      {t("server.channelRestrict.title")}
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      {t("server.channelRestrict.desc")}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Allowed Text Channels */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
+                        {t("server.allowedText.title")}
+                      </p>
+                      <p className="text-xs text-zinc-400">
+                        {allowedTextChannelIds.length === 0
+                          ? t("server.allowedText.desc")
+                          : `${allowedTextChannelIds.length} text channel${allowedTextChannelIds.length === 1 ? "" : "s"} selected.`}
+                      </p>
+                    </div>
+                    {allowedTextChannelIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAllowedTextChannelIds([]);
+                          commitServerPatch({ allowedTextChannelIds: [] });
+                        }}
+                        className="rounded-full border border-white/12 px-3 py-1 text-[11px] font-medium text-zinc-300 transition hover:bg-white/10 hover:text-white"
+                      >
+                        Allow All
+                      </button>
+                    )}
+                  </div>
+
+                  {availableTextChannels.length > 0 || extraTextChannelIds.length > 0 ? (
+                    <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto pt-1">
+                      {availableTextChannels.map((ch) => {
+                        const selected = allowedTextChannelIds.includes(ch.id);
+                        return (
+                          <button
+                            key={ch.id}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() => toggleAllowedTextChannel(ch.id)}
+                            style={
+                              selected
+                                ? {
+                                    backgroundColor: "var(--cadence-accent)",
+                                    color: "var(--cadence-accent-fg)",
+                                    borderColor: "transparent",
+                                  }
+                                : undefined
+                            }
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                              selected
+                                ? ""
+                                : "border-white/12 bg-white/[0.04] text-zinc-300 hover:border-white/25 hover:text-white"
+                            }`}
+                          >
+                            {selected && <Check className="h-3 w-3" />}
+                            #{ch.name}
+                          </button>
+                        );
+                      })}
+                      {extraTextChannelIds.map((id) => (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => toggleAllowedTextChannel(id)}
+                          style={{
+                            backgroundColor: "var(--cadence-accent)",
+                            color: "var(--cadence-accent-fg)",
+                            borderColor: "transparent",
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition"
+                        >
+                          <Check className="h-3 w-3" />
+                          <span>#{id}</span>
+                          <X className="h-3 w-3 opacity-80" />
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-zinc-500">
+                      No selectable text channels found for this server.
+                    </p>
+                  )}
+                </div>
+
+                {/* Allowed Voice Channels */}
+                <div className="space-y-2 border-t border-white/8 pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
+                        {t("server.allowedVoice.title")}
+                      </p>
+                      <p className="text-xs text-zinc-400">
+                        {allowedVoiceChannelIds.length === 0
+                          ? t("server.allowedVoice.desc")
+                          : `${allowedVoiceChannelIds.length} voice channel${allowedVoiceChannelIds.length === 1 ? "" : "s"} selected.`}
+                      </p>
+                    </div>
+                    {allowedVoiceChannelIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAllowedVoiceChannelIds([]);
+                          commitServerPatch({ allowedVoiceChannelIds: [] });
+                        }}
+                        className="rounded-full border border-white/12 px-3 py-1 text-[11px] font-medium text-zinc-300 transition hover:bg-white/10 hover:text-white"
+                      >
+                        Allow All
+                      </button>
+                    )}
+                  </div>
+
+                  {availableVoiceChannels.length > 0 || extraVoiceChannelIds.length > 0 ? (
+                    <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto pt-1">
+                      {availableVoiceChannels.map((ch) => {
+                        const selected = allowedVoiceChannelIds.includes(ch.id);
+                        return (
+                          <button
+                            key={ch.id}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() => toggleAllowedVoiceChannel(ch.id)}
+                            style={
+                              selected
+                                ? {
+                                    backgroundColor: "var(--cadence-accent)",
+                                    color: "var(--cadence-accent-fg)",
+                                    borderColor: "transparent",
+                                  }
+                                : undefined
+                            }
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                              selected
+                                ? ""
+                                : "border-white/12 bg-white/[0.04] text-zinc-300 hover:border-white/25 hover:text-white"
+                            }`}
+                          >
+                            {selected && <Check className="h-3 w-3" />}
+                            {ch.name}
+                          </button>
+                        );
+                      })}
+                      {extraVoiceChannelIds.map((id) => (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => toggleAllowedVoiceChannel(id)}
+                          style={{
+                            backgroundColor: "var(--cadence-accent)",
+                            color: "var(--cadence-accent-fg)",
+                            borderColor: "transparent",
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition"
+                        >
+                          <Check className="h-3 w-3" />
+                          <span>{id}</span>
+                          <X className="h-3 w-3 opacity-80" />
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-zinc-500">
+                      No selectable voice channels found for this server.
+                    </p>
+                  )}
+                </div>
+              </div>
+
               {/* Queue Guardrails: Max Track Duration & Song Blacklist */}
               <div className="space-y-4 rounded-xl border border-white/8 bg-[#0b0b0b] p-4">
                 <div className="flex items-start gap-2.5">
@@ -2434,7 +2881,7 @@ export function SettingsView({
                 )}
               </button>
               <a
-                href="/api/system/logs?download=1"
+                href={resolveApiUrl("/api/system/logs?download=1")}
                 download
                 style={{
                   backgroundColor: "var(--cadence-accent)",

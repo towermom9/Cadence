@@ -10,12 +10,14 @@ import {
   OAUTH_STATE_COOKIE_NAME,
   clearGuildCacheForUser,
   clearSessionCookie,
+  createSignedSessionCookie,
   fetchDiscordUser,
   fetchDiscordUserGuilds,
   getSessionFromContext,
   setSessionCookie,
 } from "./auth";
 import type { CadenceBot } from "./bot";
+import { RADIO_STATIONS } from "@shared/radio";
 import type {
   ArtistProfileDTO,
   DailyRecommendationsDTO,
@@ -48,6 +50,30 @@ const DISCORD_OAUTH_TOKEN = "https://discord.com/api/v10/oauth2/token";
 const PREFS_COOKIE_NAME = "cadence_prefs";
 const PREFS_COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
 const DAILY_REC_TTL_MS = 20 * 60 * 1000;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_BUCKETS = 2000;
+const CSP_BASE_DIRECTIVES =
+  "default-src 'self'; img-src 'self' https: data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; connect-src 'self' ws: wss: https://discord.com https://*.discordsays.com";
+
+interface RateLimitRule {
+  id: string;
+  maxRequests: number;
+  matches: (path: string) => boolean;
+}
+
+const RATE_LIMIT_RULES: RateLimitRule[] = [
+  { id: "setup", maxRequests: 60, matches: (p) => p === "/api/setup" || p.startsWith("/api/setup/") },
+  { id: "auth", maxRequests: 60, matches: (p) => p === "/api/auth" || p.startsWith("/api/auth/") },
+  { id: "artwork", maxRequests: 180, matches: (p) => p === "/api/artwork" },
+];
+
+function getClientIp(c: import("hono").Context): string {
+  const cfIp = c.req.header("cf-connecting-ip")?.trim();
+  if (cfIp) return cfIp;
+  const forwarded = c.req.header("x-forwarded-for")?.split(",")[0]?.trim();
+  if (forwarded) return forwarded;
+  return "local";
+}
 
 function writePrefsCookie(c: import("hono").Context, prefs: UserPreferencesDTO): void {
   setCookie(c, PREFS_COOKIE_NAME, JSON.stringify(prefs), {
@@ -164,6 +190,54 @@ export function createWebApp(
   let cachedIndexHtml: { mtimeMs: number; html: string } | null = null;
   let cachedUpdateStatus: UpdateStatusDTO = createInitialUpdateStatus(pkg.version || "1.0.0");
   let updateCheckInFlight: Promise<UpdateStatusDTO> | null = null;
+  const rateBuckets = new Map<string, number[]>();
+  let lastRatePruneAt = Date.now();
+
+  const pruneRateBuckets = (now: number) => {
+    const cutoff = now - RATE_LIMIT_WINDOW_MS;
+    for (const [key, timestamps] of rateBuckets.entries()) {
+      while (timestamps.length > 0 && timestamps[0] <= cutoff) {
+        timestamps.shift();
+      }
+      if (timestamps.length === 0) {
+        rateBuckets.delete(key);
+      }
+    }
+    if (rateBuckets.size > RATE_LIMIT_MAX_BUCKETS) {
+      const excess = rateBuckets.size - RATE_LIMIT_MAX_BUCKETS;
+      let removed = 0;
+      for (const key of rateBuckets.keys()) {
+        rateBuckets.delete(key);
+        removed++;
+        if (removed >= excess) break;
+      }
+    }
+    lastRatePruneAt = now;
+  };
+
+  const getMultiBotCount = (): number => {
+    const maybeFn = (bot as { getMultiBotCount?: () => number }).getMultiBotCount;
+    if (typeof maybeFn === "function") {
+      try {
+        const count = maybeFn.call(bot);
+        if (typeof count === "number" && Number.isFinite(count)) {
+          return count;
+        }
+      } catch {
+        // Fall back to configured additional bot token count
+      }
+    }
+    return config.additionalBotTokens.length;
+  };
+
+  const buildMeta = (
+    probe?: { reachable: boolean; version: string | null },
+    options?: { isBotOwner?: boolean }
+  ) => ({
+    ...bot.getBotMeta(probe, options),
+    discordActivityEnabled: config.discordActivityEnabled,
+    multiBotCount: getMultiBotCount(),
+  });
 
   const refreshUpdateStatus = async (force = false): Promise<UpdateStatusDTO> => {
     const checkedMs = cachedUpdateStatus.checkedAt ? Date.parse(cachedUpdateStatus.checkedAt) : NaN;
@@ -213,13 +287,53 @@ export function createWebApp(
       return;
     }
     try {
+      const allowActivityEmbed = config.discordActivityEnabled;
+      const frameAncestors = allowActivityEmbed
+        ? "frame-ancestors 'self' https://discord.com https://*.discordsays.com"
+        : "frame-ancestors 'none'";
       c.header("X-Content-Type-Options", "nosniff");
       c.header("Referrer-Policy", "no-referrer");
-      c.header("X-Frame-Options", "DENY");
+      if (!allowActivityEmbed) {
+        c.header("X-Frame-Options", "DENY");
+      }
+      c.header("Content-Security-Policy", `${CSP_BASE_DIRECTIVES}; ${frameAncestors}`);
       c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
     } catch {
       // Ignore immutable response headers
     }
+  });
+
+  app.use("*", async (c, next) => {
+    const path = c.req.path;
+    const rule = RATE_LIMIT_RULES.find((r) => r.matches(path));
+    if (!rule) {
+      return next();
+    }
+
+    const now = Date.now();
+    if (now - lastRatePruneAt >= 30_000 || rateBuckets.size >= RATE_LIMIT_MAX_BUCKETS) {
+      pruneRateBuckets(now);
+    }
+
+    const bucketKey = `${rule.id}:${getClientIp(c)}`;
+    const cutoff = now - RATE_LIMIT_WINDOW_MS;
+    const existing = rateBuckets.get(bucketKey) ?? [];
+    while (existing.length > 0 && existing[0] <= cutoff) {
+      existing.shift();
+    }
+
+    if (existing.length >= rule.maxRequests) {
+      const retryAfterSec = Math.max(1, Math.ceil((existing[0] + RATE_LIMIT_WINDOW_MS - now) / 1000));
+      rateBuckets.delete(bucketKey);
+      rateBuckets.set(bucketKey, existing);
+      c.header("Retry-After", String(retryAfterSec));
+      return c.json({ error: "Too many requests. Please try again shortly." }, 429);
+    }
+
+    existing.push(now);
+    rateBuckets.delete(bucketKey);
+    rateBuckets.set(bucketKey, existing);
+    return next();
   });
 
   // Compress JSON APIs and static JS/CSS/HTML while skipping WebSocket upgrades and binary images
@@ -345,7 +459,11 @@ export function createWebApp(
     const probe = bot.music.isLavalinkConnected() ? undefined : await bot.probeLavalink();
     const session = getSessionFromContext(c, db);
     const isBotOwner = session ? bot.isBotOwner(session.user.id) : false;
-    return c.json(bot.getBotMeta(probe, { isBotOwner }));
+    return c.json(buildMeta(probe, { isBotOwner }));
+  });
+
+  app.get("/api/radio/stations", (c) => {
+    return c.json({ stations: RADIO_STATIONS });
   });
 
   registerSetupRoutes(app, bot, db);
@@ -450,11 +568,88 @@ export function createWebApp(
     return c.json({ ok: true });
   });
 
+  app.post("/api/activity/token", async (c) => {
+    if (!config.discordActivityEnabled) {
+      return c.json({ error: "Discord Activity support is disabled." }, 403);
+    }
+    if (!config.hasOAuthConfig) {
+      return c.json({ error: "Discord OAuth2 is not configured." }, 503);
+    }
+
+    let code = "";
+    try {
+      const payload = (await c.req.json()) as { code?: unknown };
+      if (typeof payload?.code === "string") {
+        code = payload.code.trim();
+      }
+    } catch {
+      return c.json({ error: "Invalid JSON payload." }, 400);
+    }
+
+    if (!code || code.length > 512) {
+      return c.json({ error: "A valid authorization code is required." }, 400);
+    }
+
+    try {
+      const body = new URLSearchParams({
+        client_id: config.discordClientId,
+        client_secret: config.discordClientSecret,
+        grant_type: "authorization_code",
+        code,
+      });
+
+      const tokenRes = await fetch(DISCORD_OAUTH_TOKEN, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: body.toString(),
+        signal: AbortSignal.timeout(8000),
+      });
+
+      if (!tokenRes.ok) {
+        return c.json({ error: "Failed to exchange Discord authorization code." }, 401);
+      }
+
+      const tokenJson = (await tokenRes.json()) as {
+        access_token?: string;
+        refresh_token?: string;
+        expires_in?: number;
+      };
+      if (!tokenJson.access_token) {
+        return c.json({ error: "Failed to exchange Discord authorization code." }, 401);
+      }
+
+      const user = await fetchDiscordUser(tokenJson.access_token);
+      clearGuildCacheForUser(user.id);
+      const tokenExpiresAt =
+        typeof tokenJson.expires_in === "number" && Number.isFinite(tokenJson.expires_in)
+          ? Date.now() + Math.max(60, tokenJson.expires_in) * 1000
+          : Date.now() + 6 * 24 * 60 * 60 * 1000;
+      const session = db.createSession(user, tokenJson.access_token, undefined, {
+        refreshToken: tokenJson.refresh_token ?? null,
+        tokenExpiresAt,
+      });
+      try {
+        setSessionCookie(c, session.id);
+      } catch {
+        // Best-effort cookie write for non-iframe contexts
+      }
+
+      return c.json({
+        access_token: tokenJson.access_token,
+        sessionToken: createSignedSessionCookie(session.id),
+        user,
+      });
+    } catch (error) {
+      console.error("[Auth] Activity token exchange failed:", error);
+      return c.json({ error: "Discord token exchange failed." }, 502);
+    }
+  });
+
   app.get("/api/me", async (c) => {
     const probe = bot.music.isLavalinkConnected() ? undefined : await bot.probeLavalink();
     const session = getSessionFromContext(c, db);
     if (!session) {
-      return c.json({ authenticated: false, meta: bot.getBotMeta(probe) }, 401);
+      return c.json({ authenticated: false, meta: buildMeta(probe) }, 401);
     }
 
     if (!db.hasStoredUserPreferences(session.user.id)) {
@@ -476,7 +671,7 @@ export function createWebApp(
       user: session.user,
       isBotOwner,
       canAccessSystem,
-      meta: bot.getBotMeta(probe, { isBotOwner }),
+      meta: buildMeta(probe, { isBotOwner }),
       guilds,
       preferences,
     });
@@ -694,6 +889,40 @@ export function createWebApp(
       return c.json({ error: res.error }, res.status);
     }
     return c.json(res.stats);
+  });
+
+  app.get("/api/stats/whoknows", (c) => {
+    const session = getSessionFromContext(c, db);
+    if (!session) return c.json({ error: "Unauthorized" }, 401);
+
+    const guildId = (c.req.query("guildId") || "").trim();
+    if (!guildId || !bot.hasGuildAccess(guildId, session.user.id)) {
+      return c.json({ error: "You do not have access to this server." }, 403);
+    }
+
+    const artist = (c.req.query("artist") || "").trim();
+    if (!artist) {
+      return c.json({ error: "Missing artist query parameter." }, 400);
+    }
+
+    return c.json(db.getWhoKnowsArtist(guildId, artist));
+  });
+
+  app.get("/api/stats/leaderboard", (c) => {
+    const session = getSessionFromContext(c, db);
+    if (!session) return c.json({ error: "Unauthorized" }, 401);
+
+    const guildId = (c.req.query("guildId") || "").trim();
+    if (!guildId || !bot.hasGuildAccess(guildId, session.user.id)) {
+      return c.json({ error: "You do not have access to this server." }, 403);
+    }
+
+    const rawPeriod = (c.req.query("period") || "all").trim().toLowerCase();
+    if (rawPeriod !== "month" && rawPeriod !== "year" && rawPeriod !== "all") {
+      return c.json({ error: "Invalid period. Use month, year, or all." }, 400);
+    }
+
+    return c.json(db.getServerLeaderboard(guildId, rawPeriod));
   });
 
   app.get("/api/stats/card.png", async (c) => {
@@ -1074,6 +1303,8 @@ export function createWebApp(
       devDependencies: { ...pkg.devDependencies },
       logCount: getLogCount(),
       update: { ...cachedUpdateStatus },
+      discordActivityEnabled: config.discordActivityEnabled,
+      multiBotCount: getMultiBotCount(),
     };
   };
 

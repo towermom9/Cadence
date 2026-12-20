@@ -241,6 +241,8 @@ interface CachedLavalinkArtifacts {
   ytVersion: string;
   lavasrcVersion: string;
   lavalyricsVersion: string;
+  sponsorblockVersion: string;
+  lavadspxVersion: string;
 }
 
 async function prepareLavalinkCache(
@@ -255,6 +257,8 @@ async function prepareLavalinkCache(
     ytVersion: "aec0f81f607d3a1a74065255d8b2e5557854cbe0",
     lavasrcVersion: "d169a9f",
     lavalyricsVersion: "1.1.0",
+    sponsorblockVersion: "3.0.1",
+    lavadspxVersion: "0.0.5",
   };
 
   const repoJar = join(repoRoot, "lavalink", "Lavalink.jar");
@@ -317,6 +321,24 @@ async function prepareLavalinkCache(
           result.lavalyricsVersion = ver;
         },
       },
+      {
+        name: "sponsorblock-plugin",
+        metaUrl:
+          "https://maven.lavalink.dev/releases/com/github/topi314/sponsorblock/sponsorblock-plugin/maven-metadata.xml",
+        baseUrl:
+          "https://maven.lavalink.dev/releases/com/github/topi314/sponsorblock/sponsorblock-plugin",
+        assign: (ver: string) => {
+          result.sponsorblockVersion = ver;
+        },
+      },
+      {
+        name: "lavadspx-plugin",
+        metaUrl: "https://jitpack.io/com/github/devoxin/lavadspx-plugin/maven-metadata.xml",
+        baseUrl: "https://jitpack.io/com/github/devoxin/lavadspx-plugin",
+        assign: (ver: string) => {
+          result.lavadspxVersion = ver;
+        },
+      },
     ];
 
     for (const spec of pluginSpecs) {
@@ -344,6 +366,8 @@ async function prepareLavalinkCache(
           ytVersion: result.ytVersion,
           lavasrcVersion: result.lavasrcVersion,
           lavalyricsVersion: result.lavalyricsVersion,
+          sponsorblockVersion: result.sponsorblockVersion,
+          lavadspxVersion: result.lavadspxVersion,
         },
         null,
         2
@@ -357,6 +381,8 @@ async function prepareLavalinkCache(
           ytVersion: string;
           lavasrcVersion: string;
           lavalyricsVersion: string;
+          sponsorblockVersion: string;
+          lavadspxVersion: string;
         }>;
         if (typeof parsed.ytVersion === "string" && parsed.ytVersion.trim()) {
           result.ytVersion = parsed.ytVersion.trim();
@@ -366,6 +392,12 @@ async function prepareLavalinkCache(
         }
         if (typeof parsed.lavalyricsVersion === "string" && parsed.lavalyricsVersion.trim()) {
           result.lavalyricsVersion = parsed.lavalyricsVersion.trim();
+        }
+        if (typeof parsed.sponsorblockVersion === "string" && parsed.sponsorblockVersion.trim()) {
+          result.sponsorblockVersion = parsed.sponsorblockVersion.trim();
+        }
+        if (typeof parsed.lavadspxVersion === "string" && parsed.lavadspxVersion.trim()) {
+          result.lavadspxVersion = parsed.lavadspxVersion.trim();
         }
       } catch (err) {
         console.warn(
@@ -378,6 +410,8 @@ async function prepareLavalinkCache(
       `youtube-plugin-${result.ytVersion}.jar`,
       `lavasrc-plugin-${result.lavasrcVersion}.jar`,
       `lavalyrics-plugin-${result.lavalyricsVersion}.jar`,
+      `sponsorblock-plugin-${result.sponsorblockVersion}.jar`,
+      `lavadspx-plugin-${result.lavadspxVersion}.jar`,
     ];
     for (const fileName of expectedNames) {
       const candidate = join(cacheDir, fileName);
@@ -399,8 +433,16 @@ async function prepareLavalinkCache(
 
 export function transformLavalinkYamlForPortable(
   templateYml: string,
-  versions: { ytVersion: string; lavasrcVersion: string; lavalyricsVersion: string }
+  versions: {
+    ytVersion: string;
+    lavasrcVersion: string;
+    lavalyricsVersion: string;
+    sponsorblockVersion?: string;
+    lavadspxVersion?: string;
+  }
 ): string {
+  const sponsorblockVersion = versions.sponsorblockVersion ?? "3.0.1";
+  const lavadspxVersion = versions.lavadspxVersion ?? "0.0.5";
   return templateYml
     .replace("address: 0.0.0.0", "address: 127.0.0.1")
     .replace(/url:\s*"\$\{YT_CIPHER_URL:[^}]*\}"/g, 'url: "${YT_CIPHER_URL:}"')
@@ -420,6 +462,14 @@ export function transformLavalinkYamlForPortable(
     .replace(
       /\$\{LAVALYRICS_PLUGIN_VERSION:[^}]+\}/g,
       `\${LAVALYRICS_PLUGIN_VERSION:${versions.lavalyricsVersion}}`
+    )
+    .replace(
+      /\$\{SPONSORBLOCK_PLUGIN_VERSION:[^}]+\}/g,
+      `\${SPONSORBLOCK_PLUGIN_VERSION:${sponsorblockVersion}}`
+    )
+    .replace(
+      /\$\{LAVADSPX_PLUGIN_VERSION:[^}]+\}/g,
+      `\${LAVADSPX_PLUGIN_VERSION:${lavadspxVersion}}`
     );
 }
 

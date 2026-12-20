@@ -16,38 +16,65 @@ import {
   InteractionContextType,
   type MessageActionRowComponentBuilder,
   MessageFlags,
+  PermissionFlagsBits,
   PermissionsBitField,
+  Routes,
   SlashCommandBuilder,
   StringSelectMenuBuilder,
   type ButtonInteraction,
+  type ChannelSelectMenuInteraction,
   type ChatInputCommandInteraction,
   type GuildMember,
   type Interaction,
+  type LocalizationMap,
   type Message,
+  type ModalSubmitInteraction,
+  type RoleSelectMenuInteraction,
   type StringSelectMenuInteraction,
 } from "discord.js";
+import { splitArtists } from "@shared/artists";
+import { DISCORD_COMMAND_LOCALIZATIONS, dt, resolveDiscordLocale } from "@shared/i18n/discord";
 import { parseSyncedLyrics, type SyncedLine } from "@shared/lrc";
 import { collectSaveableQueueTracks } from "@shared/queue";
+import { RADIO_STATIONS, findRadioStation } from "@shared/radio";
 import { getZonedDateTime, isValidTimeZone } from "@shared/timezone";
 import type {
   AppMetaDTO,
+  AudioOutputMode,
+  EqualizerBandDTO,
   FilterPreset,
   GuildSummaryDTO,
   ListeningStatsDTO,
   RepeatModeType,
   SearchSource,
   SleepTimerAction,
+  SponsorBlockSegment,
+  SupportedLocale,
   ToastLevel,
   TrackDTO,
   WrappedPeriod,
   WrappedScope,
 } from "@shared/types";
 import type { SearchPlatform } from "lavalink-client";
+import {
+  buildLeaderboardEmbed,
+  buildPaginatedHistoryPayload,
+  buildPaginatedQueuePayload,
+  buildQuickAddModal,
+  buildQuizRoundPayload,
+  buildQuizScoreboardEmbed,
+  buildSettingsPanelComponentsV2,
+  buildWhoKnowsEmbed,
+  PANEL_TOGGLE_KEYS,
+  type PanelToggleKey,
+} from "./botUi";
 import { TtlCache } from "./cache";
 import { config } from "./config";
 import type { CadenceDatabase } from "./db";
 import { fetchLyrics, stripEnhancedLrcTags } from "./lyrics";
+import type { WorkerBotSummary } from "./multiBot";
 import { MusicService, trackToDTO, userToRequester } from "./music";
+import { MusicQuizManager, type QuizSource } from "./quiz";
 import { formatListeningHours, renderWrappedCardPng } from "./wrapped";
 
 export interface DiscordOAuthGuild {
@@ -93,7 +120,16 @@ const SEARCH_SOURCES: { name: string; value: SearchSource }[] = [
 
 const FILTER_CHOICES: { name: string; value: FilterPreset }[] = [
   { name: "Off (Reset)", value: "none" },
-  { name: "Bass Boost", value: "bassboost" },
+  { name: "Bass Boost (Medium)", value: "bassboost" },
+  { name: "Bass Boost (Low)", value: "bassboost_low" },
+  { name: "Bass Boost (High)", value: "bassboost_high" },
+  { name: "Better Music", value: "better_music" },
+  { name: "Rock", value: "rock" },
+  { name: "Pop", value: "pop" },
+  { name: "Electronic", value: "electronic" },
+  { name: "Classic", value: "classic" },
+  { name: "Gaming", value: "gaming" },
+  { name: "Full Sound", value: "full_sound" },
   { name: "Nightcore", value: "nightcore" },
   { name: "Vaporwave", value: "vaporwave" },
   { name: "8D Rotation", value: "8d" },
@@ -101,7 +137,53 @@ const FILTER_CHOICES: { name: string; value: FilterPreset }[] = [
   { name: "Low Pass", value: "lowpass" },
   { name: "Tremolo", value: "tremolo" },
   { name: "Vibrato", value: "vibrato" },
+  { name: "Normalize", value: "normalize" },
+  { name: "Echo", value: "echo" },
 ];
+
+const EQ_PRESET_CHOICES: { name: string; value: FilterPreset }[] = [
+  { name: "Flat (Reset)", value: "none" },
+  { name: "Bass Boost (Medium)", value: "bassboost" },
+  { name: "Bass Boost (Low)", value: "bassboost_low" },
+  { name: "Bass Boost (High)", value: "bassboost_high" },
+  { name: "Better Music", value: "better_music" },
+  { name: "Rock", value: "rock" },
+  { name: "Pop", value: "pop" },
+  { name: "Electronic", value: "electronic" },
+  { name: "Classic", value: "classic" },
+  { name: "Gaming", value: "gaming" },
+  { name: "Full Sound", value: "full_sound" },
+];
+
+const QUIZ_SOURCE_CHOICES: { name: string; value: QuizSource }[] = [
+  { name: "Server History", value: "history" },
+  { name: "Pop Hits", value: "pop" },
+  { name: "Rock Anthems", value: "rock" },
+  { name: "Electronic / EDM", value: "electronic" },
+  { name: "Anime Openings", value: "anime" },
+  { name: "Hip-Hop", value: "hiphop" },
+  { name: "K-Pop", value: "kpop" },
+  { name: "2000s Throwbacks", value: "2000s" },
+  { name: "2010s Hits", value: "2010s" },
+  { name: "Personal Playlist", value: "playlist" },
+];
+
+const SPONSORBLOCK_VALID_SEGMENTS = new Set<SponsorBlockSegment>([
+  "sponsor",
+  "selfpromo",
+  "interaction",
+  "intro",
+  "outro",
+  "preview",
+  "music_offtopic",
+  "filler",
+]);
+
+const BOT_INVITE_PERMISSIONS = (
+  BigInt(36700160) | PermissionFlagsBits.SetVoiceChannelStatus
+).toString();
+
+const PANEL_TOGGLE_KEY_SET = new Set<string>(PANEL_TOGGLE_KEYS);
 
 export function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "0:00";
@@ -185,8 +267,16 @@ export class CadenceBot {
   >();
   private liveLyricsGenerations = new Map<string, number>();
   private wrappedSchedulerTimer: ReturnType<typeof setInterval> | null = null;
-  private lastNonZeroVolume = new Map<string, number>();
   private buttonCooldowns = new Map<string, number>();
+  private quiz!: MusicQuizManager;
+  private quizRoundMessages = new Map<string, { channelId: string; messageId: string }>();
+  private lastVoiceStatuses = new Map<string, { status: string; updatedAt: number }>();
+  private lastStageTopics = new Map<string, string>();
+  private lastPresenceUpdate = 0;
+  private lastPresenceSignature = "";
+  private presenceTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly isWorkerInstance: boolean;
+  private readonly workerIndex: number;
   private onGuildStateChange: (guildId: string) => void;
   private onGuildToast: (guildId: string, level: ToastLevel, message: string) => void;
   private onPositionSync?: (guildId: string, position: number, playing: boolean, paused: boolean) => void;
@@ -198,11 +288,23 @@ export class CadenceBot {
   constructor(
     private db: CadenceDatabase,
     onGuildStateChange?: (guildId: string) => void,
-    onGuildToast?: (guildId: string, level: ToastLevel, message: string) => void
+    onGuildToast?: (guildId: string, level: ToastLevel, message: string) => void,
+    opts?: { isWorkerInstance?: boolean; workerIndex?: number }
   ) {
     this.onGuildStateChange = onGuildStateChange ?? (() => {});
     this.onGuildToast = onGuildToast ?? (() => {});
+    this.isWorkerInstance = Boolean(opts?.isWorkerInstance);
+    this.workerIndex = opts?.workerIndex ?? 0;
     this.initClientAndMusic();
+  }
+
+  getWorkerSummary(): WorkerBotSummary {
+    return {
+      index: this.workerIndex,
+      ready: this.isReady(),
+      username: this.client.user?.username ?? null,
+      guildCount: this.client.guilds.cache.size,
+    };
   }
 
   private initClientAndMusic(): void {
@@ -227,6 +329,9 @@ export class CadenceBot {
       }
     );
     this.music.setBotOwnerChecker((userId) => this.isBotOwner(userId));
+    this.music.setVoiceConnectedHandler((guildId, voiceChannelId) =>
+      this.handleVoiceConnected(guildId, voiceChannelId)
+    );
     if (this.onPositionSync) {
       this.music.setPositionSyncHandler(this.onPositionSync);
     }
@@ -234,24 +339,109 @@ export class CadenceBot {
       this.music.setLavalinkStatusChangeHandler(this.onLavalinkStatusChange);
     }
 
+    this.quiz = new MusicQuizManager(this.music, {
+      onRoundStart: async (guildId, textChannelId, view) => {
+        const ch = await this.fetchSendableChannel(textChannelId);
+        if (!ch) return;
+        const sent = await ch.send(buildQuizRoundPayload(view, guildId)).catch(() => null);
+        if (sent) {
+          this.quizRoundMessages.set(guildId, { channelId: sent.channelId, messageId: sent.id });
+        }
+      },
+      onCorrectGuess: async (_guildId, textChannelId, guess) => {
+        if (guess.via !== "artist") return;
+        const ch = await this.fetchSendableChannel(textChannelId);
+        if (!ch) return;
+        const msg = await ch
+          .send({
+            embeds: [
+              this.buildBotEmbed(
+                `**${guess.username}** guessed the artist! **+${guess.points} pt** bonus.`,
+                { tone: "success", guildId: _guildId }
+              ),
+            ],
+          })
+          .catch(() => null);
+        if (msg) {
+          this.trackBotReply(_guildId, msg.channelId, msg.id, 10_000);
+        }
+      },
+      onRoundEnd: async (guildId, textChannelId, result) => {
+        const prevRef = this.quizRoundMessages.get(guildId);
+        this.quizRoundMessages.delete(guildId);
+        if (prevRef) {
+          const oldCh = await this.fetchSendableChannel(prevRef.channelId);
+          if (oldCh && "messages" in oldCh) {
+            const oldMsg = await oldCh.messages.fetch(prevRef.messageId).catch(() => null);
+            if (oldMsg) {
+              await oldMsg.edit({ components: [] }).catch(() => {});
+            }
+          }
+        }
+        if (result.reason === "stopped") return;
+        const ch = await this.fetchSendableChannel(textChannelId);
+        if (!ch) return;
+        const answer = `Answer: **${result.track.title}** by *${result.track.author}*`;
+        const detail = result.winner
+          ? `**${result.winner.username}** got it via ${result.winner.via} (**+${result.winner.points} pt${result.winner.points === 1 ? "" : "s"}**).\n${answer}`
+          : `Time is up!\n${answer}`;
+        await ch
+          .send({
+            embeds: [
+              buildQuizScoreboardEmbed(
+                `Round ${result.round}/${result.totalRounds} Complete`,
+                result.scores,
+                detail
+              ),
+            ],
+          })
+          .catch(() => {});
+      },
+      onQuizEnd: async (_guildId, textChannelId, result) => {
+        const ch = await this.fetchSendableChannel(textChannelId);
+        if (!ch) return;
+        const title =
+          result.reason === "completed"
+            ? "Music Quiz Finished!"
+            : result.reason === "stopped"
+              ? "Music Quiz Stopped"
+              : "Music Quiz Ended";
+        await ch
+          .send({
+            embeds: [buildQuizScoreboardEmbed(title, result.scores)],
+          })
+          .catch(() => {});
+      },
+    });
+
     this.music.setControllerEventHandler((event, guildId) => {
       if (event === "trackStart") {
-        void this.invokeController(guildId, { repostIfStale: true });
-        if (this.db.getGuildSettings(guildId).liveLyricsInChat) {
+        const settings = this.db.getGuildSettings(guildId);
+        if (settings.announceNowPlaying) {
+          void this.invokeController(guildId, { repostIfStale: true });
+        }
+        if (settings.liveLyricsInChat) {
           void this.startLiveLyricsSession(guildId);
         } else {
           void this.stopLiveLyricsSession(guildId);
         }
+        void this.updateVoiceChannelStatusForCurrentTrack(guildId);
+        this.schedulePresenceRefresh();
       } else if (event === "stateChange") {
         this.scheduleControllerUpdate(guildId);
+        this.schedulePresenceRefresh();
       } else if (event === "queueEnd") {
         void this.invokeController(guildId, { repostIfStale: false });
         void this.stopLiveLyricsSession(guildId);
+        void this.updateVoiceChannelStatus(guildId, null);
+        this.schedulePresenceRefresh();
       } else if (event === "playerDestroy") {
         void this.deleteControllerMessage(guildId);
         void this.clearStatusMessage(guildId);
         void this.clearBotReplies(guildId);
         void this.stopLiveLyricsSession(guildId);
+        void this.updateVoiceChannelStatus(guildId, null);
+        this.schedulePresenceRefresh();
       }
     });
 
@@ -286,6 +476,13 @@ export class CadenceBot {
       clearInterval(this.wrappedSchedulerTimer);
       this.wrappedSchedulerTimer = null;
     }
+    if (this.presenceTimer) {
+      clearTimeout(this.presenceTimer);
+      this.presenceTimer = null;
+    }
+    if (this.quiz) {
+      this.quiz.destroy();
+    }
     this.controllerTimers.clear();
     this.controllerMessages.clear();
     this.controllerQueues.clear();
@@ -293,6 +490,9 @@ export class CadenceBot {
     this.statusMessageTimers.clear();
     this.recentBotReplies.clear();
     this.liveLyricsSessions.clear();
+    this.quizRoundMessages.clear();
+    this.lastVoiceStatuses.clear();
+    this.lastStageTopics.clear();
   }
 
   private async resetClient(): Promise<void> {
@@ -480,7 +680,7 @@ export class CadenceBot {
     const canInvite = !ownerOnlyInvites || Boolean(options?.isBotOwner);
     const inviteUrl =
       clientId && canInvite
-        ? `https://discord.com/oauth2/authorize?client_id=${clientId}&permissions=36700160&scope=bot%20applications.commands`
+        ? `https://discord.com/oauth2/authorize?client_id=${clientId}&permissions=${BOT_INVITE_PERMISSIONS}&scope=bot%20applications.commands`
         : null;
 
     const managerConnected = this.music.isLavalinkConnected();
@@ -508,7 +708,199 @@ export class CadenceBot {
       oauthConfigured: config.hasOAuthConfig,
       redirectUri: config.discordRedirectUri,
       appVersion: pkg.version || "1.0.0",
+      discordActivityEnabled: config.discordActivityEnabled,
     };
+  }
+
+  private async fetchSendableChannel(channelId: string) {
+    const ch =
+      this.client.channels.cache.get(channelId) ??
+      (await this.client.channels.fetch(channelId).catch(() => null));
+    if (!ch || !ch.isTextBased() || !("send" in ch)) return null;
+    return ch;
+  }
+
+  private renderVoiceStatusTemplate(template: string, track: TrackDTO): string {
+    const raw = (template || "{title} - {artist}").trim();
+    const duration = track.isStream ? "LIVE" : formatDuration(track.duration);
+    const artist = (track.author || "Unknown Artist").replace(/\s*-\s*topic$/i, "").trim();
+    const interpolated = raw
+      .replace(/\{title\}/gi, track.title || "Track")
+      .replace(/\{artist\}/gi, artist)
+      .replace(/\{duration\}/gi, duration)
+      .trim();
+    return interpolated.slice(0, 500);
+  }
+
+  private async updateStageTopic(
+    guild: import("discord.js").Guild,
+    channelId: string,
+    topic: string | null
+  ): Promise<void> {
+    const nextTopic = topic ? topic.trim().slice(0, 120) : "";
+    if (this.lastStageTopics.get(channelId) === nextTopic) return;
+    const ch = guild.channels.cache.get(channelId);
+    if (!ch || ch.type !== ChannelType.GuildStageVoice) return;
+    const me = guild.members.me;
+    if (
+      !me ||
+      (!me.permissionsIn(ch).has(PermissionFlagsBits.ManageChannels) &&
+        !me.permissionsIn(ch).has(PermissionFlagsBits.MuteMembers) &&
+        !me.permissionsIn(ch).has(PermissionFlagsBits.MoveMembers))
+    ) {
+      return;
+    }
+    const stageInstance = ch.stageInstance;
+    if (!stageInstance) return;
+    this.lastStageTopics.set(channelId, nextTopic);
+    await stageInstance.setTopic(nextTopic || "Music playback").catch(() => {});
+  }
+
+  private async handleVoiceConnected(guildId: string, voiceChannelId: string): Promise<void> {
+    const guild = this.client.guilds.cache.get(guildId);
+    if (!guild) return;
+    const ch =
+      guild.channels.cache.get(voiceChannelId) ??
+      (await guild.channels.fetch(voiceChannelId).catch(() => null));
+    if (!ch || ch.type !== ChannelType.GuildStageVoice) return;
+    const me = guild.members.me;
+    if (!me) return;
+    try {
+      await me.voice.setSuppressed(false);
+    } catch {
+      await me.voice.setRequestToSpeak(true).catch(() => {});
+    }
+    const settings = this.db.getGuildSettings(guildId);
+    const current = this.music.serializePlayer(guildId).current;
+    if (settings.voiceChannelStatusEnabled && current) {
+      await this.updateStageTopic(
+        guild,
+        voiceChannelId,
+        this.renderVoiceStatusTemplate(settings.voiceChannelStatusTemplate, current)
+      );
+    }
+  }
+
+  private async updateVoiceChannelStatusForCurrentTrack(guildId: string): Promise<void> {
+    const settings = this.db.getGuildSettings(guildId);
+    if (!settings.voiceChannelStatusEnabled) return;
+    const current = this.music.serializePlayer(guildId).current;
+    if (!current) {
+      await this.updateVoiceChannelStatus(guildId, null);
+      return;
+    }
+    const text = this.renderVoiceStatusTemplate(settings.voiceChannelStatusTemplate, current);
+    await this.updateVoiceChannelStatus(guildId, text);
+  }
+
+  async updateVoiceChannelStatus(guildId: string, statusText: string | null): Promise<void> {
+    const guild = this.client.guilds.cache.get(guildId);
+    if (!guild) return;
+    const vcId =
+      this.music.getPlayer(guildId)?.voiceChannelId ??
+      guild.members.me?.voice.channelId ??
+      null;
+    if (!vcId) return;
+
+    const settings = this.db.getGuildSettings(guildId);
+    const prev = this.lastVoiceStatuses.get(vcId);
+    if (statusText !== null && !settings.voiceChannelStatusEnabled) return;
+    if (statusText === null && !prev && !this.lastStageTopics.has(vcId)) return;
+
+    const ch =
+      guild.channels.cache.get(vcId) ??
+      (await guild.channels.fetch(vcId).catch(() => null));
+    if (!ch) return;
+
+    if (ch.type === ChannelType.GuildStageVoice) {
+      await this.updateStageTopic(guild, vcId, statusText);
+      return;
+    }
+    if (ch.type !== ChannelType.GuildVoice) return;
+
+    const me = guild.members.me;
+    if (!me || !me.permissionsIn(ch).has(PermissionFlagsBits.SetVoiceChannelStatus)) {
+      return;
+    }
+
+    const next = statusText ? statusText.trim().slice(0, 500) : "";
+    const now = Date.now();
+    if (prev && prev.status === next) return;
+    if (statusText !== null && prev && now - prev.updatedAt < 4_000) return;
+
+    this.lastVoiceStatuses.set(vcId, { status: next, updatedAt: now });
+    try {
+      await this.client.rest.put(Routes.channelVoiceStatus(vcId), {
+        body: { status: next || null },
+      });
+    } catch {
+      // Swallow HTTP 403/429 and transient Discord voice-status failures quietly
+    }
+  }
+
+  private schedulePresenceRefresh(): void {
+    const elapsed = Date.now() - this.lastPresenceUpdate;
+    if (elapsed >= 15_000) {
+      if (this.presenceTimer) {
+        clearTimeout(this.presenceTimer);
+        this.presenceTimer = null;
+      }
+      this.refreshBotPresence();
+      return;
+    }
+    if (this.presenceTimer) return;
+    this.presenceTimer = setTimeout(() => {
+      this.presenceTimer = null;
+      this.refreshBotPresence();
+    }, 15_000 - elapsed);
+  }
+
+  private refreshBotPresence(): void {
+    const user = this.client.user;
+    if (!user) return;
+    let playingCount = 0;
+    let soloLabel = "";
+    for (const guild of this.client.guilds.cache.values()) {
+      const player = this.music.getPlayer(guild.id);
+      if (player && player.playing && !player.paused && player.queue.current) {
+        playingCount += 1;
+        if (playingCount === 1) {
+          const dto = trackToDTO(player.queue.current);
+          const artist = (dto.author || "").replace(/\s*-\s*topic$/i, "").trim();
+          soloLabel = artist ? `🎵 ${dto.title} - ${artist}` : `🎵 ${dto.title}`;
+        }
+      }
+    }
+
+    const nextName =
+      playingCount === 1
+        ? soloLabel.slice(0, 128)
+        : playingCount >= 2
+          ? `${playingCount} voice channels | /play`
+          : "/play | Cadence Dashboard";
+    if (nextName === this.lastPresenceSignature) return;
+    this.lastPresenceSignature = nextName;
+    this.lastPresenceUpdate = Date.now();
+    user.setPresence({
+      activities: [{ name: nextName, type: ActivityType.Listening }],
+      status: "online",
+    });
+  }
+
+  private async maybeSpeakIdleAnnouncement(
+    guildId: string,
+    voiceChannelId: string,
+    text: string,
+    requester: ReturnType<typeof userToRequester>,
+    textChannelId?: string
+  ): Promise<void> {
+    if (!config.floweryTtsEnabled) return;
+    if (!this.db.getGuildSettings(guildId).ttsAnnouncements) return;
+    const player = this.music.getPlayer(guildId);
+    if (player && (player.playing || player.queue.current)) return;
+    await this.music
+      .speakTts(guildId, voiceChannelId, text, requester, textChannelId)
+      .catch(() => {});
   }
 
   getUserVoiceChannelId(guildId: string, userId: string): string | null {
@@ -1166,22 +1558,24 @@ export class CadenceBot {
 
       await this.hydrateBotOwnerIds();
 
-      readyClient.user.setPresence({
-        activities: [{ name: "/play | Cadence Dashboard", type: ActivityType.Listening }],
-        status: "online",
-      });
+      this.refreshBotPresence();
 
-      // Run slash command sync immediately and independently of Lavalink initialization
-      await Promise.all([
-        this.registerSlashCommands().catch((error) => {
-          console.error("[Bot] Failed to register slash commands:", error);
-        }),
+      // Run slash command sync immediately (primary instance only) and independently of Lavalink initialization
+      const initTasks: Promise<unknown>[] = [
         this.music.init(readyClient.user.id, readyClient.user.username).catch((error) => {
           console.error("[Lavalink] Failed to initialize manager:", error);
         }),
-      ]);
+      ];
+      if (!this.isWorkerInstance) {
+        initTasks.push(
+          this.registerSlashCommands().catch((error) => {
+            console.error("[Bot] Failed to register slash commands:", error);
+          })
+        );
+      }
+      await Promise.all(initTasks);
 
-      if (!this.wrappedSchedulerTimer) {
+      if (!this.isWorkerInstance && !this.wrappedSchedulerTimer) {
         this.wrappedSchedulerTimer = setInterval(() => {
           void this.runMonthlyWrappedCheck().catch(() => {});
         }, 15 * 60_000);
@@ -1489,6 +1883,11 @@ export class CadenceBot {
             .setDescription("Filter preset")
             .setRequired(true)
             .addChoices(...FILTER_CHOICES)
+        )
+        .addBooleanOption((opt) =>
+          opt
+            .setName("stack")
+            .setDescription("Stack with active filters instead of replacing")
         ),
       new SlashCommandBuilder()
         .setName("speed")
@@ -1541,7 +1940,7 @@ export class CadenceBot {
             .setName("view")
             .setDescription("View tracks inside a saved playlist")
             .addStringOption((opt) =>
-              opt.setName("name").setDescription("Playlist name").setRequired(true)
+              opt.setName("name").setDescription("Playlist name").setRequired(true).setAutocomplete(true)
             )
         )
         .addSubcommand((sub) =>
@@ -1557,7 +1956,7 @@ export class CadenceBot {
             .setName("add")
             .setDescription("Save the currently playing track to a playlist")
             .addStringOption((opt) =>
-              opt.setName("name").setDescription("Playlist name").setRequired(true)
+              opt.setName("name").setDescription("Playlist name").setRequired(true).setAutocomplete(true)
             )
         )
         .addSubcommand((sub) =>
@@ -1565,7 +1964,7 @@ export class CadenceBot {
             .setName("savequeue")
             .setDescription("Save the current track and queue to a playlist")
             .addStringOption((opt) =>
-              opt.setName("name").setDescription("Playlist name").setRequired(true)
+              opt.setName("name").setDescription("Playlist name").setRequired(true).setAutocomplete(true)
             )
         )
         .addSubcommand((sub) =>
@@ -1573,7 +1972,7 @@ export class CadenceBot {
             .setName("remove")
             .setDescription("Remove a track from a playlist by 1-based position")
             .addStringOption((opt) =>
-              opt.setName("name").setDescription("Playlist name").setRequired(true)
+              opt.setName("name").setDescription("Playlist name").setRequired(true).setAutocomplete(true)
             )
             .addIntegerOption((opt) =>
               opt.setName("position").setDescription("1-based track position").setRequired(true).setMinValue(1)
@@ -1584,7 +1983,7 @@ export class CadenceBot {
             .setName("rename")
             .setDescription("Rename one of your playlists")
             .addStringOption((opt) =>
-              opt.setName("name").setDescription("Current playlist name").setRequired(true)
+              opt.setName("name").setDescription("Current playlist name").setRequired(true).setAutocomplete(true)
             )
             .addStringOption((opt) =>
               opt.setName("new_name").setDescription("New playlist name").setRequired(true)
@@ -1595,7 +1994,26 @@ export class CadenceBot {
             .setName("play")
             .setDescription("Queue all tracks from a saved playlist")
             .addStringOption((opt) =>
-              opt.setName("name").setDescription("Playlist name").setRequired(true)
+              opt.setName("name").setDescription("Playlist name").setRequired(true).setAutocomplete(true)
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("import")
+            .setDescription("Import a playlist from a supported URL")
+            .addStringOption((opt) =>
+              opt.setName("url").setDescription("Playlist URL").setRequired(true)
+            )
+            .addStringOption((opt) =>
+              opt.setName("name").setDescription("Optional custom playlist name").setMaxLength(60)
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("sync")
+            .setDescription("Re-sync an imported playlist from its source URL")
+            .addStringOption((opt) =>
+              opt.setName("name").setDescription("Playlist name").setRequired(true).setAutocomplete(true)
             )
         )
         .addSubcommand((sub) =>
@@ -1603,7 +2021,7 @@ export class CadenceBot {
             .setName("delete")
             .setDescription("Delete one of your playlists")
             .addStringOption((opt) =>
-              opt.setName("name").setDescription("Playlist name").setRequired(true)
+              opt.setName("name").setDescription("Playlist name").setRequired(true).setAutocomplete(true)
             )
         ),
       new SlashCommandBuilder()
@@ -1617,7 +2035,7 @@ export class CadenceBot {
             .setName("view")
             .setDescription("View tracks and contributors in a Community Playlist")
             .addStringOption((opt) =>
-              opt.setName("name").setDescription("Community playlist name").setRequired(true)
+              opt.setName("name").setDescription("Community playlist name").setRequired(true).setAutocomplete(true)
             )
         )
         .addSubcommand((sub) =>
@@ -1633,7 +2051,7 @@ export class CadenceBot {
             .setName("add")
             .setDescription("Add the current song or a search query to a Community Playlist")
             .addStringOption((opt) =>
-              opt.setName("name").setDescription("Community playlist name").setRequired(true)
+              opt.setName("name").setDescription("Community playlist name").setRequired(true).setAutocomplete(true)
             )
             .addStringOption((opt) =>
               opt.setName("query").setDescription("Song name or URL (leave empty for current song)")
@@ -1644,7 +2062,7 @@ export class CadenceBot {
             .setName("savequeue")
             .setDescription("Save the current queue into a server Community Playlist")
             .addStringOption((opt) =>
-              opt.setName("name").setDescription("Community playlist name").setRequired(true).setMaxLength(64)
+              opt.setName("name").setDescription("Community playlist name").setRequired(true).setMaxLength(64).setAutocomplete(true)
             )
         )
         .addSubcommand((sub) =>
@@ -1652,10 +2070,40 @@ export class CadenceBot {
             .setName("play")
             .setDescription("Play a server Community Playlist in your voice channel")
             .addStringOption((opt) =>
-              opt.setName("name").setDescription("Community playlist name").setRequired(true)
+              opt.setName("name").setDescription("Community playlist name").setRequired(true).setAutocomplete(true)
             )
             .addBooleanOption((opt) =>
               opt.setName("shuffle").setDescription("Shuffle tracks before playing")
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("remove")
+            .setDescription("Remove a track from a Community Playlist by position")
+            .addStringOption((opt) =>
+              opt.setName("name").setDescription("Community playlist name").setRequired(true).setAutocomplete(true)
+            )
+            .addIntegerOption((opt) =>
+              opt.setName("position").setDescription("1-based track position").setRequired(true).setMinValue(1)
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("rename")
+            .setDescription("Rename a Community Playlist")
+            .addStringOption((opt) =>
+              opt.setName("name").setDescription("Current Community playlist name").setRequired(true).setAutocomplete(true)
+            )
+            .addStringOption((opt) =>
+              opt.setName("newname").setDescription("New playlist name").setRequired(true).setMaxLength(64)
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("delete")
+            .setDescription("Delete a Community Playlist")
+            .addStringOption((opt) =>
+              opt.setName("name").setDescription("Community playlist name").setRequired(true).setAutocomplete(true)
             )
         ),
       new SlashCommandBuilder()
@@ -1927,17 +2375,254 @@ export class CadenceBot {
         )
         .addSubcommand((sub) =>
           sub.setName("reset").setDescription("Reset all server settings back to factory defaults")
+        )
+        .addSubcommand((sub) =>
+          sub.setName("panel").setDescription("Open the interactive Components v2 server settings panel")
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("roles")
+            .setDescription("Configure DJ, Access, and Admin roles")
+            .addStringOption((opt) =>
+              opt
+                .setName("target")
+                .setDescription("Which role tier to configure")
+                .setRequired(true)
+                .addChoices(
+                  { name: "DJ Role", value: "dj" },
+                  { name: "Access Roles", value: "access" },
+                  { name: "Admin Roles", value: "admin" }
+                )
+            )
+            .addStringOption((opt) =>
+              opt
+                .setName("action")
+                .setDescription("Action to perform")
+                .setRequired(true)
+                .addChoices(
+                  { name: "Add", value: "add" },
+                  { name: "Remove", value: "remove" },
+                  { name: "Set", value: "set" },
+                  { name: "Clear", value: "clear" }
+                )
+            )
+            .addRoleOption((opt) =>
+              opt.setName("role").setDescription("Target Discord role (omit when clearing)")
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("channels")
+            .setDescription("Configure allowed text and voice channels")
+            .addStringOption((opt) =>
+              opt
+                .setName("target")
+                .setDescription("Which restriction list to update")
+                .setRequired(true)
+                .addChoices(
+                  { name: "Allowed Text Channels", value: "allowedtext" },
+                  { name: "Allowed Voice Channels", value: "allowedvoice" }
+                )
+            )
+            .addStringOption((opt) =>
+              opt
+                .setName("action")
+                .setDescription("Action to perform")
+                .setRequired(true)
+                .addChoices(
+                  { name: "Add", value: "add" },
+                  { name: "Remove", value: "remove" },
+                  { name: "Clear", value: "clear" }
+                )
+            )
+            .addChannelOption((opt) =>
+              opt
+                .setName("channel")
+                .setDescription("Target text or voice channel (omit when clearing)")
+                .addChannelTypes(
+                  ChannelType.GuildText,
+                  ChannelType.GuildAnnouncement,
+                  ChannelType.GuildVoice,
+                  ChannelType.GuildStageVoice
+                )
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("vcstatus")
+            .setDescription("Configure voice channel status and Now Playing announcements")
+            .addBooleanOption((opt) =>
+              opt.setName("enabled").setDescription("Update voice channel status with current song")
+            )
+            .addStringOption((opt) =>
+              opt
+                .setName("template")
+                .setDescription("Status template ({title}, {artist}, {duration})")
+                .setMaxLength(200)
+            )
+            .addBooleanOption((opt) =>
+              opt.setName("announce").setDescription("Auto-post Now Playing controller on track start")
+            )
+        )
+        .addSubcommand((sub) =>
+          sub
+            .setName("sponsorblock")
+            .setDescription("Configure SponsorBlock auto-skip and TTS announcements")
+            .addBooleanOption((opt) =>
+              opt.setName("enabled").setDescription("Auto-skip sponsor and non-music segments")
+            )
+            .addStringOption((opt) =>
+              opt
+                .setName("segments")
+                .setDescription("Comma-separated segment types (e.g. sponsor,selfpromo,intro)")
+                .setMaxLength(200)
+            )
+            .addBooleanOption((opt) =>
+              opt.setName("tts").setDescription("Enable TTS announcements when idle")
+            )
+        ),
+      new SlashCommandBuilder()
+        .setName("removedupes")
+        .setDescription("Remove duplicate tracks from the upcoming queue"),
+      new SlashCommandBuilder()
+        .setName("leavecleanup")
+        .setDescription("Remove queued tracks from members who left the voice channel"),
+      new SlashCommandBuilder()
+        .setName("removerange")
+        .setDescription("Remove a range of tracks from the upcoming queue")
+        .addIntegerOption((opt) =>
+          opt.setName("start").setDescription("Start 1-based queue position").setRequired(true).setMinValue(1)
+        )
+        .addIntegerOption((opt) =>
+          opt.setName("end").setDescription("End 1-based queue position").setRequired(true).setMinValue(1)
+        ),
+      new SlashCommandBuilder()
+        .setName("reverse")
+        .setDescription("Reverse the order of upcoming tracks in the queue"),
+      new SlashCommandBuilder()
+        .setName("bump")
+        .setDescription("Move a queued track to play next")
+        .addIntegerOption((opt) =>
+          opt.setName("position").setDescription("1-based queue position").setRequired(true).setMinValue(1)
+        ),
+      new SlashCommandBuilder()
+        .setName("eq")
+        .setDescription("Adjust the 15-band equalizer preset, band gain, or audio output")
+        .addStringOption((opt) =>
+          opt
+            .setName("preset")
+            .setDescription("Equalizer preset")
+            .addChoices(...EQ_PRESET_CHOICES)
+        )
+        .addIntegerOption((opt) =>
+          opt.setName("band").setDescription("Band index (0 - 14)").setMinValue(0).setMaxValue(14)
+        )
+        .addNumberOption((opt) =>
+          opt
+            .setName("gain")
+            .setDescription("Band gain (-0.25 to 1.0)")
+            .setMinValue(-0.25)
+            .setMaxValue(1.0)
+        )
+        .addStringOption((opt) =>
+          opt
+            .setName("output")
+            .setDescription("Audio output channel mode")
+            .addChoices(
+              { name: "Stereo", value: "stereo" },
+              { name: "Mono", value: "mono" },
+              { name: "Left", value: "left" },
+              { name: "Right", value: "right" }
+            )
+        ),
+      new SlashCommandBuilder()
+        .setName("radio")
+        .setDescription("Play a live radio station or stream URL")
+        .addStringOption((opt) =>
+          opt
+            .setName("station")
+            .setDescription("Built-in station name or direct stream URL")
+            .setRequired(true)
+            .setAutocomplete(true)
+        ),
+      new SlashCommandBuilder()
+        .setName("quiz")
+        .setDescription("Start a music guessing quiz game in your voice channel")
+        .addSubcommand((sub) =>
+          sub
+            .setName("start")
+            .setDescription("Start a new music quiz session")
+            .addIntegerOption((opt) =>
+              opt.setName("rounds").setDescription("Number of rounds (3 - 15)").setMinValue(3).setMaxValue(15)
+            )
+            .addStringOption((opt) =>
+              opt
+                .setName("source")
+                .setDescription("Track source for the quiz")
+                .addChoices(...QUIZ_SOURCE_CHOICES)
+            )
+            .addStringOption((opt) =>
+              opt
+                .setName("playlist")
+                .setDescription("Personal playlist name when source is Personal Playlist")
+            )
+        )
+        .addSubcommand((sub) =>
+          sub.setName("stop").setDescription("Stop the active music quiz")
+        )
+        .addSubcommand((sub) =>
+          sub.setName("status").setDescription("Show current quiz round and scoreboard")
+        ),
+      new SlashCommandBuilder()
+        .setName("whoknows")
+        .setDescription("See who listens to an artist the most in this server")
+        .addStringOption((opt) =>
+          opt.setName("artist").setDescription("Artist name (defaults to current track artist)")
+        ),
+      new SlashCommandBuilder()
+        .setName("leaderboard")
+        .setDescription("Show the server listening leaderboard")
+        .addStringOption((opt) =>
+          opt
+            .setName("period")
+            .setDescription("Time period to rank")
+            .addChoices(
+              { name: "This Month", value: "month" },
+              { name: "This Year", value: "year" },
+              { name: "All Time", value: "all" }
+            )
+        ),
+      new SlashCommandBuilder()
+        .setName("tts")
+        .setDescription("Speak a short message aloud in your voice channel")
+        .addStringOption((opt) =>
+          opt
+            .setName("text")
+            .setDescription("Message to speak (max 300 chars)")
+            .setRequired(true)
+            .setMaxLength(300)
+        )
+        .addStringOption((opt) =>
+          opt.setName("voice").setDescription("Optional Flowery TTS voice name").setMaxLength(64)
         ),
       new SlashCommandBuilder().setName("dashboard").setDescription("Get the link to the Cadence web dashboard"),
       new SlashCommandBuilder().setName("help").setDescription("Show all Cadence music commands and controls"),
       new SlashCommandBuilder().setName("ping").setDescription("Check bot and Lavalink latency"),
     ];
 
-    return builders.map((builder) =>
+    return builders.map((builder) => {
       builder
         .setContexts(InteractionContextType.Guild)
-        .setIntegrationTypes(ApplicationIntegrationType.GuildInstall)
-    );
+        .setIntegrationTypes(ApplicationIntegrationType.GuildInstall);
+      const loc = DISCORD_COMMAND_LOCALIZATIONS[builder.name];
+      if (loc?.name) {
+        builder.setNameLocalizations(loc.name as LocalizationMap);
+      }
+      if (loc?.description) {
+        builder.setDescriptionLocalizations(loc.description as LocalizationMap);
+      }
+      return builder;
+    });
   }
 
   async registerSlashCommands(maxAttempts = 3, retryDelayMs = 1500): Promise<string[]> {
@@ -2407,6 +3092,10 @@ export class CadenceBot {
         .setLabel("Queue")
         .setStyle(ButtonStyle.Secondary),
       new ButtonBuilder()
+        .setCustomId("cadence:add")
+        .setLabel("+ Add")
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
         .setEmoji("🌐")
         .setLabel("Web")
         .setStyle(ButtonStyle.Link)
@@ -2452,7 +3141,28 @@ export class CadenceBot {
     if (player?.voiceChannelId && player.voiceChannelId !== memberVc.id) {
       throw new Error(`I am already playing in <#${player.voiceChannelId}>.`);
     }
+    const allowedVoice = this.db.getGuildSettings(guildId).allowedVoiceChannelIds ?? [];
+    if (allowedVoice.length > 0 && !allowedVoice.includes(memberVc.id)) {
+      throw new Error(
+        `Music playback is restricted to: ${allowedVoice.map((id) => `<#${id}>`).join(", ")}.`
+      );
+    }
     return memberVc.id;
+  }
+
+  private checkAllowedTextChannel(
+    guildId: string,
+    member: GuildMember,
+    channelId: string,
+    locale: SupportedLocale = "en"
+  ): void {
+    if (this.isGuildAdmin(guildId, member.id)) return;
+    const allowedText = this.db.getGuildSettings(guildId).allowedTextChannelIds ?? [];
+    if (allowedText.length > 0 && !allowedText.includes(channelId)) {
+      throw new Error(
+        `${dt(locale, "channel_restricted")} Allowed: ${allowedText.map((id) => `<#${id}>`).join(", ")}.`
+      );
+    }
   }
 
   private requirePrivileged(guildId: string, userId: string): void {
@@ -2462,6 +3172,53 @@ export class CadenceBot {
   }
 
   private async handleAutocomplete(interaction: AutocompleteInteraction): Promise<void> {
+    const focused = interaction.options.getFocused(true);
+    const rawQuery = String(focused.value || "").trim();
+    const qLowerFilter = rawQuery.toLowerCase();
+
+    if (interaction.commandName === "radio" && focused.name === "station") {
+      const matches = RADIO_STATIONS.filter(
+        (s) =>
+          !qLowerFilter ||
+          s.id.toLowerCase().includes(qLowerFilter) ||
+          s.name.toLowerCase().includes(qLowerFilter) ||
+          s.genre.toLowerCase().includes(qLowerFilter)
+      )
+        .slice(0, 25)
+        .map((s) => ({
+          name: `${s.name} - ${s.genre}`.slice(0, 100),
+          value: s.id,
+        }));
+      await interaction.respond(matches).catch(() => {});
+      return;
+    }
+
+    if (interaction.commandName === "playlist" && focused.name === "name") {
+      const playlists = this.db.getUserPlaylists(interaction.user.id);
+      const matches = playlists
+        .filter((p) => !qLowerFilter || p.name.toLowerCase().includes(qLowerFilter))
+        .slice(0, 25)
+        .map((p) => ({
+          name: `${p.name} (${p.tracks.length} tracks)`.slice(0, 100),
+          value: p.name.slice(0, 100),
+        }));
+      await interaction.respond(matches).catch(() => {});
+      return;
+    }
+
+    if (interaction.commandName === "community" && focused.name === "name" && interaction.guildId) {
+      const playlists = this.db.getGuildPlaylists(interaction.guildId);
+      const matches = playlists
+        .filter((p) => !qLowerFilter || p.name.toLowerCase().includes(qLowerFilter))
+        .slice(0, 25)
+        .map((p) => ({
+          name: `${p.name} (${p.tracks.length} tracks)`.slice(0, 100),
+          value: p.name.slice(0, 100),
+        }));
+      await interaction.respond(matches).catch(() => {});
+      return;
+    }
+
     if (
       interaction.commandName !== "play" &&
       interaction.commandName !== "playnow" &&
@@ -2470,7 +3227,6 @@ export class CadenceBot {
     ) {
       return;
     }
-    const focused = interaction.options.getFocused(true);
     if (focused.name !== "query") return;
 
     const raw = String(focused.value || "").trim();
@@ -2632,6 +3388,18 @@ export class CadenceBot {
       await this.handleSelectMenu(interaction);
       return;
     }
+    if (interaction.isRoleSelectMenu()) {
+      await this.handleRoleSelectMenu(interaction);
+      return;
+    }
+    if (interaction.isChannelSelectMenu()) {
+      await this.handleChannelSelectMenu(interaction);
+      return;
+    }
+    if (interaction.isModalSubmit()) {
+      await this.handleModalSubmit(interaction);
+      return;
+    }
     if (!interaction.isChatInputCommand()) return;
     if (!interaction.guild || !interaction.member) {
       await interaction.reply({
@@ -2643,39 +3411,52 @@ export class CadenceBot {
 
     const guildId = interaction.guild.id;
     const member = interaction.member as GuildMember;
+    const locale: SupportedLocale = resolveDiscordLocale(
+      interaction.locale,
+      interaction.guild.preferredLocale
+    );
 
     try {
-      const ephemeralCommands = new Set([
-        "search",
-        "nowplaying",
-        "dashboard",
-        "help",
-        "ping",
-        "history",
-        "grab",
-      ]);
-      let isEphemeral = ephemeralCommands.has(interaction.commandName);
-      if (interaction.commandName === "playlist") {
-        isEphemeral = interaction.options.getSubcommand() !== "play";
-      } else if (interaction.commandName === "community") {
-        const csub = interaction.options.getSubcommand();
-        isEphemeral = csub === "list" || csub === "view";
-      } else if (interaction.commandName === "wrapped") {
-        const scope = (interaction.options.getString("scope") || "user") as WrappedScope;
-        const dmOpt = interaction.options.getBoolean("dm");
-        const shouldDm = dmOpt ?? scope === "user";
-        isEphemeral = shouldDm;
-      } else if (interaction.commandName === "settings") {
-        isEphemeral = interaction.options.getSubcommand() === "view";
-      }
-      await interaction.deferReply(isEphemeral ? { flags: MessageFlags.Ephemeral } : undefined);
-
       const publicAccessCommands = new Set(["help", "ping", "dashboard", "settings"]);
+      if (interaction.commandName !== "settings") {
+        this.checkAllowedTextChannel(guildId, member, interaction.channelId, locale);
+      }
       if (
         !publicAccessCommands.has(interaction.commandName) &&
         !this.hasGuildAccess(guildId, member.id)
       ) {
-        throw new Error("You don't have a Discord role with access to Cadence in this server.");
+        throw new Error(dt(locale, "no_permission"));
+      }
+
+      const isSettingsPanel =
+        interaction.commandName === "settings" &&
+        interaction.options.getSubcommand() === "panel";
+
+      if (!isSettingsPanel) {
+        const ephemeralCommands = new Set([
+          "search",
+          "nowplaying",
+          "dashboard",
+          "help",
+          "ping",
+          "history",
+          "grab",
+        ]);
+        let isEphemeral = ephemeralCommands.has(interaction.commandName);
+        if (interaction.commandName === "playlist") {
+          isEphemeral = interaction.options.getSubcommand() !== "play";
+        } else if (interaction.commandName === "community") {
+          const csub = interaction.options.getSubcommand();
+          isEphemeral = csub === "list" || csub === "view";
+        } else if (interaction.commandName === "wrapped") {
+          const scope = (interaction.options.getString("scope") || "user") as WrappedScope;
+          const dmOpt = interaction.options.getBoolean("dm");
+          const shouldDm = dmOpt ?? scope === "user";
+          isEphemeral = shouldDm;
+        } else if (interaction.commandName === "settings") {
+          isEphemeral = interaction.options.getSubcommand() === "view";
+        }
+        await interaction.deferReply(isEphemeral ? { flags: MessageFlags.Ephemeral } : undefined);
       }
 
       switch (interaction.commandName) {
@@ -2787,15 +3568,31 @@ export class CadenceBot {
 
         case "pause": {
           this.requireSameVoice(guildId, member);
+          const settings = this.db.getGuildSettings(guildId);
+          if (!this.music.isPrivileged(guildId, member.id)) {
+            if (settings.voteSkipEnabled) {
+              const vote = await this.music.castVoteAction(guildId, member.id, "pause");
+              await this.editAndTrackReply(
+                guildId,
+                interaction,
+                vote.passed
+                  ? `Vote-pause passed (**${vote.voters}/${vote.required}**) - toggled playback pause.`
+                  : `${member.displayName} voted to pause (**${vote.voters}/${vote.required}** needed).`
+              );
+              return;
+            }
+            this.requirePrivileged(guildId, member.id);
+          }
           await this.music.setPause(guildId, true);
-          await this.editAndTrackReply(guildId, interaction, "Paused playback.");
+          await this.editAndTrackReply(guildId, interaction, dt(locale, "paused"));
           return;
         }
 
         case "resume": {
           this.requireSameVoice(guildId, member);
+          this.requirePrivileged(guildId, member.id);
           await this.music.setPause(guildId, false);
-          await this.editAndTrackReply(guildId, interaction, "Resumed playback.");
+          await this.editAndTrackReply(guildId, interaction, dt(locale, "resumed"));
           return;
         }
 
@@ -2828,6 +3625,7 @@ export class CadenceBot {
 
         case "back": {
           this.requireSameVoice(guildId, member);
+          this.requirePrivileged(guildId, member.id);
           const outcome = await this.music.previous(guildId);
           await this.editAndTrackReply(
             guildId,
@@ -2852,32 +3650,33 @@ export class CadenceBot {
 
         case "stop": {
           this.requireSameVoice(guildId, member);
-          this.requirePrivileged(guildId, member.id);
+          const settings = this.db.getGuildSettings(guildId);
+          if (!this.music.isPrivileged(guildId, member.id)) {
+            if (settings.voteSkipEnabled) {
+              const vote = await this.music.castVoteAction(guildId, member.id, "stop");
+              await this.editAndTrackReply(
+                guildId,
+                interaction,
+                vote.passed
+                  ? `Vote-stop passed (**${vote.voters}/${vote.required}**) - stopped playback.`
+                  : `${member.displayName} voted to stop (**${vote.voters}/${vote.required}** needed).`
+              );
+              return;
+            }
+            this.requirePrivileged(guildId, member.id);
+          }
           await this.music.stop(guildId);
-          await this.editAndTrackReply(guildId, interaction, "Stopped playback and disconnected.");
+          await this.editAndTrackReply(guildId, interaction, dt(locale, "stopped"));
           return;
         }
 
         case "queue": {
           const state = this.music.serializePlayer(guildId);
-          if (!state.current && state.queue.length === 0) {
-            await this.editAndTrackReply(guildId, interaction, "The queue is empty.");
-            return;
-          }
-          const lines = state.queue
-            .slice(0, 12)
-            .map((t, i) => `**${i + 1}.** [${t.title}](${t.uri || config.dashboardUrl}) - \`${formatDuration(t.duration)}\``);
-          const embed = new EmbedBuilder()
-            .setColor(BRAND_COLOR)
-            .setTitle(`Queue • ${interaction.guild.name}`)
-            .setDescription(
-              `**Now Playing:** ${state.current ? `${state.current.title} (\`${formatDuration(state.current.duration)}\`)` : "Nothing"}\n\n` +
-                (lines.length > 0 ? lines.join("\n") : "*No upcoming tracks*")
-            );
-          if (state.queue.length > 12) {
-            embed.setFooter({ text: `And ${state.queue.length - 12} more in dashboard` });
-          }
-          await this.editAndTrackReply(guildId, interaction, { embeds: [embed] });
+          await this.editAndTrackReply(
+            guildId,
+            interaction,
+            buildPaginatedQueuePayload(state, 0, locale)
+          );
           return;
         }
 
@@ -2936,7 +3735,21 @@ export class CadenceBot {
 
         case "loop": {
           this.requireSameVoice(guildId, member);
-          this.requirePrivileged(guildId, member.id);
+          const settings = this.db.getGuildSettings(guildId);
+          if (!this.music.isPrivileged(guildId, member.id)) {
+            if (settings.voteSkipEnabled) {
+              const vote = await this.music.castVoteAction(guildId, member.id, "loop");
+              await this.editAndTrackReply(
+                guildId,
+                interaction,
+                vote.passed
+                  ? `Vote-loop passed (**${vote.voters}/${vote.required}**) - cycled loop mode.`
+                  : `${member.displayName} voted to change loop mode (**${vote.voters}/${vote.required}** needed).`
+              );
+              return;
+            }
+            this.requirePrivileged(guildId, member.id);
+          }
           const mode = interaction.options.getString("mode", true) as RepeatModeType;
           await this.music.setRepeatMode(guildId, mode);
           await this.editAndTrackReply(guildId, interaction, `Loop mode set to **${mode}**.`);
@@ -2947,6 +3760,13 @@ export class CadenceBot {
           const vcId = this.requireSameVoice(guildId, member);
           await this.music.connectOnly(guildId, vcId, interaction.channelId);
           await this.editAndTrackReply(guildId, interaction, "Connected to your voice channel.");
+          void this.maybeSpeakIdleAnnouncement(
+            guildId,
+            vcId,
+            "Cadence connected to voice chat.",
+            userToRequester(member),
+            interaction.channelId
+          );
           return;
         }
 
@@ -3037,31 +3857,9 @@ export class CadenceBot {
 
         case "history": {
           const state = this.music.serializePlayer(guildId);
-          if (state.previous.length === 0) {
-            await interaction.editReply({
-              embeds: [
-                this.buildBotEmbed("No tracks have finished playing in this session yet.", {
-                  guildId,
-                  tone: "muted",
-                }),
-              ],
-            });
-            return;
-          }
-          const lines = state.previous
-            .slice(0, 12)
-            .map(
-              (t, i) =>
-                `**${i + 1}.** [${t.title}](${t.uri || config.dashboardUrl}) - \`${t.isStream ? "LIVE" : formatDuration(t.duration)}\``
-            );
-          const embed = new EmbedBuilder()
-            .setColor(BRAND_COLOR)
-            .setTitle(`Session History • ${interaction.guild.name}`)
-            .setDescription(lines.join("\n"));
-          if (state.previous.length > 12) {
-            embed.setFooter({ text: `Showing 12 of ${state.previous.length} recent tracks` });
-          }
-          await interaction.editReply({ embeds: [embed] });
+          await interaction.editReply(
+            buildPaginatedHistoryPayload(state.previous, interaction.guild.name, 0, locale)
+          );
           return;
         }
 
@@ -3153,11 +3951,16 @@ export class CadenceBot {
           this.requireSameVoice(guildId, member);
           this.requirePrivileged(guildId, member.id);
           const preset = interaction.options.getString("preset", true) as FilterPreset;
-          await this.music.applyFilter(guildId, preset);
+          const stack = Boolean(interaction.options.getBoolean("stack"));
+          await this.music.applyFilter(guildId, preset, stack ? { stack: true } : undefined);
           await this.editAndTrackReply(
             guildId,
             interaction,
-            preset === "none" ? "Cleared all audio filters." : `Applied **${preset}** filter.`
+            preset === "none"
+              ? "Cleared all audio filters."
+              : stack
+                ? `Stacked **${preset}** filter.`
+                : `Applied **${preset}** filter.`
           );
           return;
         }
@@ -3258,7 +4061,7 @@ export class CadenceBot {
             );
             return;
           }
-          const body = lyrics.plainLyrics.slice(0, 3900);
+          const body = (stripEnhancedLrcTags(lyrics.plainLyrics) || lyrics.plainLyrics).slice(0, 3900);
           const embed = new EmbedBuilder()
             .setColor(BRAND_COLOR)
             .setTitle(`${lyrics.title} - ${lyrics.artist}`)
@@ -3356,6 +4159,295 @@ export class CadenceBot {
           return;
         }
 
+        case "removedupes": {
+          this.requireSameVoice(guildId, member);
+          this.requirePrivileged(guildId, member.id);
+          const removed = await this.music.removeDuplicates(guildId);
+          await this.editAndTrackReply(
+            guildId,
+            interaction,
+            dt(locale, "removed_dupes", { count: removed })
+          );
+          return;
+        }
+
+        case "leavecleanup": {
+          this.requireSameVoice(guildId, member);
+          this.requirePrivileged(guildId, member.id);
+          const botVcId =
+            this.music.getPlayer(guildId)?.voiceChannelId ??
+            interaction.guild.members.me?.voice.channelId ??
+            null;
+          if (!botVcId) {
+            throw new Error("I am not connected to a voice channel.");
+          }
+          const vc = interaction.guild.channels.cache.get(botVcId);
+          const present = new Set<string>();
+          if (vc?.isVoiceBased()) {
+            for (const m of vc.members.values()) {
+              present.add(m.id);
+            }
+          }
+          const removed = await this.music.removeByAbsentUsers(guildId, present);
+          await this.editAndTrackReply(
+            guildId,
+            interaction,
+            dt(locale, "leave_cleanup", { count: removed })
+          );
+          return;
+        }
+
+        case "removerange": {
+          this.requireSameVoice(guildId, member);
+          this.requirePrivileged(guildId, member.id);
+          const start = interaction.options.getInteger("start", true);
+          const end = interaction.options.getInteger("end", true);
+          const removed = await this.music.removeRange(guildId, start, end);
+          await this.editAndTrackReply(
+            guildId,
+            interaction,
+            dt(locale, "removed_range", { count: removed, start, end })
+          );
+          return;
+        }
+
+        case "reverse": {
+          this.requireSameVoice(guildId, member);
+          this.requirePrivileged(guildId, member.id);
+          const count = await this.music.reverseQueue(guildId);
+          await this.editAndTrackReply(
+            guildId,
+            interaction,
+            dt(locale, "queue_reversed", { count })
+          );
+          return;
+        }
+
+        case "bump": {
+          this.requireSameVoice(guildId, member);
+          this.requirePrivileged(guildId, member.id);
+          const pos = interaction.options.getInteger("position", true);
+          const bumped = await this.music.bumpTrack(guildId, pos);
+          await this.editAndTrackReply(
+            guildId,
+            interaction,
+            dt(locale, "bumped", { title: bumped.title })
+          );
+          return;
+        }
+
+        case "eq": {
+          this.requireSameVoice(guildId, member);
+          this.requirePrivileged(guildId, member.id);
+          const preset = interaction.options.getString("preset") as FilterPreset | null;
+          const band = interaction.options.getInteger("band");
+          const gain = interaction.options.getNumber("gain");
+          const output = interaction.options.getString("output") as AudioOutputMode | null;
+
+          if (!preset && band === null && gain === null && !output) {
+            const state = this.music.serializePlayer(guildId);
+            const nonZero = (state.eqBands ?? []).filter((b) => Math.abs(b.gain) > 0.001);
+            const summary =
+              nonZero.length > 0
+                ? nonZero.map((b) => `B${b.band}: ${b.gain > 0 ? "+" : ""}${b.gain}`).join(", ")
+                : "Flat (all 0.0)";
+            await this.editAndTrackReply(
+              guildId,
+              interaction,
+              `Equalizer: **${summary}** | Output: **${state.audioOutput ?? "stereo"}**`
+            );
+            return;
+          }
+
+          const notes: string[] = [];
+          if (preset) {
+            await this.music.applyFilter(guildId, preset, { stack: preset !== "none" });
+            notes.push(
+              preset === "none"
+                ? dt(locale, "eq_reset")
+                : dt(locale, "eq_updated", { preset })
+            );
+          }
+          if (band !== null || gain !== null) {
+            if (band === null || gain === null) {
+              throw new Error("Provide both `band` (0-14) and `gain` (-0.25 to 1.0).");
+            }
+            const bands: EqualizerBandDTO[] = [{ band, gain }];
+            await this.music.setEqualizerBands(guildId, bands);
+            notes.push(`Set band **${band}** to **${gain >= 0 ? "+" : ""}${gain}**.`);
+          }
+          if (output) {
+            const updatedOut = await this.music.setAudioOutput(guildId, output);
+            notes.push(`Audio output set to **${updatedOut}**.`);
+          }
+          await this.editAndTrackReply(guildId, interaction, notes.join(" "));
+          return;
+        }
+
+        case "radio": {
+          const vcId = this.requireSameVoice(guildId, member);
+          const input = interaction.options.getString("station", true).trim();
+          const station = findRadioStation(input);
+          const streamUrl = station ? station.streamUrl : input;
+          const title = station ? `${station.name} (SomaFM)` : "Live Radio";
+          if (!station && !/^https?:\/\//i.test(streamUrl)) {
+            throw new Error(dt(locale, "radio_not_found"));
+          }
+          const track = await this.music.playRadioStream(
+            guildId,
+            vcId,
+            streamUrl,
+            title,
+            userToRequester(member),
+            interaction.channelId
+          );
+          await this.editAndTrackReply(
+            guildId,
+            interaction,
+            dt(locale, "radio_started", { name: station?.name || track.title })
+          );
+          void this.invokeController(guildId, {
+            repostIfStale: true,
+            forceChannelId: interaction.channelId,
+          });
+          return;
+        }
+
+        case "quiz": {
+          const qsub = interaction.options.getSubcommand();
+          if (qsub === "stop") {
+            this.requirePrivileged(guildId, member.id);
+            const ended = this.quiz.stopQuiz(guildId);
+            if (!ended) {
+              await this.editAndTrackReply(guildId, interaction, "No music quiz is currently running.");
+              return;
+            }
+            await this.editAndTrackReply(guildId, interaction, dt(locale, "quiz_ended"));
+            return;
+          }
+          if (qsub === "status") {
+            const status = this.quiz.getStatus(guildId);
+            if (!status) {
+              await this.editAndTrackReply(guildId, interaction, "No music quiz is currently running.");
+              return;
+            }
+            await this.editAndTrackReply(guildId, interaction, {
+              embeds: [
+                buildQuizScoreboardEmbed(
+                  `Music Quiz - Round ${status.round}/${status.totalRounds}`,
+                  status.scores,
+                  `Source: **${status.source}**${status.endsAt ? ` | Ends <t:${Math.floor(status.endsAt / 1000)}:R>` : ""}`
+                ),
+              ],
+            });
+            return;
+          }
+          const vcId = this.requireSameVoice(guildId, member);
+          this.requirePrivileged(guildId, member.id);
+          const rounds = interaction.options.getInteger("rounds") ?? 5;
+          const source = (interaction.options.getString("source") || "pop") as QuizSource;
+          const playlistName = interaction.options.getString("playlist")?.trim();
+          let playlistTracks: TrackDTO[] | undefined;
+          let historyTracks: TrackDTO[] | undefined;
+          if (source === "playlist") {
+            if (!playlistName) {
+              throw new Error("Provide a `playlist` name when using the Personal Playlist source.");
+            }
+            const pl = this.db.findPlaylistByName(member.id, playlistName);
+            if (!pl) {
+              throw new Error(`Playlist "${playlistName}" was not found.`);
+            }
+            playlistTracks = pl.tracks;
+          } else if (source === "history") {
+            historyTracks = this.db.getPlayHistory(member.id, 100).map((h) => h.track);
+          }
+          const started = await this.quiz.startQuiz({
+            guildId,
+            voiceChannelId: vcId,
+            textChannelId: interaction.channelId,
+            hostId: member.id,
+            rounds,
+            source,
+            playlistTracks,
+            historyTracks,
+          });
+          await this.editAndTrackReply(
+            guildId,
+            interaction,
+            `${dt(locale, "quiz_started")} (**${started.totalRounds}** rounds, source: **${started.source}**)`
+          );
+          return;
+        }
+
+        case "whoknows": {
+          const explicit = interaction.options.getString("artist")?.trim();
+          let artistQuery = explicit || "";
+          if (!artistQuery) {
+            const current = this.music.serializePlayer(guildId).current;
+            if (!current) {
+              throw new Error("Provide an `artist` name or start playing a track first.");
+            }
+            const primary = splitArtists(current.author)[0] || current.author;
+            artistQuery = primary.replace(/\s*-\s*topic$/i, "").trim();
+          }
+          const data = this.db.getWhoKnowsArtist(guildId, artistQuery, 10);
+          if (data.entries.length === 0) {
+            await this.editAndTrackReply(
+              guildId,
+              interaction,
+              dt(locale, "whoknows_empty", { artist: artistQuery })
+            );
+            return;
+          }
+          await this.editAndTrackReply(
+            guildId,
+            interaction,
+            { embeds: [buildWhoKnowsEmbed(data, interaction.guild.name)] },
+            true,
+            60_000
+          );
+          return;
+        }
+
+        case "leaderboard": {
+          const period = (interaction.options.getString("period") || "all") as WrappedPeriod;
+          const data = this.db.getServerLeaderboard(guildId, period, 10);
+          if (data.totalPlays === 0) {
+            await this.editAndTrackReply(guildId, interaction, dt(locale, "leaderboard_empty"));
+            return;
+          }
+          await this.editAndTrackReply(
+            guildId,
+            interaction,
+            { embeds: [buildLeaderboardEmbed(data, interaction.guild.name)] },
+            true,
+            60_000
+          );
+          return;
+        }
+
+        case "tts": {
+          if (!config.floweryTtsEnabled) {
+            throw new Error(dt(locale, "tts_disabled"));
+          }
+          const vcId = this.requireSameVoice(guildId, member);
+          const text = interaction.options.getString("text", true).trim();
+          if (!text) {
+            throw new Error(dt(locale, "tts_empty"));
+          }
+          const voice = interaction.options.getString("voice")?.trim() || undefined;
+          await this.music.speakTts(
+            guildId,
+            vcId,
+            text,
+            userToRequester(member),
+            interaction.channelId,
+            voice
+          );
+          await this.editAndTrackReply(guildId, interaction, dt(locale, "tts_sent"));
+          return;
+        }
+
         case "settings": {
           await this.handleSettingsCommand(interaction, member);
           return;
@@ -3384,34 +4476,33 @@ export class CadenceBot {
           const prefix = this.db.getGuildSettings(guildId).prefix || config.botPrefix;
           const embed = new EmbedBuilder()
             .setColor(BRAND_COLOR)
-            .setTitle(`Cadence Help • v${pkg.version || "0.0.15"}`)
+            .setTitle(`Cadence Help • v${pkg.version || "0.4.0"}`)
             .setDescription(
               `Control music with slash commands, prefix \`${prefix}\`, or the live [Web Dashboard](${config.dashboardUrl}).`
             )
             .addFields(
               {
-                name: "Playback",
+                name: "Playback & Audio",
                 value: [
-                  "`/play <query>`, `/playnext <query>`, `/playnow <query>`, `/search <query>`",
-                  "`/connect`, `/pause`, `/resume`, `/skip`, `/skipto`, `/back`, `/replay`",
-                  "`/seek`, `/forward`, `/rewind`, `/stop`",
-                  "`/volume`, `/loop`, `/autoplay`, `/sleeptimer`, `/filter`, `/speed`, `/pitch`, `/cleareffect`",
+                  "`/play <query>`, `/playnext <query>`, `/playnow <query>`, `/search <query>`, `/radio <station>`, `/tts <text>`",
+                  "`/connect`, `/pause`, `/resume`, `/skip`, `/skipto`, `/back`, `/replay`, `/seek`, `/forward`, `/rewind`, `/stop`",
+                  "`/volume`, `/loop`, `/autoplay`, `/sleeptimer`, `/filter`, `/eq`, `/speed`, `/pitch`, `/cleareffect`",
                 ].join("\n"),
               },
               {
-                name: "Queue, History & Lyrics",
+                name: "Queue, History, Quiz & Lyrics",
                 value: [
-                  "`/queue`, `/related`, `/restore`, `/history`, `/nowplaying`, `/grab`, `/lyrics`",
-                  "`/shuffle`, `/move <from> <to>`, `/swap <a> <b>`, `/remove <pos>`, `/clear`",
+                  "`/queue`, `/related`, `/restore`, `/history`, `/nowplaying`, `/grab`, `/lyrics`, `/quiz start|stop|status`",
+                  "`/shuffle`, `/move <from> <to>`, `/swap <a> <b>`, `/bump <pos>`, `/remove <pos>`, `/removerange <start> <end>`, `/removedupes`, `/leavecleanup`, `/reverse`, `/clear`",
                 ].join("\n"),
               },
               {
-                name: "Playlists, Wrapped & Utility",
+                name: "Playlists, Stats & Utility",
                 value: [
-                  "`/playlist list|view|create|add|savequeue|remove|rename|play|delete`",
-                  "`/community list|view|create|add|savequeue|play`",
-                  "`/wrapped [scope] [period] [dm]`",
-                  "`/settings view|volume|247|autoplay|dj|duplicates|prefix|emptyvc|playnext|related|maxhistory|lyrics|ytmvideos|guard|requestchannel|voteskip|queue|timezone|wrapped|reset`",
+                  "`/playlist list|view|create|add|savequeue|remove|rename|play|import|sync|delete`",
+                  "`/community list|view|create|add|savequeue|play|remove|rename|delete`",
+                  "`/wrapped [scope] [period] [dm]`, `/whoknows [artist]`, `/leaderboard [period]`",
+                  "`/settings panel|view|roles|channels|vcstatus|sponsorblock|volume|247|autoplay|dj|duplicates|prefix|emptyvc|playnext|related|maxhistory|lyrics|ytmvideos|guard|requestchannel|voteskip|queue|timezone|wrapped|reset`",
                   "`/dashboard`, `/ping`, `/help`",
                 ].join("\n"),
               }
@@ -3471,6 +4562,40 @@ export class CadenceBot {
       const desc = lists.map((p) => `• **${p.name}** (${p.tracks.length} tracks)`).join("\n");
       await interaction.editReply({
         embeds: [new EmbedBuilder().setColor(BRAND_COLOR).setTitle("Your Playlists").setDescription(desc)],
+      });
+      return;
+    }
+
+    if (sub === "import") {
+      const url = interaction.options.getString("url", true).trim();
+      const customName = interaction.options.getString("name")?.trim();
+      if (!/^https?:\/\//i.test(url)) {
+        throw new Error("Provide a valid HTTP or HTTPS playlist URL.");
+      }
+      const { tracks, playlistName } = await this.music.search(
+        url,
+        "auto",
+        userToRequester(member),
+        interaction.guildId!
+      );
+      if (tracks.length === 0) {
+        throw new Error("No playable tracks were found at that URL.");
+      }
+      const imported = this.db.createSyncedPlaylist(
+        userId,
+        customName || playlistName || "Imported Playlist",
+        url,
+        tracks,
+        Boolean(customName)
+      );
+      this.onUserPlaylistsChange(userId);
+      await interaction.editReply({
+        embeds: [
+          this.buildBotEmbed(
+            `Imported **${imported.tracks.length}** tracks into **${imported.name}**.`,
+            { guildId: interaction.guildId!, tone: "success" }
+          ),
+        ],
       });
       return;
     }
@@ -3622,6 +4747,32 @@ export class CadenceBot {
         interaction,
         `Queued **${res.added}** tracks from **${playlist.name}**.`
       );
+      return;
+    }
+
+    if (sub === "sync") {
+      if (!playlist.sourceUrl) {
+        throw new Error(`Playlist "${playlist.name}" was not imported from a URL and cannot be synced.`);
+      }
+      const { tracks } = await this.music.search(
+        playlist.sourceUrl,
+        "auto",
+        userToRequester(member),
+        interaction.guildId!
+      );
+      if (tracks.length === 0) {
+        throw new Error("Source URL returned no tracks; playlist was left unchanged.");
+      }
+      const res = this.db.syncPlaylistTracks(userId, playlist.id, tracks, playlist.sourceUrl);
+      this.onUserPlaylistsChange(userId);
+      await interaction.editReply({
+        embeds: [
+          this.buildBotEmbed(
+            `Synced **${res.playlist.name}** (**${res.total}** tracks; +${res.added} added, -${res.removed} removed).`,
+            { guildId: interaction.guildId!, tone: "success" }
+          ),
+        ],
+      });
       return;
     }
 
@@ -3814,6 +4965,64 @@ export class CadenceBot {
         repostIfStale: true,
         forceChannelId: interaction.channelId,
       });
+      return;
+    }
+
+    if (sub === "remove") {
+      const position = interaction.options.getInteger("position", true);
+      if (position < 1 || position > playlist.tracks.length) {
+        throw new Error(`Track position must be between 1 and ${playlist.tracks.length}.`);
+      }
+      const target = playlist.tracks[position - 1];
+      const canRemove =
+        this.isGuildAdmin(guildId, member.id) ||
+        playlist.createdBy?.id === member.id ||
+        target.addedBy?.id === member.id;
+      if (!canRemove) {
+        throw new Error("Only admins, the playlist creator, or the member who added that track can remove it.");
+      }
+      const res = this.db.removeTrackFromGuildPlaylist(guildId, playlist.id, position - 1);
+      if (!res) {
+        throw new Error("Failed to remove track from Community Playlist.");
+      }
+      this.onGuildCommunityPlaylistsChange(guildId);
+      await this.editAndTrackReply(
+        guildId,
+        interaction,
+        `Removed **${res.removed.title}** (#${position}) from Community Playlist **${playlist.name}**.`
+      );
+      return;
+    }
+
+    if (sub === "rename") {
+      if (!this.isGuildAdmin(guildId, member.id) && playlist.createdBy?.id !== member.id) {
+        throw new Error("Only server admins or the playlist creator can rename a Community Playlist.");
+      }
+      const newName = interaction.options.getString("newname", true).trim();
+      const renamed = this.db.renameGuildPlaylist(guildId, playlist.id, newName);
+      if (!renamed) {
+        throw new Error("Failed to rename Community Playlist.");
+      }
+      this.onGuildCommunityPlaylistsChange(guildId);
+      await this.editAndTrackReply(
+        guildId,
+        interaction,
+        `Renamed Community Playlist to **${renamed.name}**.`
+      );
+      return;
+    }
+
+    if (sub === "delete") {
+      if (!this.isGuildAdmin(guildId, member.id) && playlist.createdBy?.id !== member.id) {
+        throw new Error("Only server admins or the playlist creator can delete a Community Playlist.");
+      }
+      this.db.deleteGuildPlaylist(guildId, playlist.id);
+      this.onGuildCommunityPlaylistsChange(guildId);
+      await this.editAndTrackReply(
+        guildId,
+        interaction,
+        `Deleted Community Playlist **${playlist.name}**.`
+      );
     }
   }
 
@@ -3933,10 +5142,38 @@ export class CadenceBot {
               : "Disabled",
             inline: true,
           },
+          {
+            name: "VC Status / Announce",
+            value: `Status: ${s.voiceChannelStatusEnabled ? "ON" : "OFF"} | NP: ${s.announceNowPlaying ? "ON" : "OFF"}`,
+            inline: true,
+          },
+          {
+            name: "SponsorBlock / TTS",
+            value: `SB: ${s.sponsorBlockEnabled ? `ON (${s.sponsorBlockSegments.length})` : "OFF"} | TTS: ${s.ttsAnnouncements ? "ON" : "OFF"}`,
+            inline: true,
+          },
+          {
+            name: "Allowed Channels",
+            value: `Text: ${s.allowedTextChannelIds.length > 0 ? s.allowedTextChannelIds.map((id) => `<#${id}>`).join(", ") : "All"} | Voice: ${s.allowedVoiceChannelIds.length > 0 ? s.allowedVoiceChannelIds.map((id) => `<#${id}>`).join(", ") : "All"}`,
+            inline: false,
+          },
           { name: "DJ Role", value: s.djRoleId ? `<@&${s.djRoleId}>` : "None", inline: true },
           { name: "Access Roles", value: accessLabel, inline: false }
         );
       await interaction.editReply({ embeds: [embed] });
+      return;
+    }
+
+    if (sub === "panel") {
+      const settings = this.db.getGuildSettings(guildId);
+      const panel = buildSettingsPanelComponentsV2(
+        { id: guildId, name: interaction.guild!.name },
+        settings
+      );
+      await interaction.reply({
+        components: panel.components,
+        flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
+      });
       return;
     }
 
@@ -4152,10 +5389,134 @@ export class CadenceBot {
           ? `Monthly Server Wrapped is now **enabled**${updated.monthlyWrappedChannelId ? ` in <#${updated.monthlyWrappedChannelId}>` : " (set a channel to post server cards)"}.`
           : "Monthly Server Wrapped is now **disabled**."
       );
+    } else if (sub === "roles") {
+      const target = interaction.options.getString("target", true) as "dj" | "access" | "admin";
+      const action = interaction.options.getString("action", true) as "add" | "remove" | "set" | "clear";
+      const role = interaction.options.getRole("role");
+      const current = this.db.getGuildSettings(guildId);
+      if (action !== "clear" && !role) {
+        throw new Error("Specify a `role` unless using action `clear`.");
+      }
+      if (target === "dj") {
+        const djRoleId = action === "clear" || action === "remove" ? null : role!.id;
+        this.db.updateGuildSettings(guildId, { djRoleId });
+        await this.editAndTrackReply(
+          guildId,
+          interaction,
+          djRoleId ? `DJ role set to <@&${djRoleId}>.` : "Cleared DJ role."
+        );
+      } else {
+        const field = target === "access" ? "accessRoleIds" : "adminRoleIds";
+        const existing = [...(current[field] ?? [])];
+        let next = existing;
+        if (action === "clear") {
+          next = [];
+        } else if (action === "set") {
+          next = [role!.id];
+        } else if (action === "add") {
+          if (!next.includes(role!.id)) next.push(role!.id);
+        } else if (action === "remove") {
+          next = next.filter((id) => id !== role!.id);
+        }
+        const updated = this.db.updateGuildSettings(guildId, { [field]: next });
+        const list = updated[field] ?? [];
+        const label = target === "access" ? "Access roles" : "Admin roles";
+        await this.editAndTrackReply(
+          guildId,
+          interaction,
+          list.length > 0
+            ? `${label}: ${list.map((id) => `<@&${id}>`).join(", ")}.`
+            : `${label} cleared (${target === "access" ? "everyone allowed" : "Manage Server / Owner only"}).`
+        );
+      }
+    } else if (sub === "channels") {
+      const target = interaction.options.getString("target", true) as "allowedtext" | "allowedvoice";
+      const action = interaction.options.getString("action", true) as "add" | "remove" | "clear";
+      const ch = interaction.options.getChannel("channel");
+      const current = this.db.getGuildSettings(guildId);
+      if (action !== "clear" && !ch) {
+        throw new Error("Specify a `channel` unless using action `clear`.");
+      }
+      if (target === "allowedtext" && ch) {
+        if (ch.type !== ChannelType.GuildText && ch.type !== ChannelType.GuildAnnouncement) {
+          throw new Error("Choose a text or announcement channel for Allowed Text Channels.");
+        }
+      }
+      if (target === "allowedvoice" && ch) {
+        if (ch.type !== ChannelType.GuildVoice && ch.type !== ChannelType.GuildStageVoice) {
+          throw new Error("Choose a voice or stage channel for Allowed Voice Channels.");
+        }
+      }
+      const field = target === "allowedtext" ? "allowedTextChannelIds" : "allowedVoiceChannelIds";
+      let next = [...(current[field] ?? [])];
+      if (action === "clear") {
+        next = [];
+      } else if (action === "add" && ch) {
+        if (!next.includes(ch.id)) next.push(ch.id);
+      } else if (action === "remove" && ch) {
+        next = next.filter((id) => id !== ch.id);
+      }
+      const updated = this.db.updateGuildSettings(guildId, { [field]: next });
+      const list = updated[field] ?? [];
+      const label = target === "allowedtext" ? "Allowed text channels" : "Allowed voice channels";
+      await this.editAndTrackReply(
+        guildId,
+        interaction,
+        list.length > 0
+          ? `${label}: ${list.map((id) => `<#${id}>`).join(", ")}.`
+          : `${label} cleared (all channels permitted).`
+      );
+    } else if (sub === "vcstatus") {
+      const enabled = interaction.options.getBoolean("enabled");
+      const template = interaction.options.getString("template");
+      const announce = interaction.options.getBoolean("announce");
+      const updated = this.db.updateGuildSettings(guildId, {
+        ...(enabled !== null ? { voiceChannelStatusEnabled: enabled } : {}),
+        ...(template !== null ? { voiceChannelStatusTemplate: template } : {}),
+        ...(announce !== null ? { announceNowPlaying: announce } : {}),
+      });
+      if (enabled === false) {
+        void this.updateVoiceChannelStatus(guildId, null);
+      } else if (enabled === true || template !== null) {
+        void this.updateVoiceChannelStatusForCurrentTrack(guildId);
+      }
+      await this.editAndTrackReply(
+        guildId,
+        interaction,
+        `Voice status: **${updated.voiceChannelStatusEnabled ? "ON" : "OFF"}** (\`${updated.voiceChannelStatusTemplate}\`) | Announce Now Playing: **${updated.announceNowPlaying ? "ON" : "OFF"}**.`
+      );
+    } else if (sub === "sponsorblock") {
+      const enabled = interaction.options.getBoolean("enabled");
+      const rawSegments = interaction.options.getString("segments");
+      const tts = interaction.options.getBoolean("tts");
+      let parsedSegments: SponsorBlockSegment[] | undefined;
+      if (rawSegments !== null) {
+        parsedSegments = rawSegments
+          .split(",")
+          .map((s) => s.trim().toLowerCase() as SponsorBlockSegment)
+          .filter((s) => SPONSORBLOCK_VALID_SEGMENTS.has(s));
+        if (parsedSegments.length === 0) {
+          throw new Error(
+            `No valid SponsorBlock segments provided. Valid: ${[...SPONSORBLOCK_VALID_SEGMENTS].join(", ")}.`
+          );
+        }
+      }
+      const updated = this.db.updateGuildSettings(guildId, {
+        ...(enabled !== null ? { sponsorBlockEnabled: enabled } : {}),
+        ...(parsedSegments !== undefined ? { sponsorBlockSegments: parsedSegments } : {}),
+        ...(tts !== null ? { ttsAnnouncements: tts } : {}),
+      });
+      this.music.onGuildSettingsUpdated(guildId);
+      await this.editAndTrackReply(
+        guildId,
+        interaction,
+        `SponsorBlock: **${updated.sponsorBlockEnabled ? "ON" : "OFF"}** (\`${updated.sponsorBlockSegments.join(", ")}\`) | TTS Announcements: **${updated.ttsAnnouncements ? "ON" : "OFF"}**.`
+      );
     } else if (sub === "reset") {
       this.db.resetGuildSettings(guildId);
       this.music.onGuildSettingsUpdated(guildId);
       this.onLiveLyricsSettingChanged(guildId, false);
+      void this.updateVoiceChannelStatus(guildId, null);
       await this.editAndTrackReply(
         guildId,
         interaction,
@@ -4176,61 +5537,194 @@ export class CadenceBot {
 
     if (interaction.customId.startsWith("cadence:relpick:")) {
       await this.handleRelatedSelect(interaction);
-      return;
     }
+  }
 
+  private async handleRoleSelectMenu(interaction: RoleSelectMenuInteraction): Promise<void> {
+    if (!interaction.guild || !interaction.member) return;
+    if (!interaction.customId.startsWith("cadence:setpanel:role:")) return;
     const guildId = interaction.guild.id;
     const member = interaction.member as GuildMember;
-
-    if (interaction.customId === "cadence:tracks") {
-      try {
-        this.requireSameVoice(guildId, member);
-        this.requirePrivileged(guildId, member.id);
-        const index = Number.parseInt(interaction.values[0] || "", 10);
-        if (Number.isNaN(index) || index < 0) {
-          throw new Error("Selected track is no longer in the queue.");
-        }
-        await this.music.playTrack(guildId, index);
-        await interaction.update(this.buildNowPlayingPayload(guildId)).catch(() => {});
-      } catch (error) {
-        if (!interaction.replied && !interaction.deferred) {
-          await interaction
-            .reply({
-              embeds: [
-                this.buildBotEmbed(
-                  error instanceof Error ? error.message : "Failed to jump to track.",
-                  { guildId, tone: "error" }
-                ),
-              ],
-              flags: MessageFlags.Ephemeral,
-            })
-            .catch(() => {});
-        }
-      }
+    if (!this.isGuildAdmin(guildId, member.id)) {
+      await interaction
+        .reply({
+          embeds: [
+            this.buildBotEmbed(
+              "Server settings require an Admin role, Manage Server permission, or Owner access.",
+              { guildId, tone: "error" }
+            ),
+          ],
+          flags: MessageFlags.Ephemeral,
+        })
+        .catch(() => {});
       return;
     }
 
-    if (interaction.customId === "cadence:effects") {
-      try {
+    const target = interaction.customId.slice("cadence:setpanel:role:".length);
+    const values = [...interaction.values];
+    let updated;
+    if (target === "dj") {
+      updated = this.db.updateGuildSettings(guildId, { djRoleId: values[0] ?? null });
+    } else if (target === "access") {
+      updated = this.db.updateGuildSettings(guildId, { accessRoleIds: values });
+    } else if (target === "admin") {
+      updated = this.db.updateGuildSettings(guildId, { adminRoleIds: values });
+    } else {
+      return;
+    }
+
+    this.onGuildStateChange(guildId);
+    const panel = buildSettingsPanelComponentsV2(
+      { id: guildId, name: interaction.guild.name },
+      updated
+    );
+    await interaction.update({ components: panel.components }).catch(() => {});
+  }
+
+  private async handleChannelSelectMenu(interaction: ChannelSelectMenuInteraction): Promise<void> {
+    if (!interaction.guild || !interaction.member) return;
+    if (!interaction.customId.startsWith("cadence:setpanel:chan:")) return;
+    const guildId = interaction.guild.id;
+    const member = interaction.member as GuildMember;
+    if (!this.isGuildAdmin(guildId, member.id)) {
+      await interaction
+        .reply({
+          embeds: [
+            this.buildBotEmbed(
+              "Server settings require an Admin role, Manage Server permission, or Owner access.",
+              { guildId, tone: "error" }
+            ),
+          ],
+          flags: MessageFlags.Ephemeral,
+        })
+        .catch(() => {});
+      return;
+    }
+
+    const target = interaction.customId.slice("cadence:setpanel:chan:".length);
+    const values = [...interaction.values];
+    let updated;
+    if (target === "request") {
+      updated = this.db.updateGuildSettings(guildId, { requestChannelId: values[0] ?? null });
+    } else if (target === "allowedtext") {
+      updated = this.db.updateGuildSettings(guildId, { allowedTextChannelIds: values });
+    } else if (target === "allowedvoice") {
+      updated = this.db.updateGuildSettings(guildId, { allowedVoiceChannelIds: values });
+    } else {
+      return;
+    }
+
+    this.onGuildStateChange(guildId);
+    const panel = buildSettingsPanelComponentsV2(
+      { id: guildId, name: interaction.guild.name },
+      updated
+    );
+    await interaction.update({ components: panel.components }).catch(() => {});
+  }
+
+  private async handleModalSubmit(interaction: ModalSubmitInteraction): Promise<void> {
+    if (!interaction.guild || !interaction.member) return;
+    const guildId = interaction.guild.id;
+    const member = interaction.member as GuildMember;
+    const locale: SupportedLocale = resolveDiscordLocale(
+      interaction.locale,
+      interaction.guild.preferredLocale
+    );
+
+    try {
+      if (interaction.customId === "cadence:modal:add") {
+        this.checkAllowedTextChannel(guildId, member, interaction.channelId ?? "", locale);
+        const vcId = this.requireSameVoice(guildId, member);
+        const query = interaction.fields.getTextInputValue("query").trim();
+        if (!query) {
+          throw new Error("Enter a song title or URL.");
+        }
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        const requester = userToRequester(member);
+        const source = this.db.getUserPreferences(member.id).defaultSearchSource;
+        const { tracks, playlistName } = await this.music.search(query, source, requester, guildId);
+        if (tracks.length === 0) {
+          throw new Error("No matching tracks were found.");
+        }
+        const toQueue = playlistName ? tracks : [tracks[0]];
+        const mode = this.db.getGuildSettings(guildId).defaultPlayNext ? "next" : "end";
+        const res = await this.music.enqueue(
+          guildId,
+          vcId,
+          toQueue,
+          mode,
+          requester,
+          interaction.channelId ?? undefined,
+          playlistName ? { queueName: playlistName } : undefined
+        );
+        await interaction.editReply({
+          embeds: [
+            this.buildBotEmbed(
+              playlistName
+                ? dt(locale, "queued_playlist", { count: res.added, name: playlistName })
+                : mode === "next"
+                  ? dt(locale, "queued_next", { title: toQueue[0].title })
+                  : dt(locale, "queued", { title: toQueue[0].title }),
+              { guildId, tone: "success" }
+            ),
+          ],
+        });
+        void this.invokeController(guildId, {
+          repostIfStale: true,
+          forceChannelId: interaction.channelId ?? undefined,
+        });
+        return;
+      }
+
+      if (interaction.customId === "cadence:modal:seek") {
         this.requireSameVoice(guildId, member);
         this.requirePrivileged(guildId, member.id);
-        const preset = (interaction.values[0] || "none") as FilterPreset;
-        await this.music.applyFilter(guildId, preset);
-        await interaction.update(this.buildNowPlayingPayload(guildId)).catch(() => {});
-      } catch (error) {
-        if (!interaction.replied && !interaction.deferred) {
-          await interaction
-            .reply({
-              embeds: [
-                this.buildBotEmbed(
-                  error instanceof Error ? error.message : "Failed to apply audio effect.",
-                  { guildId, tone: "error" }
-                ),
-              ],
-              flags: MessageFlags.Ephemeral,
-            })
-            .catch(() => {});
+        const raw = interaction.fields.getTextInputValue("seconds").trim();
+        const seconds = Number.parseInt(raw, 10);
+        if (!Number.isFinite(seconds) || seconds < 0) {
+          throw new Error("Enter a valid non-negative number of seconds.");
         }
+        await this.music.seek(guildId, seconds * 1000);
+        await interaction.reply({
+          embeds: [
+            this.buildBotEmbed(`Seeked to **${formatDuration(seconds * 1000)}**.`, {
+              guildId,
+              tone: "success",
+            }),
+          ],
+          flags: MessageFlags.Ephemeral,
+        });
+        return;
+      }
+
+      if (interaction.customId === "cadence:modal:volume") {
+        this.requireSameVoice(guildId, member);
+        this.requirePrivileged(guildId, member.id);
+        const raw = interaction.fields.getTextInputValue("percent").trim();
+        const percent = Number.parseInt(raw, 10);
+        if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+          throw new Error("Volume must be a number between 0 and 100.");
+        }
+        const updated = await this.music.setVolume(guildId, percent);
+        await interaction.reply({
+          embeds: [
+            this.buildBotEmbed(`Volume set to **${updated}%**.`, {
+              guildId,
+              tone: "success",
+            }),
+          ],
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+    } catch (error) {
+      const embed = this.buildBotEmbed(
+        error instanceof Error ? error.message : "Action failed.",
+        { guildId, tone: "error" }
+      );
+      if (interaction.deferred || interaction.replied) {
+        await interaction.editReply({ embeds: [embed] }).catch(() => {});
+      } else {
+        await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral }).catch(() => {});
       }
     }
   }
@@ -4509,6 +6003,148 @@ export class CadenceBot {
       return;
     }
 
+    if (interaction.customId.startsWith("cadence:qpage:")) {
+      if (!this.hasGuildAccess(guildId, member.id)) {
+        await interaction
+          .reply({
+            embeds: [this.buildBotEmbed("You do not have permission to view the queue.", { guildId, tone: "error" })],
+            flags: MessageFlags.Ephemeral,
+          })
+          .catch(() => {});
+        return;
+      }
+      const page = Number.parseInt(interaction.customId.slice("cadence:qpage:".length), 10) || 0;
+      const locale: SupportedLocale = resolveDiscordLocale(
+        interaction.locale,
+        interaction.guild.preferredLocale
+      );
+      const state = this.music.serializePlayer(guildId);
+      await interaction.update(buildPaginatedQueuePayload(state, page, locale)).catch(() => {});
+      return;
+    }
+
+    if (interaction.customId.startsWith("cadence:hpage:")) {
+      if (!this.hasGuildAccess(guildId, member.id)) {
+        await interaction
+          .reply({
+            embeds: [this.buildBotEmbed("You do not have permission to view history.", { guildId, tone: "error" })],
+            flags: MessageFlags.Ephemeral,
+          })
+          .catch(() => {});
+        return;
+      }
+      const page = Number.parseInt(interaction.customId.slice("cadence:hpage:".length), 10) || 0;
+      const locale: SupportedLocale = resolveDiscordLocale(
+        interaction.locale,
+        interaction.guild.preferredLocale
+      );
+      const state = this.music.serializePlayer(guildId);
+      await interaction
+        .update(buildPaginatedHistoryPayload(state.previous, interaction.guild.name, page, locale))
+        .catch(() => {});
+      return;
+    }
+
+    if (interaction.customId.startsWith("cadence:setpanel:toggle:")) {
+      if (!this.isGuildAdmin(guildId, member.id)) {
+        await interaction
+          .reply({
+            embeds: [
+              this.buildBotEmbed(
+                "Server settings require an Admin role, Manage Server permission, or Owner access.",
+                { guildId, tone: "error" }
+              ),
+            ],
+            flags: MessageFlags.Ephemeral,
+          })
+          .catch(() => {});
+        return;
+      }
+      const rawKey = interaction.customId.slice("cadence:setpanel:toggle:".length);
+      if (!PANEL_TOGGLE_KEY_SET.has(rawKey)) return;
+      const key = rawKey as PanelToggleKey;
+      const current = this.db.getGuildSettings(guildId);
+      const nextVal = !Boolean(current[key]);
+      const updated = this.db.updateGuildSettings(guildId, { [key]: nextVal });
+      if (key === "liveLyricsInChat") {
+        this.onLiveLyricsSettingChanged(guildId, updated.liveLyricsInChat);
+      } else if (key === "voiceChannelStatusEnabled") {
+        if (!updated.voiceChannelStatusEnabled) {
+          void this.updateVoiceChannelStatus(guildId, null);
+        } else {
+          void this.updateVoiceChannelStatusForCurrentTrack(guildId);
+        }
+      } else if (
+        key === "stay247" ||
+        key === "pauseOnEmpty" ||
+        key === "sponsorBlockEnabled"
+      ) {
+        this.music.onGuildSettingsUpdated(guildId);
+      }
+      this.onGuildStateChange(guildId);
+      const panel = buildSettingsPanelComponentsV2(
+        { id: guildId, name: interaction.guild.name },
+        updated
+      );
+      await interaction.update({ components: panel.components }).catch(() => {});
+      return;
+    }
+
+    if (interaction.customId.startsWith("cadence:quiz:")) {
+      if (!this.hasGuildAccess(guildId, member.id)) {
+        await interaction
+          .reply({
+            embeds: [this.buildBotEmbed("You do not have permission to play the music quiz.", { guildId, tone: "error" })],
+            flags: MessageFlags.Ephemeral,
+          })
+          .catch(() => {});
+        return;
+      }
+      const parts = interaction.customId.split(":");
+      const targetGuildId = parts[2] || "";
+      const round = Number.parseInt(parts[3] || "", 10);
+      const choiceIdx = Number.parseInt(parts[4] || "", 10);
+      if (targetGuildId !== guildId || Number.isNaN(round) || Number.isNaN(choiceIdx)) return;
+      const res = this.quiz.submitButtonGuess(
+        targetGuildId,
+        member.id,
+        member.displayName || member.user.username,
+        round,
+        choiceIdx
+      );
+      await interaction
+        .reply({
+          embeds: [
+            this.buildBotEmbed(res.message, {
+              guildId,
+              tone: res.correct ? "success" : res.accepted ? "warn" : "muted",
+            }),
+          ],
+          flags: MessageFlags.Ephemeral,
+        })
+        .catch(() => {});
+      return;
+    }
+
+    if (interaction.customId === "cadence:add") {
+      if (!this.hasGuildAccess(guildId, member.id)) {
+        await interaction
+          .reply({
+            embeds: [
+              this.buildBotEmbed("You don't have a Discord role with access to Cadence in this server.", {
+                guildId,
+                tone: "error",
+              }),
+            ],
+            flags: MessageFlags.Ephemeral,
+          })
+          .catch(() => {});
+        return;
+      }
+      await interaction.showModal(buildQuickAddModal()).catch(() => {});
+      return;
+    }
+
     const cooldownKey = `${guildId}:${member.id}`;
     const now = Date.now();
     const lastPressed = this.buttonCooldowns.get(cooldownKey) ?? 0;
@@ -4557,67 +6193,15 @@ export class CadenceBot {
         if (!this.hasGuildAccess(guildId, member.id)) {
           throw new Error("You don't have a Discord role with access to Cadence in this server.");
         }
-        const state = this.music.serializePlayer(guildId);
-        if (!state.current && state.queue.length === 0) {
-          await interaction.reply({
-            embeds: [this.buildBotEmbed("The queue is empty.", { guildId, tone: "muted" })],
-            flags: MessageFlags.Ephemeral,
-          });
-          return;
-        }
-        const lines = state.queue
-          .slice(0, 12)
-          .map(
-            (t, i) =>
-              `**${i + 1}.** [${t.title}](${t.uri || config.dashboardUrl}) - \`${t.isStream ? "LIVE" : formatDuration(t.duration)}\``
-          );
-        const embed = new EmbedBuilder()
-          .setColor(BRAND_COLOR)
-          .setTitle(`Queue • ${state.guildName}`)
-          .setDescription(
-            `**Now Playing:** ${state.current ? `${state.current.title} (\`${state.current.isStream ? "LIVE" : formatDuration(state.current.duration)}\`)` : "Nothing"}\n\n` +
-              (lines.length > 0 ? lines.join("\n") : "*No upcoming tracks*")
-          );
-        if (state.queue.length > 12) {
-          embed.setFooter({ text: `And ${state.queue.length - 12} more in dashboard` });
-        }
-        await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
-        return;
-      }
-
-      if (interaction.customId === "cadence:lyrics") {
-        if (!this.hasGuildAccess(guildId, member.id)) {
-          throw new Error("You don't have a Discord role with access to Cadence in this server.");
-        }
-        const state = this.music.serializePlayer(guildId);
-        if (!state.current) {
-          throw new Error("Nothing is playing right now.");
-        }
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-        const lyrics = await fetchLyrics(
-          state.current.title,
-          state.current.author,
-          state.current.duration,
-          this.music.getPlayer(guildId)
+        const locale: SupportedLocale = resolveDiscordLocale(
+          interaction.locale,
+          interaction.guild.preferredLocale
         );
-        const cleanPlain = stripEnhancedLrcTags(lyrics?.plainLyrics);
-        if (!lyrics || !cleanPlain) {
-          await interaction.editReply({
-            embeds: [
-              this.buildBotEmbed(`No lyrics found for **${state.current.title}**.`, {
-                guildId,
-                tone: "muted",
-              }),
-            ],
-          });
-          return;
-        }
-        const embed = new EmbedBuilder()
-          .setColor(getSourceColor(state.current.sourceName))
-          .setTitle(`${lyrics.title} - ${lyrics.artist}`)
-          .setDescription(cleanPlain.slice(0, 3900))
-          .setFooter({ text: `Source: ${lyrics.source}` });
-        await interaction.editReply({ embeds: [embed] });
+        const state = this.music.serializePlayer(guildId);
+        await interaction.reply({
+          ...buildPaginatedQueuePayload(state, 0, locale),
+          flags: MessageFlags.Ephemeral,
+        });
         return;
       }
 
@@ -4625,12 +6209,35 @@ export class CadenceBot {
 
       switch (interaction.customId) {
         case "cadence:back":
-        case "cadence:prev":
+          this.requirePrivileged(guildId, member.id);
           await this.music.previous(guildId);
           break;
-        case "cadence:pause":
+        case "cadence:pause": {
+          const settings = this.db.getGuildSettings(guildId);
+          if (!this.music.isPrivileged(guildId, member.id)) {
+            if (settings.voteSkipEnabled) {
+              const vote = await this.music.castVoteAction(guildId, member.id, "pause");
+              await interaction.update(this.buildNowPlayingPayload(guildId)).catch(() => {});
+              await interaction
+                .followUp({
+                  embeds: [
+                    this.buildBotEmbed(
+                      vote.passed
+                        ? `Vote-pause passed (**${vote.voters}/${vote.required}**) - toggled pause.`
+                        : `You voted to pause (**${vote.voters}/${vote.required}** needed).`,
+                      { guildId, tone: vote.passed ? "success" : "brand" }
+                    ),
+                  ],
+                  flags: MessageFlags.Ephemeral,
+                })
+                .catch(() => {});
+              return;
+            }
+            this.requirePrivileged(guildId, member.id);
+          }
           await this.music.togglePause(guildId);
           break;
+        }
         case "cadence:skip": {
           const settings = this.db.getGuildSettings(guildId);
           if (settings.voteSkipEnabled && !this.music.isPrivileged(guildId, member.id)) {
@@ -4657,68 +6264,48 @@ export class CadenceBot {
           await this.music.skip(guildId, 1);
           break;
         }
-        case "cadence:loop": {
-          this.requirePrivileged(guildId, member.id);
-          const current = this.music.getPlayer(guildId)?.repeatMode ?? "off";
-          const next: RepeatModeType =
-            current === "off" ? "queue" : current === "queue" ? "track" : "off";
-          await this.music.setRepeatMode(guildId, next);
-          break;
-        }
-        case "cadence:shuffle": {
-          this.requirePrivileged(guildId, member.id);
-          await this.music.shuffle(guildId);
-          break;
-        }
-        case "cadence:autoplay": {
-          this.requirePrivileged(guildId, member.id);
-          const next = !this.music.isAutoplayEnabled(guildId);
-          await this.music.toggleAutoplay(guildId, next, member.id);
-          break;
-        }
-        case "cadence:voldown": {
-          this.requirePrivileged(guildId, member.id);
-          const cur = this.music.getUiVolume(guildId);
-          const next = Math.max(0, cur - 10);
-          if (next > 0) this.lastNonZeroVolume.set(guildId, next);
-          await this.music.setVolume(guildId, next);
-          break;
-        }
-        case "cadence:volup": {
-          this.requirePrivileged(guildId, member.id);
-          const cur = this.music.getUiVolume(guildId);
-          const next = Math.min(100, cur + 10);
-          if (next > 0) this.lastNonZeroVolume.set(guildId, next);
-          await this.music.setVolume(guildId, next);
-          break;
-        }
-        case "cadence:mute": {
-          this.requirePrivileged(guildId, member.id);
-          const cur = this.music.getUiVolume(guildId);
-          if (cur > 0) {
-            this.lastNonZeroVolume.set(guildId, cur);
-            await this.music.setVolume(guildId, 0);
-          } else {
-            const restore = this.lastNonZeroVolume.get(guildId) ?? this.db.getGuildSettings(guildId).defaultVolume;
-            await this.music.setVolume(guildId, restore > 0 ? restore : 100);
+        case "cadence:stop": {
+          const settings = this.db.getGuildSettings(guildId);
+          if (!this.music.isPrivileged(guildId, member.id)) {
+            if (settings.voteSkipEnabled) {
+              const vote = await this.music.castVoteAction(guildId, member.id, "stop");
+              if (!vote.passed) {
+                await interaction.update(this.buildNowPlayingPayload(guildId)).catch(() => {});
+              } else {
+                await interaction
+                  .update({
+                    content: "",
+                    embeds: [
+                      this.buildBotEmbed(
+                        `Vote-stop passed (**${vote.voters}/${vote.required}**) - stopped playback.`,
+                        { guildId, tone: "muted" }
+                      ),
+                    ],
+                    components: [],
+                  })
+                  .catch(() => {});
+                this.controllerMessages.delete(guildId);
+                if (interaction.message?.id) {
+                  this.trackBotReply(guildId, interaction.channelId, interaction.message.id, 15_000);
+                }
+              }
+              await interaction
+                .followUp({
+                  embeds: [
+                    this.buildBotEmbed(
+                      vote.passed
+                        ? `Vote-stop passed (**${vote.voters}/${vote.required}**).`
+                        : `You voted to stop (**${vote.voters}/${vote.required}** needed).`,
+                      { guildId, tone: vote.passed ? "success" : "brand" }
+                    ),
+                  ],
+                  flags: MessageFlags.Ephemeral,
+                })
+                .catch(() => {});
+              return;
+            }
+            this.requirePrivileged(guildId, member.id);
           }
-          break;
-        }
-        case "cadence:rewind": {
-          this.requirePrivileged(guildId, member.id);
-          const state = this.music.serializePlayer(guildId);
-          await this.music.seek(guildId, Math.max(0, state.position - 10_000));
-          break;
-        }
-        case "cadence:forward": {
-          this.requirePrivileged(guildId, member.id);
-          const state = this.music.serializePlayer(guildId);
-          const dur = state.current?.duration || state.position + 10_000;
-          await this.music.seek(guildId, Math.min(dur, state.position + 10_000));
-          break;
-        }
-        case "cadence:stop":
-          this.requirePrivileged(guildId, member.id);
           await interaction
             .update({
               content: "",
@@ -4737,6 +6324,7 @@ export class CadenceBot {
             this.trackBotReply(guildId, interaction.channelId, interaction.message.id, 15_000);
           }
           return;
+        }
       }
 
       if (interaction.message?.id && !this.controllerMessages.has(guildId)) {
@@ -4773,6 +6361,20 @@ export class CadenceBot {
     const isRequestChannel = Boolean(
       settings.requestChannelId && message.channelId === settings.requestChannelId
     );
+    if (this.quiz?.hasActiveQuiz(message.guild.id)) {
+      const guessText = message.content.trim();
+      if (guessText && !guessText.startsWith(prefix) && !isRequestChannel) {
+        const status = this.quiz.getStatus(message.guild.id);
+        if (status && status.textChannelId === message.channelId) {
+          this.quiz.handleChatGuess(
+            message.guild.id,
+            message.member.id,
+            message.member.displayName || message.author.username,
+            guessText
+          );
+        }
+      }
+    }
     if (!isRequestChannel && !message.content.startsWith(prefix)) return;
 
     const guildId = message.guild.id;
@@ -4861,6 +6463,9 @@ export class CadenceBot {
     const arg = rest.join(" ").trim();
 
     try {
+      if (!isRequestChannel) {
+        this.checkAllowedTextChannel(guildId, member, message.channelId);
+      }
       if (!this.hasGuildAccess(guildId, member.id)) {
         await replyTracked("You don't have a Discord role with access to Cadence in this server.");
         return;
@@ -4934,6 +6539,7 @@ export class CadenceBot {
         await replyTracked(`Skipped ahead to track **#${pos}**.`);
       } else if (cmd === "back" || cmd === "prev") {
         this.requireSameVoice(guildId, member);
+        this.requirePrivileged(guildId, member.id);
         const outcome = await this.music.previous(guildId);
         await replyTracked(outcome === "restarted" ? "Restarted current track." : "Playing previous track.");
       } else if (cmd === "replay") {
@@ -5004,7 +6610,18 @@ export class CadenceBot {
           return;
         }
         this.requireSameVoice(guildId, member);
-        this.requirePrivileged(guildId, member.id);
+        if (!this.music.isPrivileged(guildId, member.id)) {
+          if (settings.voteSkipEnabled) {
+            const vote = await this.music.castVoteAction(guildId, member.id, "loop");
+            await replyTracked(
+              vote.passed
+                ? `Vote-loop passed (**${vote.voters}/${vote.required}**) - cycled loop mode.`
+                : `${member.displayName} voted to change loop mode (**${vote.voters}/${vote.required}** needed).`
+            );
+            return;
+          }
+          this.requirePrivileged(guildId, member.id);
+        }
         await this.music.setRepeatMode(guildId, mode);
         await replyTracked(`Loop mode set to **${mode}**.`);
       } else if (cmd === "shuffle") {
@@ -5060,15 +6677,39 @@ export class CadenceBot {
         }
       } else if (cmd === "pause") {
         this.requireSameVoice(guildId, member);
+        if (!this.music.isPrivileged(guildId, member.id)) {
+          if (settings.voteSkipEnabled) {
+            const vote = await this.music.castVoteAction(guildId, member.id, "pause");
+            await replyTracked(
+              vote.passed
+                ? `Vote-pause passed (**${vote.voters}/${vote.required}**) - toggled pause.`
+                : `${member.displayName} voted to pause (**${vote.voters}/${vote.required}** needed).`
+            );
+            return;
+          }
+          this.requirePrivileged(guildId, member.id);
+        }
         await this.music.setPause(guildId, true);
         await replyTracked("Paused playback.");
       } else if (cmd === "resume") {
         this.requireSameVoice(guildId, member);
+        this.requirePrivileged(guildId, member.id);
         await this.music.setPause(guildId, false);
         await replyTracked("Resumed playback.");
       } else if (cmd === "stop" || cmd === "leave") {
         this.requireSameVoice(guildId, member);
-        this.requirePrivileged(guildId, member.id);
+        if (!this.music.isPrivileged(guildId, member.id)) {
+          if (settings.voteSkipEnabled) {
+            const vote = await this.music.castVoteAction(guildId, member.id, "stop");
+            await replyTracked(
+              vote.passed
+                ? `Vote-stop passed (**${vote.voters}/${vote.required}**) - stopped playback.`
+                : `${member.displayName} voted to stop (**${vote.voters}/${vote.required}** needed).`
+            );
+            return;
+          }
+          this.requirePrivileged(guildId, member.id);
+        }
         await this.music.stop(guildId);
         await replyTracked("Stopped playback and disconnected.");
       } else if (cmd === "history") {
