@@ -85,4 +85,11 @@ sync_plugin_jar "lavadspx-plugin" "$LAVADSPX_PLUGIN_VERSION"
 
 echo "[Cadence-Lavalink] Plugin versions: youtube-plugin=${YT_PLUGIN_VERSION} (beta/snapshot), lavasrc-plugin=${LAVASRC_PLUGIN_VERSION} (snapshot), lavalyrics-plugin=${LAVALYRICS_PLUGIN_VERSION}, sponsorblock-plugin=${SPONSORBLOCK_PLUGIN_VERSION}, lavadspx-plugin=${LAVADSPX_PLUGIN_VERSION}"
 
+# LavaSrc builds its Deezer source at startup and throws when the master key is blank, which crash-loops Lavalink even if Deezer is unused.
+# Keep a placeholder so Deezer stays configurable via DEEZER_ENABLED and a real DEEZER_MASTER_KEY still takes precedence.
+if [ -z "$DEEZER_MASTER_KEY" ]; then
+  DEEZER_MASTER_KEY="00000000000000000000000000000000"
+  export DEEZER_MASTER_KEY
+fi
+
 exec java -jar Lavalink.jar "$@"

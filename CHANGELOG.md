@@ -3,6 +3,11 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.4.2] - 2026-12-21
+
+- Fixed **Lavalink crash loop** (`lavalink/entrypoint.sh`): LavaSrc builds its Deezer source at startup and threw `Deezer master key must be set` when `DEEZER_MASTER_KEY` was blank, so Lavalink never booted and the bot logged `ECONNREFUSED lavalink:2333`. The entrypoint now supplies a placeholder master key when none is set; `DEEZER_ENABLED` stays user-controlled and a real `DEEZER_MASTER_KEY` still takes precedence.
+- Bumped version to `0.4.2` (`package.json`, desktop manifests, `windows/manager-ui.ts`).
+
 ## [0.4.1] - 2026-12-21
 
 - Updated **Lavalink & Dependencies**: `lavalink/application.yml` uses `DEEZER_ENABLED` env var, `desktop/src-tauri/tauri.conf.json` and `desktop/src-tauri/Cargo.toml` bump to `0.4.1`, `package.json` bumps to `0.4.1`, and `windows/manager-ui.ts` shows `0.4.1`.
