@@ -275,9 +275,9 @@ export function HomeView({
   }, [history, pinnedTracks, playlists]);
 
   return (
-    <div className="space-y-9">
+    <div className="min-w-0 space-y-8 sm:space-y-9">
       {/* Mood / Activity Chips */}
-      <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1">
+      <div className="no-scrollbar -mx-4 flex items-center gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
         {MOOD_CHIPS.map((chip) => (
           <button
             key={chip}
@@ -309,7 +309,7 @@ export function HomeView({
               <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
                 {user.globalName || user.username}
               </p>
-              <h2 className="text-2xl font-bold tracking-tight text-white">{t("home.listenAgain")}</h2>
+              <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl">{t("home.listenAgain")}</h2>
             </div>
           </div>
 
@@ -335,7 +335,7 @@ export function HomeView({
         </div>
 
         {listenAgainItems.length > 0 ? (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+          <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:gap-4 sm:overflow-visible sm:px-0 sm:pb-0 md:grid-cols-4 xl:grid-cols-5">
             {listenAgainItems.slice(0, 10).map((item) => {
               if (item.kind === "playlist") {
                 const { playlist, savedPlaylistId, tracks } = item;
@@ -351,7 +351,7 @@ export function HomeView({
                       }
                     }}
                     onContextMenu={(e) => onPlaylistContextMenu(e, playlist)}
-                    className="group cursor-pointer space-y-2.5"
+                    className="group w-[148px] shrink-0 snap-start cursor-pointer space-y-2.5 sm:w-auto"
                   >
                     <div className="relative aspect-square overflow-hidden rounded-lg bg-[#181818]">
                       <PlaylistArtwork
@@ -477,7 +477,7 @@ export function HomeView({
                     onEnqueue([track], "now");
                   }}
                   onContextMenu={(e) => onTrackContextMenu(e, track, { inHistory })}
-                  className={`group space-y-2.5 transition ${
+                  className={`group w-[148px] shrink-0 snap-start space-y-2.5 transition sm:w-auto ${
                     isPinned ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
                   } ${isDragging ? "opacity-40" : ""}`}
                 >
@@ -545,19 +545,19 @@ export function HomeView({
             })}
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+          <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:gap-4 sm:overflow-visible sm:px-0 sm:pb-0 md:grid-cols-4 xl:grid-cols-5">
             {QUICK_PICKS.map((pick) => (
               <button
                 key={pick.title}
                 type="button"
                 onClick={() => onMoodSearch(pick.query, defaultSearchSource)}
-                className="group text-left"
+                className="group w-[148px] shrink-0 snap-start text-left sm:w-auto"
               >
                 <div
-                  className={`relative flex aspect-square items-end overflow-hidden rounded-lg bg-gradient-to-br ${pick.gradient} p-4 ring-1 ring-white/10 transition group-hover:ring-white/25`}
+                  className={`relative flex aspect-square items-end overflow-hidden rounded-lg bg-gradient-to-br ${pick.gradient} p-3 ring-1 ring-white/10 transition group-hover:ring-white/25 sm:p-4`}
                 >
                   <div>
-                    <p className="text-base font-bold text-white">{pick.title}</p>
+                    <p className="text-sm font-bold text-white sm:text-base">{pick.title}</p>
                     <p className="mt-0.5 text-xs text-zinc-300">{pick.subtitle}</p>
                   </div>
                   <span className="absolute bottom-3 right-3 flex h-9 w-9 items-center justify-center rounded-full bg-black/70 text-white opacity-0 transition group-hover:opacity-100">
@@ -581,7 +581,7 @@ export function HomeView({
                   ? `Based on ${recs.basedOn.slice(0, 2).join(", ")}`
                   : "Picked from your listening history"}
               </p>
-              <h2 className="text-2xl font-bold tracking-tight text-white">
+              <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
                 Recommended for today
               </h2>
             </div>
@@ -598,9 +598,9 @@ export function HomeView({
           </div>
 
           {recsLoading && (!recs || recs.tracks.length === 0) ? (
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+            <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:gap-4 sm:overflow-visible sm:px-0 sm:pb-0 md:grid-cols-4 xl:grid-cols-5">
               {Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="space-y-2.5">
+                <div key={i} className="w-[148px] shrink-0 snap-start space-y-2.5 sm:w-auto">
                   <div className="aspect-square animate-pulse rounded-lg bg-white/[0.06]" />
                   <div className="h-4 w-3/4 animate-pulse rounded bg-white/[0.06]" />
                   <div className="h-3 w-1/2 animate-pulse rounded bg-white/[0.04]" />
@@ -608,13 +608,13 @@ export function HomeView({
               ))}
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+            <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:gap-4 sm:overflow-visible sm:px-0 sm:pb-0 md:grid-cols-4 xl:grid-cols-5">
               {(recs?.tracks ?? []).slice(0, 10).map((track) => (
                 <div
                   key={`rec-${track.identifier}`}
                   onClick={() => onEnqueue([track], "now")}
                   onContextMenu={(e) => onTrackContextMenu(e, track)}
-                  className="group cursor-pointer space-y-2.5"
+                  className="group w-[148px] shrink-0 snap-start cursor-pointer space-y-2.5 sm:w-auto"
                 >
                   <div className="relative aspect-square overflow-hidden rounded-lg bg-[#181818]">
                     <TrackArtwork
@@ -663,19 +663,19 @@ export function HomeView({
                 <Users className="h-3 w-3" style={{ color: "var(--cadence-accent)" }} />
                 {guildName ? `Shared in ${guildName}` : "Shared server playlists"}
               </p>
-              <h2 className="text-2xl font-bold tracking-tight text-white">
+              <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
                 {t("library.communityPlaylists")}
               </h2>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+          <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:gap-4 sm:overflow-visible sm:px-0 sm:pb-0 md:grid-cols-4 xl:grid-cols-5">
             {communityPlaylists.map((pl) => (
               <div
                 key={pl.id}
                 onClick={() => onSelectPlaylist(pl.id)}
                 onContextMenu={(e) => onPlaylistContextMenu(e, pl)}
-                className="group cursor-pointer space-y-2.5"
+                className="group w-[148px] shrink-0 snap-start cursor-pointer space-y-2.5 sm:w-auto"
               >
                 <div className="relative aspect-square overflow-hidden rounded-lg bg-[#181818] ring-1 ring-white/10">
                   <PlaylistArtwork
@@ -719,14 +719,14 @@ export function HomeView({
       {/* Your Playlists */}
       {playlists.length > 0 && (
         <section className="space-y-4">
-          <h2 className="text-2xl font-bold tracking-tight text-white">Your playlists</h2>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+          <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl">Your playlists</h2>
+          <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:gap-4 sm:overflow-visible sm:px-0 sm:pb-0 md:grid-cols-4 xl:grid-cols-5">
             {playlists.map((pl) => (
               <div
                 key={pl.id}
                 onClick={() => onSelectPlaylist(pl.id)}
                 onContextMenu={(e) => onPlaylistContextMenu(e, pl)}
-                className="group cursor-pointer space-y-2.5"
+                className="group w-[148px] shrink-0 snap-start cursor-pointer space-y-2.5 sm:w-auto"
               >
                 <div className="relative aspect-square overflow-hidden rounded-lg bg-[#181818] ring-1 ring-white/10">
                   <PlaylistArtwork playlist={pl} className="h-full w-full transition duration-300 group-hover:brightness-75" />

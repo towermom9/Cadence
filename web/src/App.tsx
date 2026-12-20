@@ -8,7 +8,7 @@ import {
   useState,
   type MouseEvent,
 } from "react";
-import { Bookmark, Compass, Home, Loader2, Settings } from "lucide-react";
+import { Bookmark, Compass, Home, Loader2 } from "lucide-react";
 import type {
   AppMetaDTO,
   EnqueueMode,
@@ -109,24 +109,26 @@ function MobileBottomNav({
     { id: "home", label: t("nav.home"), icon: Home },
     { id: "explore", label: t("nav.explore"), icon: Compass },
     { id: "library", label: t("nav.library"), icon: Bookmark },
-    { id: "settings", label: t("nav.settings"), icon: Settings },
   ] as const;
 
   return (
-    <nav className="pb-safe flex shrink-0 items-center justify-around border-t border-white/10 bg-[#030303] px-2 py-1.5 lg:hidden">
+    <nav className="pb-safe flex shrink-0 items-center justify-around border-t border-white/8 bg-[#212121] px-2 py-1.5 lg:hidden">
       {items.map((item) => {
         const Icon = item.icon;
-        const active = activeView === item.id;
+        const active =
+          item.id === "library"
+            ? activeView === "library" || activeView === "playlist"
+            : activeView === item.id;
         return (
           <button
             key={item.id}
             type="button"
             onClick={() => onNavigate(item.id)}
-            className={`flex flex-1 flex-col items-center gap-0.5 rounded-lg py-1 text-[10px] font-medium transition ${
+            className={`flex flex-1 flex-col items-center gap-0.5 rounded-lg py-1 text-[11px] font-medium transition ${
               active ? "text-white" : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
-            <Icon className="h-5 w-5" />
+            <Icon className="h-5 w-5" strokeWidth={active ? 2.4 : 1.75} />
             <span>{item.label}</span>
           </button>
         );
@@ -228,7 +230,7 @@ export function App() {
   const [relatedSubjectTrack, setRelatedSubjectTrack] = useState<TrackDTO | null>(null);
   const [saveModalTracks, setSaveModalTracks] = useState<TrackDTO[] | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const gPrefixUntilRef = useRef<number>(0);
   const preMuteVolumeRef = useRef<number>(50);
@@ -635,13 +637,27 @@ export function App() {
     setNowPlayingOpen((v) => !v);
   }, []);
 
-  const handleOpenMobileMenu = useCallback(() => {
-    setMobileMenuOpen(true);
+  const handleOpenMobileSearch = useCallback(() => {
+    setMobileSearchOpen(true);
   }, []);
 
-  const handleCloseMobileMenu = useCallback(() => {
-    setMobileMenuOpen(false);
+  const handleCloseMobileSearch = useCallback(() => {
+    setMobileSearchOpen(false);
   }, []);
+
+  const handleNavigateHome = useCallback(() => {
+    navigateTo("home");
+  }, [navigateTo]);
+
+  const handleOpenHistory = useCallback(() => {
+    setLibraryTab("history");
+    navigateTo("library");
+  }, [navigateTo]);
+
+  const handleOpenWrapped = useCallback(() => {
+    setLibraryTab("wrapped");
+    navigateTo("library");
+  }, [navigateTo]);
 
   const handleOpenSettings = useCallback(() => {
     navigateTo("settings");
@@ -710,7 +726,7 @@ export function App() {
       contextMenuOpen: Boolean(contextMenu),
       saveModalOpen: Boolean(saveModalTracks),
       shortcutsOpen,
-      mobileMenuOpen,
+      mobileSearchOpen,
       nowPlayingOpen,
       mobileSheetState,
       activeView,
@@ -719,7 +735,7 @@ export function App() {
     [
       activeView,
       contextMenu,
-      mobileMenuOpen,
+      mobileSearchOpen,
       mobileSheetState,
       nowPlayingOpen,
       saveModalTracks,
@@ -817,9 +833,9 @@ export function App() {
               setShortcutsOpen(false);
               working.shortcutsOpen = false;
               break;
-            case "close_mobile_menu":
-              setMobileMenuOpen(false);
-              working.mobileMenuOpen = false;
+            case "close_mobile_search":
+              setMobileSearchOpen(false);
+              working.mobileSearchOpen = false;
               break;
             case "collapse_sheet_to_half":
               setMobileSheetState("half");
@@ -897,6 +913,11 @@ export function App() {
         }
         if (saveModalTracks) {
           setSaveModalTracks(null);
+          return;
+        }
+        if (mobileSearchOpen) {
+          e.preventDefault();
+          setMobileSearchOpen(false);
           return;
         }
         if (isInput) {
@@ -1112,6 +1133,7 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     contextMenu,
+    mobileSearchOpen,
     navigateTo,
     nowPlayingOpen,
     saveModalTracks,
@@ -1262,8 +1284,6 @@ export function App() {
           onReorderPlaylists={socket.reorderPlaylists}
           onPlayPlaylist={handlePlayPlaylistDefault}
           onPlaylistContextMenu={handlePlaylistContextMenu}
-          mobileOpen={mobileMenuOpen}
-          onCloseMobile={handleCloseMobileMenu}
         />
 
         <div className="ytm-ambient flex min-w-0 flex-1 flex-col">
@@ -1277,7 +1297,15 @@ export function App() {
             voiceChannelName={socket.playerState?.voiceChannelName}
             defaultSearchSource={socket.preferences.defaultSearchSource}
             searching={socket.searching}
-            onOpenMobileMenu={handleOpenMobileMenu}
+            activeView={activeView}
+            activeSearchQuery={socket.searchResults?.query}
+            mobileSearchOpen={mobileSearchOpen}
+            onOpenMobileSearch={handleOpenMobileSearch}
+            onCloseMobileSearch={handleCloseMobileSearch}
+            onNavigateHome={handleNavigateHome}
+            onOpenHistory={handleOpenHistory}
+            onOpenWrapped={handleOpenWrapped}
+            onGoBack={goBackView}
             onSearch={handleSearch}
             onPlayTrack={handlePlayTrackNow}
             onOpenArtist={handleOpenArtist}

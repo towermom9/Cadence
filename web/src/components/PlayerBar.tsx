@@ -7,6 +7,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type TouchEvent as ReactTouchEvent,
 } from "react";
 import {
   ChevronDown,
@@ -186,6 +187,8 @@ export const PlayerBar = memo(function PlayerBar({
   const isSeekingRef = useRef(false);
   const effectsRef = useRef<HTMLDivElement>(null);
   const sleepRef = useRef<HTMLDivElement>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const justSwipedRef = useRef(false);
 
   const track = playerState?.current ?? null;
   const duration = track?.duration || 0;
@@ -379,7 +382,9 @@ export const PlayerBar = memo(function PlayerBar({
   };
 
   return (
-    <footer className="relative z-40 bg-[#212121]">
+    <footer
+      className={`relative z-40 bg-[#212121] ${!track && !isConnected ? "hidden md:block" : ""}`}
+    >
       {/* Thin YouTube Music red seek bar across the top edge (pointer-captured 60fps scrub) */}
       <div
         ref={barRef}
@@ -432,10 +437,46 @@ export const PlayerBar = memo(function PlayerBar({
       </div>
 
       {/* Mobile Mini-Player (< md) */}
-      <div className="flex h-14 items-center justify-between gap-2 px-3 md:hidden">
+      <div
+        className="flex h-14 items-center justify-between gap-2 px-3 md:hidden"
+        onTouchStart={(e: ReactTouchEvent<HTMLDivElement>) => {
+          const touch = e.touches[0];
+          if (!touch) return;
+          justSwipedRef.current = false;
+          touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+        }}
+        onTouchEnd={(e: ReactTouchEvent<HTMLDivElement>) => {
+          const start = touchStartRef.current;
+          touchStartRef.current = null;
+          if (!start) return;
+          const touch = e.changedTouches[0];
+          if (!touch) return;
+          const dx = touch.clientX - start.x;
+          const dy = touch.clientY - start.y;
+          if (dy < -36 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+            justSwipedRef.current = true;
+            onToggleDrawer();
+          } else if (dx < -56 && Math.abs(dx) > Math.abs(dy) * 1.3 && hasPlayer) {
+            justSwipedRef.current = true;
+            onSkip();
+          } else if (dx > 56 && Math.abs(dx) > Math.abs(dy) * 1.3 && hasPlayer) {
+            justSwipedRef.current = true;
+            onPrevious();
+          }
+        }}
+        onTouchCancel={() => {
+          touchStartRef.current = null;
+        }}
+      >
         <button
           type="button"
-          onClick={onToggleDrawer}
+          onClick={() => {
+            if (justSwipedRef.current) {
+              justSwipedRef.current = false;
+              return;
+            }
+            onToggleDrawer();
+          }}
           onContextMenu={(e) => {
             if (!track) return;
             onTrackContextMenu(e, track, { isCurrent: true });

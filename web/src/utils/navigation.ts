@@ -6,7 +6,7 @@ export interface BackStackSnapshot {
   contextMenuOpen: boolean;
   saveModalOpen: boolean;
   shortcutsOpen: boolean;
-  mobileMenuOpen: boolean;
+  mobileSearchOpen: boolean;
   nowPlayingOpen: boolean;
   mobileSheetState: MobileSheetState;
   activeView: MainView;
@@ -17,7 +17,7 @@ export type BackAction =
   | "close_context_menu"
   | "close_save_modal"
   | "close_shortcuts"
-  | "close_mobile_menu"
+  | "close_mobile_search"
   | "collapse_sheet_to_half"
   | "collapse_now_playing_sheet"
   | "close_now_playing"
@@ -28,7 +28,7 @@ export function resolveBackAction(snapshot: BackStackSnapshot): BackAction {
   if (snapshot.contextMenuOpen) return "close_context_menu";
   if (snapshot.saveModalOpen) return "close_save_modal";
   if (snapshot.shortcutsOpen) return "close_shortcuts";
-  if (snapshot.mobileMenuOpen) return "close_mobile_menu";
+  if (snapshot.mobileSearchOpen) return "close_mobile_search";
   if (snapshot.nowPlayingOpen && snapshot.mobileSheetState === "full") {
     return "collapse_sheet_to_half";
   }
@@ -59,7 +59,7 @@ export function computeBackDepth(snapshot: BackStackSnapshot): number {
       depth += 2;
     }
   }
-  if (snapshot.mobileMenuOpen) depth += 1;
+  if (snapshot.mobileSearchOpen) depth += 1;
   if (snapshot.shortcutsOpen) depth += 1;
   if (snapshot.saveModalOpen) depth += 1;
   if (snapshot.contextMenuOpen) depth += 1;

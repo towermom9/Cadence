@@ -249,7 +249,7 @@ export function LibraryView({
   return (
     <div className="min-w-0 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-3">
-        <div className="no-scrollbar flex max-w-full items-center gap-2 overflow-x-auto pb-0.5">
+        <div className="no-scrollbar -mx-4 flex max-w-[calc(100%+2rem)] items-center gap-2 overflow-x-auto px-4 pb-0.5 sm:mx-0 sm:max-w-full sm:px-0">
           <button
             type="button"
             onClick={() => setTab("playlists")}

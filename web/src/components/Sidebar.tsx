@@ -5,12 +5,10 @@ import {
   GripVertical,
   Home,
   Link2,
-  Menu,
   Pin,
   Play,
   Plus,
   RefreshCw,
-  X,
 } from "lucide-react";
 import type { PlaylistDTO, PlaylistSortMode } from "@shared/types";
 import { useI18n } from "../i18n";
@@ -38,8 +36,6 @@ interface Props {
   onReorderPlaylists: (playlistIds: string[]) => void;
   onPlayPlaylist: (playlistId: string) => void;
   onPlaylistContextMenu: (e: MouseEvent, playlist: PlaylistDTO) => void;
-  mobileOpen: boolean;
-  onCloseMobile: () => void;
 }
 
 const NAV_ITEMS: { id: Extract<MainView, "home" | "explore" | "library">; labelKey: "nav.home" | "nav.explore" | "nav.library"; icon: typeof Home }[] = [
@@ -61,8 +57,6 @@ export const Sidebar = memo(function Sidebar({
   onReorderPlaylists,
   onPlayPlaylist,
   onPlaylistContextMenu,
-  mobileOpen,
-  onCloseMobile,
 }: Props) {
   const { t } = useI18n();
   const [panelMode, setPanelMode] = useState<"none" | "create" | "import">("none");
@@ -114,22 +108,10 @@ export const Sidebar = memo(function Sidebar({
       <div className="flex h-16 items-center justify-between px-4">
         <button
           type="button"
-          onClick={() => {
-            onSelectView("home");
-            onCloseMobile();
-          }}
+          onClick={() => onSelectView("home")}
           className="flex items-center text-left transition hover:opacity-90"
         >
           <CadenceBanner className="h-7" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onCloseMobile}
-          className="rounded-full p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white lg:hidden"
-          aria-label="Close sidebar"
-        >
-          <X className="h-4 w-4" />
         </button>
       </div>
 
@@ -142,10 +124,7 @@ export const Sidebar = memo(function Sidebar({
             <button
               key={item.id}
               type="button"
-              onClick={() => {
-                onSelectView(item.id);
-                onCloseMobile();
-              }}
+              onClick={() => onSelectView(item.id)}
               className={`flex w-full items-center gap-4 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
                 active
                   ? "bg-white/12 text-white"
@@ -274,10 +253,7 @@ export const Sidebar = memo(function Sidebar({
                   setDragId(null);
                   setDragOverId(null);
                 }}
-                onClick={() => {
-                  onSelectPlaylist(pl.id);
-                  onCloseMobile();
-                }}
+                onClick={() => onSelectPlaylist(pl.id)}
                 onContextMenu={(e) => onPlaylistContextMenu(e, pl)}
                 className={`group flex cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 transition ${
                   !nowPlayingOpen && selected ? "bg-white/12 text-white" : "text-zinc-300 hover:bg-white/[0.06]"
@@ -343,28 +319,5 @@ export const Sidebar = memo(function Sidebar({
     </aside>
   );
 
-  return (
-    <>
-      <div className="hidden h-full lg:block">{sidebarBody}</div>
-      {mobileOpen && (
-        <div className="fixed inset-0 z-40 flex lg:hidden">
-          <div className="fixed inset-0 bg-black/70" onClick={onCloseMobile} />
-          <div className="relative z-10 h-full">{sidebarBody}</div>
-        </div>
-      )}
-    </>
-  );
+  return <div className="hidden h-full lg:block">{sidebarBody}</div>;
 });
-
-export function MobileMenuButton({ onClick }: { onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="rounded-full p-2 text-zinc-300 transition hover:bg-white/10 hover:text-white lg:hidden"
-      aria-label="Open menu"
-    >
-      <Menu className="h-5 w-5" />
-    </button>
-  );
-}

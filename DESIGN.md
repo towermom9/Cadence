@@ -124,7 +124,7 @@ Controlled via `:root[data-ambience="on|off"]`:
 | `z-[25]` | Mobile `NowPlayingView` hero artwork & controls wrapper | `z-25` |
 | `z-30` | Sticky `TopBar`, desktop `TopBar` popovers, desktop `LibraryView` sort dropdown, mobile sliding queue sheet (`mobile-queue-sheet`) | `z-30` / `max-lg:z-30` |
 | `z-[35]` | Mobile `NowPlayingView` collapsed fullscreen mini-bar (`mobile-np-mini-bar`) | `z-[35]` |
-| `z-40` | Persistent bottom `PlayerBar`, mobile `Sidebar` drawer, `TopBar` search dropdown, desktop Audio Effects popover | `z-40` |
+| `z-40` | Persistent bottom `PlayerBar`, `TopBar` search dropdown, desktop Audio Effects popover | `z-40` |
 | `z-[45]` | Mobile fullscreen `NowPlayingView` root container (`App.tsx`) | `fixed inset-0 z-[45]` |
 | `z-50` | Desktop `ContextMenu`, `PlayerBar` popovers, `KeyboardShortcutsModal`, `SaveToPlaylistModal`, `ToastStack` | `z-50` |
 | `z-100` | Accessibility `.skip-link` (visible on focus) | `z-index: 100` |
@@ -168,7 +168,7 @@ Bound strictly to loopback `127.0.0.1:8787` for portable desktop distributions.
 
 ### Desktop Web Viewport (`>= 1024px`)
 - **Left `Sidebar` (`w-60` / `240px`):** Fixed rail with brand header (`h-16`), primary navigation (`Home`, `Explore`, `Library`, `Settings`), quick playlist list, and pinned items.
-- **Sticky `TopBar` (`h-16` / `64px`):** Instant search bar with autofill dropdown (`z-40`), provider selector, live listener avatars popover, server/cast switcher popover, and user profile menu popover (all anchored top-right on `>= 640px`).
+- **Sticky `TopBar` (`h-16` / `64px`):** Instant search bar with autofill dropdown (`z-40`), provider selector, live listener avatars popover, server/cast switcher popover, and user profile menu popover (all anchored top-right on `>= 1024px`).
 - **Persistent bottom `PlayerBar` (`bg-[#212121]`, `z-40`):** Full-width slim scrub bar (`.ytm-progress`, `3px` idle -> `5px` hover with revealable `12px` accent thumb), playback controls, artwork + track info, perceptual volume slider (`uiVolumeToLavalink` curve `x^1.6`, throttled at `150ms` during drags), and anchored bottom-right popovers (`Sleep Timer`, `Audio Effects`, `z-50`).
 - **12-column `NowPlayingView` (`lg:grid-cols-12 lg:gap-10`):**
   - Left `7` columns: Centered square hero artwork (`aspect-square w-full max-w-[460px] rounded-2xl shadow-2xl ring-1 ring-white/10`) with `fetchpriority="high"` / `loading="eager"`, hover/paused play-pause overlay, and optional floating rewind/forward seek buttons (`5-30s`).
@@ -187,8 +187,8 @@ Bound strictly to loopback `127.0.0.1:8787` for portable desktop distributions.
 
 | Viewport | Width | Navigation & Shell | Now Playing & Menus |
 |----------|-------|--------------------|---------------------|
-| Phone | `< 640px` | Compact `TopBar`, scrollable pill strips, persistent mini-player + bottom navigation (`Home`, `Explore`, `Library`, `Settings`), slide-over `Sidebar` drawer | Fullscreen overlay (`z-[45]`), 3-state GPU sheet, **mandatory `MobilePopupSheet`** for all popups/sorts/menus |
-| Tablet / Compact | `640px - 1023px` | Compact `TopBar`, slide-over `Sidebar` drawer (`lg:hidden`), bottom nav safe-area padding | Fullscreen overlay (`z-[45]`), 3-state GPU sheet; anchored dropdowns allowed on `>= 640px` |
+| Phone | `< 640px` | YTM Mobile `TopBar` (`h-14`, zero hamburger/sidebar drawer), edge-to-edge horizontal snap carousels (`-mx-4 px-4`), auto-hiding swipeable mini-player, 3-tab bottom nav (`Home`, `Explore`, `Library`) | Fullscreen overlay (`z-[45]`), 3-state GPU sheet, **mandatory `MobilePopupSheet`** for all popups/sorts/menus |
+| Tablet / Compact | `640px - 1023px` | YTM Mobile `TopBar` (`h-14`, zero hamburger/sidebar drawer), 3-tab bottom nav (`Home`, `Explore`, `Library`) with safe-area padding; desktop grids on `>= sm` | Fullscreen overlay (`z-[45]`), 3-state GPU sheet, `MobilePopupSheet` for `TopBar` Cast/Account menus |
 | Desktop | `>= 1024px` (`lg`) | Fixed `240px` `Sidebar`, `64px` `TopBar`, persistent bottom `PlayerBar` | 12-column grid (`lg:z-20`), anchored popovers, cursor-clamped `ContextMenu` |
 | Wide Desktop | `>= 1280px` (`xl`) | Centered `max-w-7xl` inner content container with generous breathing room | Same 12-column grid capped at `max-w-7xl` with `max-w-[460px]` square artwork |
 
@@ -221,12 +221,15 @@ Every dashboard view must prevent horizontal page scroll at `320px-390px` phone 
 
 ## 5. Mobile Design System (`< 640px` & `< 1024px` Touch UX)
 
-### App Shell
-- Compact `TopBar` (`h-16`) with streamlined actions; secondary menus convert to floating bottom popup sheets.
-- Scrollable tab and filter pill strips using `.no-scrollbar overflow-x-auto` with `shrink-0 whitespace-nowrap`.
-- Persistent mini-player bar sitting above bottom navigation (`Home`, `Explore`, `Library`, `Settings`).
-- Safe-area bottom padding via `.pb-safe` (`padding-bottom: env(safe-area-inset-bottom)`) and `env(safe-area-inset-bottom)` margins on floating sheets so controls clear OS home indicators.
-- Touch images suppress callout menus on coarse pointers (`@media (pointer: coarse) { img { -webkit-touch-callout: none; } }`).
+### YouTube Music Mobile App Shell (`< 1024px`)
+- **Zero mobile sidebar drawer and zero hamburger menu:** On viewports below `1024px` (`< lg`), there is no hamburger trigger and no slide-over `Sidebar` drawer. The left `Sidebar` renders strictly on desktop (`>= 1024px`).
+- **YTM Mobile Top Bar (`< 1024px`, `h-14`):**
+  - Left: `CadenceBanner` logo (taps Home); on active search results (`activeView === "search"` with query), switches to a Back arrow plus a tappable query pill to reopen search.
+  - Right icon trio: **Search** icon (opens fullscreen search overlay with source filter chips, recent searches, live suggestions, and instant playable songs), **Cast/Server** button (opens combined active listeners + server switcher + invites `MobilePopupSheet`), and **User Avatar** (opens YTM-style Account `MobilePopupSheet` with History, Wrapped, Settings, and Sign out).
+- **YTM Mobile 3-Tab Bottom Navigation (`< 1024px`):** **Home · Explore · Library** (highlights `Library` on `playlist` views; Settings lives inside the Profile Avatar sheet; seamless `#212121` surface that shifts to `#000000` in AMOLED mode).
+- **YTM Mobile Mini-Player (`< md`):** Auto-hides when idle (`!track && !isConnected`) while remaining visible on desktop; supports horizontal swipe left/right to skip/previous and vertical swipe up to expand fullscreen Now Playing.
+- **YTM Mobile Carousels (`< sm`):** Edge-to-edge horizontal snap carousels (`-mx-4 px-4 overflow-x-auto no-scrollbar snap-x snap-mandatory`, `w-[148px] shrink-0 snap-start` cards on Home, `w-[220px]` platform cards on Explore, edge-to-edge filter chips on Library) while preserving desktop grids on `>= sm` / `>= lg`.
+- **Safe-area & touch polish:** Scrollable pill strips use `.no-scrollbar overflow-x-auto` with `shrink-0 whitespace-nowrap`. Safe-area bottom padding via `.pb-safe` (`padding-bottom: env(safe-area-inset-bottom)`) and `env(safe-area-inset-bottom)` margins on floating sheets clear OS home indicators. Touch images suppress callout menus on coarse pointers (`@media (pointer: coarse) { img { -webkit-touch-callout: none; } }`).
 
 ### 3-State GPU Now Playing Sheet (`web/src/utils/mobileSheet.ts`)
 When Now Playing is open on `< 1024px`, the queue/lyrics/related sheet transitions smoothly on the GPU across three states:

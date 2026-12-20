@@ -153,19 +153,19 @@ export function ExploreView({
   };
 
   return (
-    <div className="space-y-9">
-      <section className="space-y-4">
+    <div className="min-w-0 space-y-8 sm:space-y-9">
+      <section className="min-w-0 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <Compass className="h-6 w-6 text-white" />
-            <h2 className="text-2xl font-bold tracking-tight text-white">Explore</h2>
+            <Compass className="h-5 w-5 text-white sm:h-6 sm:w-6" />
+            <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl">Explore</h2>
           </div>
           <span className="text-xs text-zinc-400">
             Active platform: <strong className="text-white">{activeCard.name}</strong>
           </span>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-2.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-2 sm:gap-3 sm:overflow-visible sm:px-0 sm:pb-0 lg:grid-cols-4">
           {PLATFORM_CARDS.map((card) => {
             const Icon = card.icon;
             const active = card.source === activeCard.source;
@@ -182,7 +182,7 @@ export function ExploreView({
                       }
                     : undefined
                 }
-                className={`flex items-start gap-3.5 rounded-xl border p-4 text-left transition ${
+                className={`flex w-[220px] shrink-0 snap-start items-start gap-3.5 rounded-xl border p-4 text-left transition sm:w-auto ${
                   active
                     ? "bg-[#222222]"
                     : "border-white/10 bg-[#181818] hover:border-white/25 hover:bg-[#222222]"
@@ -219,13 +219,13 @@ export function ExploreView({
       </section>
 
       {/* Featured & Trending Shelf for Selected Platform */}
-      <section className="space-y-4">
+      <section className="min-w-0 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
+          <div className="min-w-0">
             <p className="text-xs font-medium uppercase tracking-wider text-zinc-400">
               Featured catalog
             </p>
-            <h3 className="text-xl font-bold tracking-tight text-white">
+            <h3 className="text-lg font-bold tracking-tight text-white sm:text-xl">
               Trending on {activeCard.name}
             </h3>
           </div>
@@ -262,13 +262,13 @@ export function ExploreView({
             {error}
           </div>
         ) : currentTracks.length > 0 ? (
-          <div className="divide-y divide-white/8 rounded-xl border border-white/8 bg-[#121212]">
+          <div className="min-w-0 divide-y divide-white/8 overflow-hidden rounded-xl border border-white/8 bg-[#121212]">
             {currentTracks.map((track, idx) => (
               <div
                 key={`${track.identifier}-${idx}`}
                 onClick={() => onEnqueue([track], "now", `Trending on ${activeCard.name}`)}
                 onContextMenu={(e) => onTrackContextMenu(e, track)}
-                className="flex cursor-pointer items-center gap-3 px-4 py-2.5 transition hover:bg-white/[0.04]"
+                className="flex min-w-0 cursor-pointer items-center gap-3 px-3 py-2.5 transition hover:bg-white/[0.04] sm:px-4"
               >
                 <TrackArtwork
                   track={track}
@@ -285,7 +285,7 @@ export function ExploreView({
                     </span>
                   </p>
                 </div>
-                <div onClick={(e) => e.stopPropagation()} className="flex items-center gap-1">
+                <div onClick={(e) => e.stopPropagation()} className="flex shrink-0 items-center gap-1">
                   <button
                     type="button"
                     onClick={() => onEnqueue([track], "now", `Trending on ${activeCard.name}`)}
@@ -298,7 +298,7 @@ export function ExploreView({
                     type="button"
                     onClick={() => onEnqueue([track], "next", `Trending on ${activeCard.name}`)}
                     title="Play next"
-                    className="rounded-full p-2 text-zinc-400 transition hover:bg-white/12 hover:text-white"
+                    className="hidden rounded-full p-2 text-zinc-400 transition hover:bg-white/12 hover:text-white sm:inline-flex"
                   >
                     <SkipForward className="h-4 w-4" />
                   </button>
@@ -306,7 +306,7 @@ export function ExploreView({
                     type="button"
                     onClick={() => onEnqueue([track], "end", `Trending on ${activeCard.name}`)}
                     title="Add to queue"
-                    className="rounded-full p-2 text-zinc-400 transition hover:bg-white/12 hover:text-white"
+                    className="hidden rounded-full p-2 text-zinc-400 transition hover:bg-white/12 hover:text-white sm:inline-flex"
                   >
                     <Plus className="h-4 w-4" />
                   </button>
@@ -314,7 +314,7 @@ export function ExploreView({
                     type="button"
                     onClick={() => onOpenSaveModal([track])}
                     title="Save to playlist"
-                    className="rounded-full p-2 text-zinc-400 transition hover:bg-white/12 hover:text-white"
+                    className="hidden rounded-full p-2 text-zinc-400 transition hover:bg-white/12 hover:text-white sm:inline-flex"
                   >
                     <ListPlus className="h-4 w-4" />
                   </button>
@@ -333,22 +333,22 @@ export function ExploreView({
         ) : null}
       </section>
 
-      <section className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-xl font-bold tracking-tight text-white">Moods &amp; genres</h3>
+      <section className="min-w-0 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-lg font-bold tracking-tight text-white sm:text-xl">Moods &amp; genres</h3>
           <span className="inline-flex items-center gap-1.5 text-xs text-zinc-400">
             <Search className="h-3.5 w-3.5" />
             Searches on {activeCard.name}
           </span>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+        <div className="grid min-w-0 grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4">
           {GENRE_TILES.map((genre) => (
             <button
               key={genre.label}
               type="button"
               onClick={() => onSearch(genre.query, activeCard.source)}
-              className={`rounded-lg border border-white/8 border-l-4 ${genre.accent} bg-[#181818] px-4 py-3.5 text-left text-sm font-medium text-white transition hover:bg-[#242424]`}
+              className={`min-w-0 truncate rounded-lg border border-white/8 border-l-4 ${genre.accent} bg-[#181818] px-3 py-3 text-left text-sm font-medium text-white transition hover:bg-[#242424] sm:px-4 sm:py-3.5`}
             >
               {genre.label}
             </button>

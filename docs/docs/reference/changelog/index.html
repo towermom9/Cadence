@@ -72,7 +72,23 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-4-4">v0.4.4 <span class="release-badge">Latest</span> <span class="release-date">2026-12-21</span></h2>
+        <h2 id="v0-4-5">v0.4.5 <span class="release-badge">Latest</span> <span class="release-date">2026-12-21</span></h2>
+        <ul>
+          <li>Redesigned <strong>Mobile Shell to Match YouTube Music Mobile</strong> (<code>web/src/components/Sidebar.tsx</code>, <code>TopBar.tsx</code>, <code>PlayerBar.tsx</code>, <code>App.tsx</code>, <code>web/src/utils/navigation.ts</code>):</li>
+          <li>Removed the mobile sidebar drawer and hamburger menu completely on <code>&lt; 1024px</code> (left <code>Sidebar</code> remains desktop-only <code>&gt;= 1024px</code>).</li>
+          <li>Replaced the mobile <code>TopBar</code> (<code>h-14</code>) with the YouTube Music Mobile layout: left <code>CadenceBanner</code> logo (taps Home; or Back arrow + tappable query pill on search results) and right icon trio (<strong>Search</strong>, <strong>Cast / Server</strong> with active listener badge, and <strong>User Avatar</strong>).</li>
+          <li>Added a fullscreen mobile search overlay (<code>z-[44]</code>) with autofocused input, source filter chips (<code>Auto</code>, <code>YT Music</code>, <code>YouTube</code>, <code>Spotify</code>, <code>SoundCloud</code>, <code>Deezer</code>), <code>localStorage</code> recent searches (max 8), live query suggestions, instant playable songs, IME-guarded Enter submit, and back-stack unwinding (<code>mobileSearchOpen</code> / <code>&quot;close_mobile_search&quot;</code>).</li>
+          <li>Combined active voice listeners into the mobile <strong>Cast / Server</strong> <code>MobilePopupSheet</code> and updated the mobile <strong>User Account</strong> <code>MobilePopupSheet</code> with <strong>History</strong>, <strong>Wrapped</strong>, <strong>Settings</strong>, and <strong>Sign out</strong> (moved <code>MobilePopupSheet</code> dialogs and the search overlay outside <code>&lt;header&gt;</code> so <code>backdrop-blur-xl</code> does not trap <code>position: fixed</code>).</li>
+          <li>Simplified <code>MobileBottomNav</code> to 3 YouTube Music Mobile tabs (<strong>Home</strong>, <strong>Explore</strong>, <strong>Library</strong>; highlights <code>Library</code> on playlist views) on a seamless <code>#212121</code> / AMOLED surface.</li>
+          <li>Made the mobile mini-player auto-hide when idle (<code>!track &amp;&amp; !isConnected</code>) and added touch swipe gestures (swipe up to open Now Playing, swipe left to skip, swipe right for previous).</li>
+          <li>Added <strong>Mobile Swipeable Carousels</strong> (<code>HomeView.tsx</code>, <code>ExploreView.tsx</code>, <code>LibraryView.tsx</code>):</li>
+          <li>Converted mobile (<code>&lt; sm</code>) Mood Chips, Listen Again (including Quick Picks), Recommended for today (including skeletons), Community Playlists, Your Playlists, and Explore Platform Selector into edge-to-edge snap carousels (<code>-mx-4 px-4 overflow-x-auto no-scrollbar snap-x snap-mandatory</code>), and made Library filter chips edge-to-edge swipeable while keeping all desktop grids unchanged.</li>
+          <li>Simplified narrow-phone featured track rows in <code>ExploreView.tsx</code> to <code>Play</code> + <code>MoreVertical</code> to prevent overflow.</li>
+          <li>Updated <code>DESIGN.md</code>, <code>tests/navigation.test.ts</code>, and <code>tests/mobileSheet.test.ts</code> for the YouTube Music Mobile shell.</li>
+          <li>Bumped version to <code>0.4.5</code> across <code>package.json</code>, <code>desktop/src-tauri/tauri.conf.json</code>, <code>desktop/src-tauri/Cargo.toml</code>, <code>desktop/splash/index.html</code>, and <code>windows/manager-ui.ts</code>.</li>
+        </ul>
+
+        <h2 id="v0-4-4">v0.4.4 <span class="release-date">2026-12-21</span></h2>
         <ul>
           <li>Fixed <strong>Mobile Menus &amp; Popup Sheets</strong> (<code>web/src/components/MobilePopupSheet.tsx</code>, <code>web/src/index.css</code>, <code>NowPlayingView.tsx</code>, <code>LibraryView.tsx</code>, <code>TopBar.tsx</code>, <code>ContextMenu.tsx</code>):</li>
           <li>Added reusable <code>MobilePopupSheet</code> built on native <code>&lt;dialog&gt;</code> (<code>showModal()</code>, <code>closedby=&quot;any&quot;</code> with Safari outside-pointer fallback, and <code>dialog:modal</code> / <code>dialog::backdrop</code> scroll containment without locking <code>html</code>/<code>body</code> overflow), styled to match the long-press <code>ContextMenu</code> floating bottom sheet (<code>rounded-2xl border border-white/10 bg-[#212121]</code>, dimmed <code>bg-black/65</code> backdrop, safe-area bottom inset, title + close button, scrollable body, and touch event isolation).</li>

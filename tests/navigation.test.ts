@@ -12,7 +12,7 @@ const baseSnapshot: BackStackSnapshot = {
   contextMenuOpen: false,
   saveModalOpen: false,
   shortcutsOpen: false,
-  mobileMenuOpen: false,
+  mobileSearchOpen: false,
   nowPlayingOpen: false,
   mobileSheetState: "collapsed",
   activeView: "home",
@@ -48,17 +48,17 @@ describe("web/src/utils/navigation back stack", () => {
       resolveBackAction({
         ...baseSnapshot,
         shortcutsOpen: true,
-        mobileMenuOpen: true,
+        mobileSearchOpen: true,
       })
     ).toBe("close_shortcuts");
 
     expect(
       resolveBackAction({
         ...baseSnapshot,
-        mobileMenuOpen: true,
+        mobileSearchOpen: true,
         nowPlayingOpen: true,
       })
-    ).toBe("close_mobile_menu");
+    ).toBe("close_mobile_search");
 
     expect(
       resolveBackAction({

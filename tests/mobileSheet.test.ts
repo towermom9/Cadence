@@ -200,4 +200,39 @@ describe("DESIGN.md and mobile sheet/layout regressions", () => {
     expect(cssContent).toContain("overscroll-behavior: contain");
     expect(cssContent).not.toMatch(/(?:^|[\s,}])body\s*\{[^}]*overflow\s*:\s*hidden/i);
   });
+
+  test("Sidebar removes MobileMenuButton and mobileOpen drawer on mobile", () => {
+    const sidebarContent = readFileSync(
+      join(REPO_ROOT, "web", "src", "components", "Sidebar.tsx"),
+      "utf8"
+    );
+    expect(sidebarContent).not.toContain("MobileMenuButton");
+    expect(sidebarContent).not.toContain("mobileOpen");
+  });
+
+  test("TopBar renders CadenceBanner logo and fullscreen mobileSearchOpen overlay without MobileMenuButton", () => {
+    const topBarContent = readFileSync(
+      join(REPO_ROOT, "web", "src", "components", "TopBar.tsx"),
+      "utf8"
+    );
+    expect(topBarContent).toContain("CadenceBanner");
+    expect(topBarContent).toContain("mobileSearchOpen");
+    expect(topBarContent).not.toContain("MobileMenuButton");
+  });
+
+  test("App uses 3-tab YTM mobile bottom navigation without settings and wires mobileSearchOpen", () => {
+    const appContent = readFileSync(join(REPO_ROOT, "web", "src", "App.tsx"), "utf8");
+    expect(appContent).toContain("mobileSearchOpen");
+    expect(appContent).not.toContain("mobileMenuOpen");
+
+    const navStart = appContent.indexOf("function MobileBottomNav");
+    expect(navStart).toBeGreaterThan(-1);
+    const navEnd = appContent.indexOf("</nav>", navStart);
+    expect(navEnd).toBeGreaterThan(navStart);
+    const navSection = appContent.slice(navStart, navEnd + 6);
+    expect(navSection).toContain('"home"');
+    expect(navSection).toContain('"explore"');
+    expect(navSection).toContain('"library"');
+    expect(navSection).not.toContain('"settings"');
+  });
 });

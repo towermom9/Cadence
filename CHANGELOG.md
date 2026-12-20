@@ -3,6 +3,21 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.4.5] - 2026-12-21
+
+- Redesigned **Mobile Shell to Match YouTube Music Mobile** (`web/src/components/Sidebar.tsx`, `TopBar.tsx`, `PlayerBar.tsx`, `App.tsx`, `web/src/utils/navigation.ts`):
+  - Removed the mobile sidebar drawer and hamburger menu completely on `< 1024px` (left `Sidebar` remains desktop-only `>= 1024px`).
+  - Replaced the mobile `TopBar` (`h-14`) with the YouTube Music Mobile layout: left `CadenceBanner` logo (taps Home; or Back arrow + tappable query pill on search results) and right icon trio (**Search**, **Cast / Server** with active listener badge, and **User Avatar**).
+  - Added a fullscreen mobile search overlay (`z-[44]`) with autofocused input, source filter chips (`Auto`, `YT Music`, `YouTube`, `Spotify`, `SoundCloud`, `Deezer`), `localStorage` recent searches (max 8), live query suggestions, instant playable songs, IME-guarded Enter submit, and back-stack unwinding (`mobileSearchOpen` / `"close_mobile_search"`).
+  - Combined active voice listeners into the mobile **Cast / Server** `MobilePopupSheet` and updated the mobile **User Account** `MobilePopupSheet` with **History**, **Wrapped**, **Settings**, and **Sign out** (moved `MobilePopupSheet` dialogs and the search overlay outside `<header>` so `backdrop-blur-xl` does not trap `position: fixed`).
+  - Simplified `MobileBottomNav` to 3 YouTube Music Mobile tabs (**Home**, **Explore**, **Library**; highlights `Library` on playlist views) on a seamless `#212121` / AMOLED surface.
+  - Made the mobile mini-player auto-hide when idle (`!track && !isConnected`) and added touch swipe gestures (swipe up to open Now Playing, swipe left to skip, swipe right for previous).
+- Added **Mobile Swipeable Carousels** (`HomeView.tsx`, `ExploreView.tsx`, `LibraryView.tsx`):
+  - Converted mobile (`< sm`) Mood Chips, Listen Again (including Quick Picks), Recommended for today (including skeletons), Community Playlists, Your Playlists, and Explore Platform Selector into edge-to-edge snap carousels (`-mx-4 px-4 overflow-x-auto no-scrollbar snap-x snap-mandatory`), and made Library filter chips edge-to-edge swipeable while keeping all desktop grids unchanged.
+  - Simplified narrow-phone featured track rows in `ExploreView.tsx` to `Play` + `MoreVertical` to prevent overflow.
+- Updated `DESIGN.md`, `tests/navigation.test.ts`, and `tests/mobileSheet.test.ts` for the YouTube Music Mobile shell.
+- Bumped version to `0.4.5` across `package.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/splash/index.html`, and `windows/manager-ui.ts`.
+
 ## [0.4.4] - 2026-12-21
 
 - Fixed **Mobile Menus & Popup Sheets** (`web/src/components/MobilePopupSheet.tsx`, `web/src/index.css`, `NowPlayingView.tsx`, `LibraryView.tsx`, `TopBar.tsx`, `ContextMenu.tsx`):
