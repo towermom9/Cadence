@@ -520,8 +520,17 @@ describe("PortableManager persistence and HTTP endpoints", () => {
     const managerUiSrc = readFileSync(join(repoRoot, "windows", "manager-ui.ts"), "utf8");
     expect(managerUiSrc).toContain(`opts?.version || "${pkg.version}"`);
 
-    expect(existsSync(join(repoRoot, ".github", "workflows", "desktop-build.yml"))).toBe(true);
+    const desktopWfPath = join(repoRoot, ".github", "workflows", "desktop-build.yml");
+    expect(existsSync(desktopWfPath)).toBe(true);
     expect(existsSync(join(repoRoot, ".github", "workflows", "docker-publish.yml"))).toBe(true);
     expect(existsSync(join(repoRoot, ".github", "workflows", "release.yml"))).toBe(false);
+
+    const desktopWf = readFileSync(desktopWfPath, "utf8");
+    expect(desktopWf).toContain('"package.json"');
+    expect(desktopWf).toContain('"CHANGELOG.md"');
+    expect(desktopWf).toContain("gh release view");
+    expect(desktopWf).toContain("publish-release:");
+    expect(desktopWf).toContain("contents: write");
+    expect(desktopWf).toContain("cancel-in-progress: false");
   });
 });

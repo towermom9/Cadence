@@ -72,7 +72,16 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-4-6">v0.4.6 <span class="release-badge">Latest</span> <span class="release-date">2026-12-21</span></h2>
+        <h2 id="v0-4-7">v0.4.7 <span class="release-badge">Latest</span> <span class="release-date">2026-12-21</span></h2>
+        <ul>
+          <li>Fixed <strong>GitHub Releases skipped on version bumps</strong> (<code>.github/workflows/desktop-build.yml</code>):</li>
+          <li>When <code>release.yml</code> was replaced by <code>desktop-build.yml</code> in <code>v0.4.3</code>, <code>package.json</code> and <code>CHANGELOG.md</code> were dropped from <code>on.push.paths</code> and the automatic <code>gh release view</code> check on <code>main</code> pushes was removed, so <code>v0.4.3</code> through <code>v0.4.6</code> skipped <code>publish-release</code> unless a git tag was pushed manually.</li>
+          <li>Restored <code>&quot;package.json&quot;</code> and <code>&quot;CHANGELOG.md&quot;</code> to <code>on.push.paths</code>, restored <code>publish_release</code> default <code>true</code> on manual dispatch, set <code>concurrency.cancel-in-progress: false</code> so uploads cannot be cancelled mid-release, and restored the automatic <code>gh release view</code> check (<code>shouldRelease = true</code> with all 6 desktop targets when <code>v&lt;version&gt;</code> does not exist yet; fast 2-target <code>windows_x86-64</code> + <code>linux_x86-64</code> check when the release already exists).</li>
+          <li>Added regression assertions in <code>tests/windows-manager.test.ts</code> guarding <code>desktop-build.yml</code> release auto-publishing triggers and permissions.</li>
+          <li>Bumped version to <code>0.4.7</code> across <code>package.json</code>, <code>desktop/src-tauri/tauri.conf.json</code>, <code>desktop/src-tauri/Cargo.toml</code>, <code>desktop/splash/index.html</code>, and <code>windows/manager-ui.ts</code>.</li>
+        </ul>
+
+        <h2 id="v0-4-6">v0.4.6 <span class="release-date">2026-12-21</span></h2>
         <ul>
           <li>Matched <strong>YouTube Music Mobile Home &amp; Explore Screens</strong> (<code>HomeView.tsx</code>, <code>ExploreView.tsx</code>):</li>
           <li>Added mobile <strong>Speed Dial</strong> 3x3 square artwork grid (<code>grid-cols-3</code>, up to 9 items) with dark bottom gradient scrims, overlaid white titles, and top-left pin badges for instant 1-tap play.</li>

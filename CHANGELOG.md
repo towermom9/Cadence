@@ -3,6 +3,14 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.4.7] - 2026-12-21
+
+- Fixed **GitHub Releases skipped on version bumps** (`.github/workflows/desktop-build.yml`):
+  - When `release.yml` was replaced by `desktop-build.yml` in `v0.4.3`, `package.json` and `CHANGELOG.md` were dropped from `on.push.paths` and the automatic `gh release view` check on `main` pushes was removed, so `v0.4.3` through `v0.4.6` skipped `publish-release` unless a git tag was pushed manually.
+  - Restored `"package.json"` and `"CHANGELOG.md"` to `on.push.paths`, restored `publish_release` default `true` on manual dispatch, set `concurrency.cancel-in-progress: false` so uploads cannot be cancelled mid-release, and restored the automatic `gh release view` check (`shouldRelease = true` with all 6 desktop targets when `v<version>` does not exist yet; fast 2-target `windows_x86-64` + `linux_x86-64` check when the release already exists).
+- Added regression assertions in `tests/windows-manager.test.ts` guarding `desktop-build.yml` release auto-publishing triggers and permissions.
+- Bumped version to `0.4.7` across `package.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/splash/index.html`, and `windows/manager-ui.ts`.
+
 ## [0.4.6] - 2026-12-21
 
 - Matched **YouTube Music Mobile Home & Explore Screens** (`HomeView.tsx`, `ExploreView.tsx`):
