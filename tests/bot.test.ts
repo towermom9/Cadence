@@ -267,6 +267,10 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
 
     const originalApp = internal.client.application;
     const originalValues = internal.client.guilds.cache.values;
+    const origError = console.error;
+    const origLog = console.log;
+    console.error = () => {};
+    console.log = () => {};
     try {
       internal.client.application = {
         commands: {
@@ -283,7 +287,7 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
       };
       internal.client.guilds.cache.values = () => [staleGuild, cleanGuild].values();
 
-      const synced = await bot.registerSlashCommands(3, 1);
+      const synced = await bot.registerSlashCommands(3, 0);
       expect(attempts).toBe(2);
       expect(synced.length).toBe(42);
       expect(synced).toContain("related");
@@ -317,10 +321,12 @@ describe("server/bot slash commands & 4-tier RBAC", () => {
           },
         },
       };
-      const skipped = await bot.registerSlashCommands(3, 1);
+      const skipped = await bot.registerSlashCommands(3, 0);
       expect(redundantSetCalled).toBe(false);
       expect(skipped.length).toBe(42);
     } finally {
+      console.error = origError;
+      console.log = origLog;
       internal.client.application = originalApp;
       internal.client.guilds.cache.values = originalValues;
     }

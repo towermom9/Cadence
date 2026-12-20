@@ -239,7 +239,7 @@ describe("MusicService engine invariants", () => {
   }
 
   beforeAll(() => {
-    db = new CadenceDatabase();
+    db = new CadenceDatabase(tempDir);
   });
 
   afterAll(async () => {
@@ -383,24 +383,30 @@ describe("MusicService engine invariants", () => {
     player.queue.current = stalled;
     player.position = 15_000;
 
-    music.manager.emit("trackStuck", player, stalled, {
-      type: "TrackStuckEvent",
-      guildId,
-      track: {} as never,
-      thresholdMs: 20_000,
-    });
-    // Simulate lavalink-client stopping stream -> queueEnd after pushing stalled to previous
-    player.queue.previous.unshift(stalled);
-    player.queue.current = null;
-    music.manager.emit("queueEnd", player, stalled, {
-      type: "TrackEndEvent",
-      guildId,
-      track: {} as never,
-      reason: "stopped",
-    });
+    const origWarn = console.warn;
+    console.warn = () => {};
+    try {
+      music.manager.emit("trackStuck", player, stalled, {
+        type: "TrackStuckEvent",
+        guildId,
+        track: {} as never,
+        thresholdMs: 20_000,
+      });
+      // Simulate lavalink-client stopping stream -> queueEnd after pushing stalled to previous
+      player.queue.previous.unshift(stalled);
+      player.queue.current = null;
+      music.manager.emit("queueEnd", player, stalled, {
+        type: "TrackEndEvent",
+        guildId,
+        track: {} as never,
+        reason: "stopped",
+      });
 
-    await Promise.resolve();
-    await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    } finally {
+      console.warn = origWarn;
+    }
 
     expect(playCalls.length).toBe(1);
     expect(playCalls[0]).toMatchObject({
@@ -516,17 +522,36 @@ describe("MusicService engine invariants", () => {
     player.position = 42_000;
     await player.queue.add(nextTrack);
 
-    // Emit trackStuck and simulate lavalink-client's immediate queueTrackEnd mutation
-    music.manager.emit("trackStuck", player, stalled, {
-      type: "TrackStuckEvent",
-      guildId,
-      track: {} as never,
-      thresholdMs: 20_000,
+    // Emit trackStuck and simulate lavalink-client's immediate queueTrackEnd mutation.
+    // server/music.ts uses a 25ms delay when upcoming tracks exist; wait on player.play directly.
+    let resolveRecovered!: () => void;
+    const recovered = new Promise<void>((resolve) => {
+      resolveRecovered = resolve;
     });
-    player.queue.previous.unshift(stalled);
-    player.queue.current = player.queue.tracks.shift() ?? null;
+    const origPlay = player.play.bind(player);
+    player.play = async (opts) => {
+      const result = await origPlay(opts);
+      resolveRecovered();
+      return result;
+    };
 
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    const origWarn = console.warn;
+    console.warn = () => {};
+    try {
+      music.manager.emit("trackStuck", player, stalled, {
+        type: "TrackStuckEvent",
+        guildId,
+        track: {} as never,
+        thresholdMs: 20_000,
+      });
+      player.queue.previous.unshift(stalled);
+      player.queue.current = player.queue.tracks.shift() ?? null;
+
+      await recovered;
+    } finally {
+      console.warn = origWarn;
+      player.play = origPlay;
+    }
 
     expect(playCalls.length).toBe(1);
     expect(playCalls[0]).toMatchObject({

@@ -7,6 +7,7 @@ import {
   formatPortableArchiveName,
   PORTABLE_ARCHIVE_ROOT_FOLDER,
   PORTABLE_TARGETS,
+  transformLavalinkYamlForPortable,
 } from "../scripts/build-portable";
 import {
   buildAdoptiumJreUrl,
@@ -304,6 +305,15 @@ describe("PortableManager persistence and HTTP endpoints", () => {
     const html = await res.text();
     expect(html).toContain("Cadence");
     expect(html).toContain("platform-badge");
+    expect(html).toContain("in-spotify-id");
+    expect(html).toContain("in-spotify-secret");
+    expect(html).toContain("in-spotify-token-endpoint");
+    expect(html).toContain("sw-spotify-partner");
+    expect(html).toContain("sw-deezer-enabled");
+    expect(html).toContain("in-deezer-key");
+    expect(html).toContain("in-deezer-arl");
+    expect(html).toContain("sw-apple-enabled");
+    expect(html).toContain("in-apple-token");
     expect(html).not.toContain("\u2014");
     expect(html).not.toContain("cdn.");
   });
@@ -382,7 +392,14 @@ describe("PortableManager persistence and HTTP endpoints", () => {
           audioPrecacheEnabled: false,
           dashboardUrl: "https://cadence.example.com",
         },
-        env: { SPOTIFY_CLIENT_ID: "sp-id", LAVALINK_PASSWORD: "secret-pass" },
+        env: {
+          SPOTIFY_CLIENT_ID: "sp-id",
+          SPOTIFY_CLIENT_SECRET: "sp-secret",
+          SPOTIFY_PREFER_PARTNER_API: "false",
+          DEEZER_ENABLED: "true",
+          APPLE_MUSIC_ENABLED: "true",
+          LAVALINK_PASSWORD: "secret-pass",
+        },
       }),
     });
     expect(postRes.status).toBe(200);
@@ -424,7 +441,29 @@ describe("PortableManager persistence and HTTP endpoints", () => {
     expect(getRes.status).toBe(200);
     const getJson = (await getRes.json()) as { env: Record<string, string> };
     expect(getJson.env.SPOTIFY_CLIENT_ID).toBe("sp-id");
+    expect(getJson.env.SPOTIFY_CLIENT_SECRET).toBe("sp-secret");
+    expect(getJson.env.SPOTIFY_PREFER_PARTNER_API).toBe("false");
+    expect(getJson.env.DEEZER_ENABLED).toBe("true");
+    expect(getJson.env.APPLE_MUSIC_ENABLED).toBe("true");
     expect(getJson.env.PORT).toBe("8123");
+  });
+
+  test("transformLavalinkYamlForPortable disables partner API default, clears sidecar URLs, and pins plugin versions", () => {
+    const repoRoot = resolve(import.meta.dir, "..");
+    const templateYml = readFileSync(join(repoRoot, "lavalink", "application.yml"), "utf8");
+    const transformed = transformLavalinkYamlForPortable(templateYml, {
+      ytVersion: "yt-snap-123",
+      lavasrcVersion: "d169a9f",
+      lavalyricsVersion: "1.1.0",
+    });
+
+    expect(transformed).toContain("address: 127.0.0.1");
+    expect(transformed).toContain('url: "${YT_CIPHER_URL:}"');
+    expect(transformed).toContain('customTokenEndpoint: "${SPOTIFY_TOKEN_ENDPOINT:}"');
+    expect(transformed).toContain("preferPartnerApi: ${SPOTIFY_PREFER_PARTNER_API:false}");
+    expect(transformed).toContain("youtube-plugin:${YT_PLUGIN_VERSION:yt-snap-123}");
+    expect(transformed).toContain("lavasrc-plugin:${LAVASRC_PLUGIN_VERSION:d169a9f}");
+    expect(transformed).toContain("lavalyrics-plugin:${LAVALYRICS_PLUGIN_VERSION:1.1.0}");
   });
 
   test("GET /api/manager/logs returns redacted log entries", async () => {

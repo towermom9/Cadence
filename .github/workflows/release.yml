@@ -38,6 +38,13 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
 
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: ${{ runner.os }}-bun-
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
@@ -67,6 +74,28 @@ jobs:
             fi
           fi
           echo "should_release=$SHOULD_RELEASE" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare Lavalink portable cache
+        if: steps.meta.outputs.should_release == 'true'
+        run: bun run scripts/build-portable.ts --lavalink-cache-only --skip-web-build
+
+      - name: Upload built web dashboard
+        if: steps.meta.outputs.should_release == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Upload Lavalink portable cache
+        if: steps.meta.outputs.should_release == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: lavalink-cache
+          path: dist/.cache/lavalink
+          retention-days: 1
+          if-no-files-found: error
 
   build-portable:
     needs: prepare
@@ -107,25 +136,48 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
 
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-bun-
+
       - name: Install Rust toolchain (${{ matrix.rust_target }})
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust_target }}
 
+      - name: Cache Rust build artifacts (${{ matrix.target }})
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+          key: ${{ matrix.target }}
+
       - name: Install Linux WebKitGTK & Tray dependencies
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      - name: Download built web dashboard
+        uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Download Lavalink portable cache
+        uses: actions/download-artifact@v8
+        with:
+          name: lavalink-cache
+          path: dist/.cache/lavalink
 
       - name: Build native Tauri v2 desktop app (${{ matrix.target }})
         run: cargo build --release --manifest-path desktop/src-tauri/Cargo.toml --target ${{ matrix.rust_target }}
 
       - name: Package Desktop App archive (${{ matrix.target }})
-        run: bun run scripts/build-portable.ts --target=${{ matrix.target }} --desktop-bin=${{ matrix.bin }}
+        run: bun run scripts/build-portable.ts --target=${{ matrix.target }} --desktop-bin=${{ matrix.bin }} --skip-web-build --skip-lavalink-download
 
       - name: Upload Desktop artifact (${{ matrix.target }})
         uses: actions/upload-artifact@v7

@@ -1,10 +1,11 @@
+# syntax=docker/dockerfile:1
 # Stage 1: Install dependencies & build React dashboard
 FROM oven/bun:1-slim AS builder
 
 WORKDIR /app
 
 COPY package.json bun.lock* ./
-RUN bun install --frozen-lockfile || bun install
+RUN --mount=type=cache,target=/root/.bun/install/cache bun install --frozen-lockfile || bun install
 
 COPY tsconfig.json tsconfig.server.json tsconfig.web.json ./
 COPY shared ./shared
@@ -18,7 +19,7 @@ FROM oven/bun:1-slim AS prod-deps
 WORKDIR /app
 
 COPY package.json bun.lock* ./
-RUN bun install --production --frozen-lockfile || bun install --production
+RUN --mount=type=cache,target=/root/.bun/install/cache bun install --production --frozen-lockfile || bun install --production
 
 # Stage 3: Minimal runtime image
 FROM oven/bun:1-slim AS runtime

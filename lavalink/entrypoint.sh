@@ -22,14 +22,14 @@ fetch_latest_maven_version() {
 if [ -z "$YT_PLUGIN_VERSION" ]; then
   YT_PLUGIN_VERSION=$(fetch_latest_maven_version \
     "https://maven.lavalink.dev/snapshots/dev/lavalink/youtube/youtube-plugin/maven-metadata.xml" \
-    "${BAKED_YT_PLUGIN_VERSION:-e41dd95f8bd134b51e75080fb28cc805fecb431a}")
+    "${BAKED_YT_PLUGIN_VERSION:-aec0f81f607d3a1a74065255d8b2e5557854cbe0}")
   export YT_PLUGIN_VERSION
 fi
 
 if [ -z "$LAVASRC_PLUGIN_VERSION" ]; then
   LAVASRC_PLUGIN_VERSION=$(fetch_latest_maven_version \
-    "https://maven.lavalink.dev/releases/com/github/topi314/lavasrc/lavasrc-plugin/maven-metadata.xml" \
-    "${BAKED_LAVASRC_PLUGIN_VERSION:-4.8.3}")
+    "https://maven.lavalink.dev/snapshots/com/github/topi314/lavasrc/lavasrc-plugin/maven-metadata.xml" \
+    "${BAKED_LAVASRC_PLUGIN_VERSION:-d169a9f}")
   export LAVASRC_PLUGIN_VERSION
 fi
 
@@ -63,6 +63,6 @@ sync_plugin_jar "youtube-plugin" "$YT_PLUGIN_VERSION"
 sync_plugin_jar "lavasrc-plugin" "$LAVASRC_PLUGIN_VERSION"
 sync_plugin_jar "lavalyrics-plugin" "$LAVALYRICS_PLUGIN_VERSION"
 
-echo "[Cadence-Lavalink] Plugin versions: youtube-plugin=${YT_PLUGIN_VERSION} (beta/snapshot), lavasrc-plugin=${LAVASRC_PLUGIN_VERSION}, lavalyrics-plugin=${LAVALYRICS_PLUGIN_VERSION}"
+echo "[Cadence-Lavalink] Plugin versions: youtube-plugin=${YT_PLUGIN_VERSION} (beta/snapshot), lavasrc-plugin=${LAVASRC_PLUGIN_VERSION} (snapshot), lavalyrics-plugin=${LAVALYRICS_PLUGIN_VERSION}"
 
 exec java -jar Lavalink.jar "$@"

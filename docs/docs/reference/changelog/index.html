@@ -71,7 +71,19 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-3-7">v0.3.7 <span class="release-badge">Latest</span> <span class="release-date">2026-12-09</span></h2>
+        <h2 id="v0-3-8">v0.3.8 <span class="release-badge">Latest</span> <span class="release-date">2026-12-20</span></h2>
+        <ul>
+          <li>Improved <strong>Spotify &amp; Music Provider Resilience</strong> (<code>lavalink/application.yml</code>, <code>lavalink/Dockerfile</code>, <code>lavalink/entrypoint.sh</code>, <code>docker-compose.yml</code>, <code>.env.example</code>, <code>scripts/build-portable.ts</code>, <code>windows/manager.ts</code>, <code>windows/manager-ui.ts</code>):</li>
+          <li>Switched <code>lavasrc-plugin</code> to the latest snapshot (<code>d169a9f</code>) including Partner API HTTP-error fallback (<code>#352</code>), Spotify <code>/s/</code> short-link resolution (<code>#346</code>), and Partner artist/artwork fixes (<code>#359</code>), and updated the fallback <code>youtube-plugin</code> snapshot (<code>aec0f81f607d3a1a74065255d8b2e5557854cbe0</code>).</li>
+          <li>Added configurable <code>SPOTIFY_PREFER_PARTNER_API</code> (defaults to <code>true</code> in Docker Compose with <code>spotify-tokener</code>, and <code>false</code> in Portable/Desktop builds and staged <code>.env.example</code>) plus optional <code>SPOTIFY_SP_DC</code> and <code>SPOTIFY_TOKEN_ENDPOINT</code>.</li>
+          <li>Added a <strong>Music Providers (Spotify, Deezer, Apple Music)</strong> section to <strong>Cadence Manager</strong> (<code>windows/manager-ui.ts</code>) covering Spotify Client ID/Secret/Token Endpoint/Partner API, Deezer enable/Master Key/ARL, and Apple Music enable/token settings.</li>
+          <li>Cleaned up and sped up <strong>Test Suite &amp; GitHub Actions Workflows</strong> (<code>tests/*.test.ts</code>, <code>.github/workflows/release.yml</code>, <code>.github/workflows/docker-publish.yml</code>, <code>Dockerfile</code>, <code>desktop/src-tauri/Cargo.toml</code>):</li>
+          <li>Passed explicit <code>tempDir</code> to <code>CadenceDatabase(tempDir)</code> across DB-backed tests for strict cross-file isolation, replaced unnecessary real-time sleeps with deterministic deferred gates/event hooks, and silenced expected negative-test console output.</li>
+          <li>Added Bun dependency caching, <code>Swatinem/rust-cache@v2</code>, single-job <code>web/dist</code> and Lavalink/plugin artifact sharing (<code>--lavalink-cache-only</code> + <code>versions.json</code>), and <code>--no-install-recommends</code> Linux installs in <code>release.yml</code>, plus <code>lto = &quot;thin&quot;</code> / <code>codegen-units = 4</code> in <code>desktop/src-tauri/Cargo.toml</code>.</li>
+          <li>Added concurrency cancellation, parallel <code>build-cadence</code> and <code>build-lavalink</code> jobs, conditional QEMU setup for <code>arm64</code>, and BuildKit Bun cache mounts in <code>docker-publish.yml</code> and <code>Dockerfile</code>.</li>
+        </ul>
+
+        <h2 id="v0-3-7">v0.3.7 <span class="release-date">2026-12-09</span></h2>
         <ul>
           <li>Added <strong>Automatic Update Checks</strong> across Cadence Manager and the Web Dashboard (<code>shared/update.ts</code>, <code>windows/manager.ts</code>, <code>windows/manager-ui.ts</code>, <code>server/web.ts</code>, <code>web/src/components/SettingsView.tsx</code>):</li>
           <li><strong>Cadence Manager</strong> now checks GitHub Releases automatically on launch (4s delay) and every 6 hours (<code>checkUpdatesOnLaunch</code>, enabled by default), adds an <strong>Auto-Check for Updates</strong> toggle in Settings, a <strong>Check for Updates</strong> button under Portable Tools, and shows an update badge + dismissible banner with release notes, direct download, and release page links.</li>

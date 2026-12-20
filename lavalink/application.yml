@@ -58,8 +58,9 @@ plugins:
             albumLoadLimit: 6
             resolveArtistsInSearch: true
             localFiles: false
-            preferPartnerApi: true
+            preferPartnerApi: ${SPOTIFY_PREFER_PARTNER_API:true}
             preferV1SearchApi: false
+            spDc: "${SPOTIFY_SP_DC:}"
             customTokenEndpoint: "${SPOTIFY_TOKEN_ENDPOINT:http://spotify-tokener:49152/api/token}"
         deezer:
             masterDecryptionKey: "${DEEZER_MASTER_KEY:}"
@@ -81,10 +82,10 @@ plugins:
 
 lavalink:
     plugins:
-        - dependency: "dev.lavalink.youtube:youtube-plugin:${YT_PLUGIN_VERSION:e41dd95f8bd134b51e75080fb28cc805fecb431a}"
+        - dependency: "dev.lavalink.youtube:youtube-plugin:${YT_PLUGIN_VERSION:aec0f81f607d3a1a74065255d8b2e5557854cbe0}"
           snapshot: true
-        - dependency: "com.github.topi314.lavasrc:lavasrc-plugin:${LAVASRC_PLUGIN_VERSION:4.8.3}"
-          snapshot: false
+        - dependency: "com.github.topi314.lavasrc:lavasrc-plugin:${LAVASRC_PLUGIN_VERSION:d169a9f}"
+          snapshot: true
         - dependency: "com.github.topi314.lavalyrics:lavalyrics-plugin:${LAVALYRICS_PLUGIN_VERSION:1.1.0}"
           snapshot: false
     server:

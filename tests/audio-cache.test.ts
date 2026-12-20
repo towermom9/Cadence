@@ -34,7 +34,7 @@ describe("NextTrackAudioCache & signed Range audio endpoint", () => {
   const createdMusicServices: InstanceType<typeof MusicService>[] = [];
 
   beforeAll(() => {
-    db = new CadenceDatabase();
+    db = new CadenceDatabase(tempDir);
   });
 
   afterAll(async () => {
@@ -93,7 +93,7 @@ describe("NextTrackAudioCache & signed Range audio endpoint", () => {
       maxTotalBytes: 10,
       maxEntries: 3,
       maxSingleEntryBytes: 6,
-      ttlMs: 60,
+      ttlMs: 15,
     });
 
     expect(cache.storeEntry("oversize123", new Uint8Array(7), "audio/webm")).toBeNull();
@@ -111,7 +111,7 @@ describe("NextTrackAudioCache & signed Range audio endpoint", () => {
     expect(cache.totalBytes).toBe(8);
 
     // Wait past TTL and verify expired entries are evicted on getEntry
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await new Promise((resolve) => setTimeout(resolve, 25));
     expect(cache.getEntry("vid00000001")).toBeNull();
     expect(cache.getEntry("vid00000003")).toBeNull();
     expect(cache.totalBytes).toBe(0);
@@ -295,23 +295,29 @@ describe("NextTrackAudioCache & signed Range audio endpoint", () => {
     );
 
     // Emit trackError + loadFailed queueEnd as Lavalink does
-    music.manager.emit("trackError", mockPlayer, cachedTrack, {
-      type: "TrackExceptionEvent",
-      guildId: "g-fallback",
-      track: {} as never,
-      exception: { message: "Connection refused", severity: "COMMON", cause: "" },
-    });
-    previous.unshift(cachedTrack);
-    mockPlayer.queue.current = null;
-    music.manager.emit("queueEnd", mockPlayer, cachedTrack, {
-      type: "TrackEndEvent",
-      guildId: "g-fallback",
-      track: {} as never,
-      reason: "loadFailed",
-    });
+    const origWarn = console.warn;
+    console.warn = () => {};
+    try {
+      music.manager.emit("trackError", mockPlayer, cachedTrack, {
+        type: "TrackExceptionEvent",
+        guildId: "g-fallback",
+        track: {} as never,
+        exception: { message: "Connection refused", severity: "COMMON", cause: "" },
+      });
+      previous.unshift(cachedTrack);
+      mockPlayer.queue.current = null;
+      music.manager.emit("queueEnd", mockPlayer, cachedTrack, {
+        type: "TrackEndEvent",
+        guildId: "g-fallback",
+        track: {} as never,
+        reason: "loadFailed",
+      });
 
-    await Promise.resolve();
-    await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    } finally {
+      console.warn = origWarn;
+    }
 
     expect(toasts.length).toBe(0);
     expect(cachedTrack.encoded).toBe("ORIG_YT_ENCODED");

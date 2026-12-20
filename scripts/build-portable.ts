@@ -4,6 +4,7 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -122,6 +123,7 @@ interface BuildCliOptions {
   targets: PortableTargetSpec[];
   skipWebBuild: boolean;
   skipLavalinkDownload: boolean;
+  lavalinkCacheOnly: boolean;
   desktopBin: string | null;
   outDir: string;
 }
@@ -137,6 +139,7 @@ function parseCliArgs(argv: string[]): BuildCliOptions {
   let targetArg = defaultHostTargetId();
   let skipWebBuild = false;
   let skipLavalinkDownload = false;
+  let lavalinkCacheOnly = false;
   let desktopBin: string | null = null;
   let outDir = "dist";
 
@@ -146,6 +149,8 @@ function parseCliArgs(argv: string[]): BuildCliOptions {
       skipWebBuild = true;
     } else if (arg === "--skip-lavalink-download") {
       skipLavalinkDownload = true;
+    } else if (arg === "--lavalink-cache-only") {
+      lavalinkCacheOnly = true;
     } else if (arg === "--skip-tray") {
       // Legacy flag kept as no-op for backward script compatibility.
     } else if (arg === "--desktop-bin" && argv[i + 1]) {
@@ -182,6 +187,7 @@ function parseCliArgs(argv: string[]): BuildCliOptions {
     targets,
     skipWebBuild,
     skipLavalinkDownload,
+    lavalinkCacheOnly,
     desktopBin,
     outDir: resolve(process.cwd(), outDir),
   };
@@ -246,8 +252,8 @@ async function prepareLavalinkCache(
   const result: CachedLavalinkArtifacts = {
     jarPath: null,
     pluginFiles: [],
-    ytVersion: "e41dd95f8bd134b51e75080fb28cc805fecb431a",
-    lavasrcVersion: "4.8.3",
+    ytVersion: "aec0f81f607d3a1a74065255d8b2e5557854cbe0",
+    lavasrcVersion: "d169a9f",
     lavalyricsVersion: "1.1.0",
   };
 
@@ -283,6 +289,8 @@ async function prepareLavalinkCache(
     console.log("[warn] Skipping Lavalink download; Lavalink.jar was not staged.");
   }
 
+  const versionsPath = join(cacheDir, "versions.json");
+
   if (!skipDownload) {
     const pluginSpecs = [
       {
@@ -295,8 +303,8 @@ async function prepareLavalinkCache(
       },
       {
         name: "lavasrc-plugin",
-        metaUrl: "https://maven.lavalink.dev/releases/com/github/topi314/lavasrc/lavasrc-plugin/maven-metadata.xml",
-        baseUrl: "https://maven.lavalink.dev/releases/com/github/topi314/lavasrc/lavasrc-plugin",
+        metaUrl: "https://maven.lavalink.dev/snapshots/com/github/topi314/lavasrc/lavasrc-plugin/maven-metadata.xml",
+        baseUrl: "https://maven.lavalink.dev/snapshots/com/github/topi314/lavasrc/lavasrc-plugin",
         assign: (ver: string) => {
           result.lavasrcVersion = ver;
         },
@@ -328,9 +336,91 @@ async function prepareLavalinkCache(
         );
       }
     }
+
+    writeFileSync(
+      versionsPath,
+      JSON.stringify(
+        {
+          ytVersion: result.ytVersion,
+          lavasrcVersion: result.lavasrcVersion,
+          lavalyricsVersion: result.lavalyricsVersion,
+        },
+        null,
+        2
+      ) + "\n",
+      "utf8"
+    );
+  } else {
+    if (existsSync(versionsPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(versionsPath, "utf8")) as Partial<{
+          ytVersion: string;
+          lavasrcVersion: string;
+          lavalyricsVersion: string;
+        }>;
+        if (typeof parsed.ytVersion === "string" && parsed.ytVersion.trim()) {
+          result.ytVersion = parsed.ytVersion.trim();
+        }
+        if (typeof parsed.lavasrcVersion === "string" && parsed.lavasrcVersion.trim()) {
+          result.lavasrcVersion = parsed.lavasrcVersion.trim();
+        }
+        if (typeof parsed.lavalyricsVersion === "string" && parsed.lavalyricsVersion.trim()) {
+          result.lavalyricsVersion = parsed.lavalyricsVersion.trim();
+        }
+      } catch (err) {
+        console.warn(
+          `[warn] Could not read cached versions.json: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    }
+
+    const expectedNames = [
+      `youtube-plugin-${result.ytVersion}.jar`,
+      `lavasrc-plugin-${result.lavasrcVersion}.jar`,
+      `lavalyrics-plugin-${result.lavalyricsVersion}.jar`,
+    ];
+    for (const fileName of expectedNames) {
+      const candidate = join(cacheDir, fileName);
+      if (existsSync(candidate)) {
+        result.pluginFiles.push(candidate);
+      }
+    }
+    if (result.pluginFiles.length === 0) {
+      for (const entry of readdirSync(cacheDir)) {
+        if (entry.endsWith(".jar") && entry !== "Lavalink.jar") {
+          result.pluginFiles.push(join(cacheDir, entry));
+        }
+      }
+    }
   }
 
   return result;
+}
+
+export function transformLavalinkYamlForPortable(
+  templateYml: string,
+  versions: { ytVersion: string; lavasrcVersion: string; lavalyricsVersion: string }
+): string {
+  return templateYml
+    .replace("address: 0.0.0.0", "address: 127.0.0.1")
+    .replace(/url:\s*"\$\{YT_CIPHER_URL:[^}]*\}"/g, 'url: "${YT_CIPHER_URL:}"')
+    .replace(
+      /customTokenEndpoint:\s*"\$\{SPOTIFY_TOKEN_ENDPOINT:[^}]*\}"/g,
+      'customTokenEndpoint: "${SPOTIFY_TOKEN_ENDPOINT:}"'
+    )
+    .replace(
+      /preferPartnerApi:\s*\$\{SPOTIFY_PREFER_PARTNER_API:true\}/g,
+      "preferPartnerApi: ${SPOTIFY_PREFER_PARTNER_API:false}"
+    )
+    .replace(/\$\{YT_PLUGIN_VERSION:[^}]+\}/g, `\${YT_PLUGIN_VERSION:${versions.ytVersion}}`)
+    .replace(
+      /\$\{LAVASRC_PLUGIN_VERSION:[^}]+\}/g,
+      `\${LAVASRC_PLUGIN_VERSION:${versions.lavasrcVersion}}`
+    )
+    .replace(
+      /\$\{LAVALYRICS_PLUGIN_VERSION:[^}]+\}/g,
+      `\${LAVALYRICS_PLUGIN_VERSION:${versions.lavalyricsVersion}}`
+    );
 }
 
 function stageLavalinkIntoDir(
@@ -353,16 +443,7 @@ function stageLavalinkIntoDir(
   }
 
   const templateYml = readFileSync(join(repoRoot, "lavalink", "application.yml"), "utf8");
-  const portableYml = templateYml
-    .replace("address: 0.0.0.0", "address: 127.0.0.1")
-    .replace(/url:\s*"\$\{YT_CIPHER_URL:[^}]*\}"/g, 'url: "${YT_CIPHER_URL:}"')
-    .replace(
-      /customTokenEndpoint:\s*"\$\{SPOTIFY_TOKEN_ENDPOINT:[^}]*\}"/g,
-      'customTokenEndpoint: "${SPOTIFY_TOKEN_ENDPOINT:}"'
-    )
-    .replace(/\$\{YT_PLUGIN_VERSION:[^}]+\}/g, `\${YT_PLUGIN_VERSION:${cached.ytVersion}}`)
-    .replace(/\$\{LAVASRC_PLUGIN_VERSION:[^}]+\}/g, `\${LAVASRC_PLUGIN_VERSION:${cached.lavasrcVersion}}`)
-    .replace(/\$\{LAVALYRICS_PLUGIN_VERSION:[^}]+\}/g, `\${LAVALYRICS_PLUGIN_VERSION:${cached.lavalyricsVersion}}`);
+  const portableYml = transformLavalinkYamlForPortable(templateYml, cached);
 
   writeFileSync(join(lavalinkStageDir, "application.yml"), portableYml, "utf8");
 }
@@ -558,6 +639,12 @@ export async function runBuildPortableCli(argv: string[]): Promise<void> {
 
   mkdirSync(opts.outDir, { recursive: true });
 
+  if (opts.lavalinkCacheOnly) {
+    await prepareLavalinkCache(repoRoot, lavalinkCacheDir, opts.skipLavalinkDownload);
+    console.log(`Prepared Lavalink cache: ${lavalinkCacheDir}`);
+    return;
+  }
+
   // 1. Build web frontend once
   if (!opts.skipWebBuild) {
     runCommand(["bun", "run", "build:web"], repoRoot);
@@ -657,7 +744,11 @@ export async function runBuildPortableCli(argv: string[]): Promise<void> {
     }
 
     stageLavalinkIntoDir(repoRoot, stageDir, cachedLavalink);
-    copyFileSync(join(repoRoot, ".env.example"), join(stageDir, ".env.example"));
+    const portableEnvExample = readFileSync(join(repoRoot, ".env.example"), "utf8").replace(
+      /^SPOTIFY_PREFER_PARTNER_API=true(\r?)$/m,
+      "SPOTIFY_PREFER_PARTNER_API=false$1"
+    );
+    writeFileSync(join(stageDir, ".env.example"), portableEnvExample, "utf8");
     writeFileSync(
       join(stageDir, "README.txt"),
       buildReadmeText(spec, version, hasDesktopShell),

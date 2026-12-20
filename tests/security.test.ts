@@ -273,21 +273,27 @@ describe("security, RBAC, IDOR, and redaction", () => {
       };
       hubInternal.clients.set(fakeWs, { session, selectedGuildId: guildB });
 
-      // Cross-guild getLyrics rejected
-      await hubInternal.handleMessage(fakeWs, { type: "getLyrics", guildId: guildA });
-      expect(sentPayloads.at(-1)?.level).toBe("error");
-
       // Non-DJ Tier 1 listener blocked from playTrack, playPrevious, restoreSession, seek
-      for (const msg of [
-        { type: "playTrack", guildId: guildB, index: 0 },
-        { type: "playPrevious", guildId: guildB, index: 0 },
-        { type: "restoreSession", guildId: guildB },
-        { type: "seek", guildId: guildB, position: 1000 },
-      ]) {
-        sentPayloads.length = 0;
-        await hubInternal.handleMessage(fakeWs, msg);
+      const origError = console.error;
+      console.error = () => {};
+      try {
+        // Cross-guild getLyrics rejected
+        await hubInternal.handleMessage(fakeWs, { type: "getLyrics", guildId: guildA });
         expect(sentPayloads.at(-1)?.level).toBe("error");
-        expect(sentPayloads.at(-1)?.message).toContain("Requires Manage Server, DJ role");
+
+        for (const msg of [
+          { type: "playTrack", guildId: guildB, index: 0 },
+          { type: "playPrevious", guildId: guildB, index: 0 },
+          { type: "restoreSession", guildId: guildB },
+          { type: "seek", guildId: guildB, position: 1000 },
+        ]) {
+          sentPayloads.length = 0;
+          await hubInternal.handleMessage(fakeWs, msg);
+          expect(sentPayloads.at(-1)?.level).toBe("error");
+          expect(sentPayloads.at(-1)?.message).toContain("Requires Manage Server, DJ role");
+        }
+      } finally {
+        console.error = origError;
       }
 
       // updatePreferences cannot mutate guild_settings
@@ -314,6 +320,14 @@ describe("security, RBAC, IDOR, and redaction", () => {
 
     let refreshCalls = 0;
     let guildsCalls = 0;
+    let markRefreshStarted!: () => void;
+    const refreshStarted = new Promise<void>((resolve) => {
+      markRefreshStarted = resolve;
+    });
+    let releaseRefresh!: () => void;
+    const refreshGate = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
 
     try {
       config.discordClientId = "test-client-id";
@@ -324,7 +338,8 @@ describe("security, RBAC, IDOR, and redaction", () => {
         const url = String(input);
         if (url.endsWith("/oauth2/token")) {
           refreshCalls += 1;
-          await new Promise((r) => setTimeout(r, 25));
+          markRefreshStarted();
+          await refreshGate;
           return new Response(
             JSON.stringify({
               access_token: "fresh-access-tok",
@@ -351,10 +366,11 @@ describe("security, RBAC, IDOR, and redaction", () => {
         tokenExpiresAt: Date.now() - 1000,
       });
 
-      const [r1, r2] = await Promise.all([
-        fetchDiscordUserGuilds({ ...session }, db),
-        fetchDiscordUserGuilds({ ...session }, db),
-      ]);
+      const p1 = fetchDiscordUserGuilds({ ...session }, db);
+      const p2 = fetchDiscordUserGuilds({ ...session }, db);
+      await refreshStarted;
+      releaseRefresh();
+      const [r1, r2] = await Promise.all([p1, p2]);
 
       expect(refreshCalls).toBe(1);
       expect(guildsCalls).toBe(1);

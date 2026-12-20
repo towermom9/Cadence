@@ -23,18 +23,25 @@ describe("server/cache TtlCache", () => {
   test("deduplicates concurrent in-flight promises and honors shouldCache + forceRefresh", async () => {
     const cache = new TtlCache<number[]>(5000, 10);
     let calls = 0;
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
 
     const fetcher = async () => {
       calls += 1;
-      await new Promise((r) => setTimeout(r, 15));
+      if (calls === 1) {
+        await firstGate;
+      }
       return [calls];
     };
 
     // Two concurrent calls share one upstream fetch
-    const [r1, r2] = await Promise.all([
-      cache.getOrCompute("k1", fetcher),
-      cache.getOrCompute("k1", fetcher),
-    ]);
+    const p1 = cache.getOrCompute("k1", fetcher);
+    const p2 = cache.getOrCompute("k1", fetcher);
+    expect(calls).toBe(1);
+    releaseFirst();
+    const [r1, r2] = await Promise.all([p1, p2]);
     expect(calls).toBe(1);
     expect(r1).toEqual([1]);
     expect(r2).toEqual([1]);

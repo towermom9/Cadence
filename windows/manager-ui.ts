@@ -422,6 +422,59 @@ export function renderManagerHtml(opts?: { version?: string }): string {
           <button id="sw-yt-oauth" class="switch" type="button" role="switch" aria-checked="false" aria-label="YouTube OAuth enabled"><span></span></button>
         </div>
 
+        <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:10px;">
+          <div style="font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;">Music Providers (Spotify, Deezer, Apple Music)</div>
+          <div class="grid-2">
+            <div class="input-group">
+              <label for="in-spotify-id">Spotify Client ID</label>
+              <input id="in-spotify-id" type="text" placeholder="Optional Spotify Client ID" autocomplete="off" />
+            </div>
+            <div class="input-group">
+              <label for="in-spotify-secret">Spotify Client Secret</label>
+              <input id="in-spotify-secret" type="password" placeholder="Optional Spotify Client Secret" autocomplete="off" />
+            </div>
+            <div class="input-group" style="grid-column: span 2;">
+              <label for="in-spotify-token-endpoint">Spotify Token Endpoint</label>
+              <input id="in-spotify-token-endpoint" type="url" placeholder="Optional custom token endpoint" autocomplete="off" />
+            </div>
+          </div>
+          <div class="field-row">
+            <div>
+              <div class="field-label">Spotify Partner API</div>
+              <div class="field-desc">Enable only if using a custom token endpoint (default off in Portable).</div>
+            </div>
+            <button id="sw-spotify-partner" class="switch" type="button" role="switch" aria-checked="false" aria-label="Spotify Partner API"><span></span></button>
+          </div>
+          <div class="field-row">
+            <div>
+              <div class="field-label">Deezer Enabled</div>
+              <div class="field-desc">Enable Deezer resolution using your Master Key and ARL cookie.</div>
+            </div>
+            <button id="sw-deezer-enabled" class="switch" type="button" role="switch" aria-checked="false" aria-label="Deezer enabled"><span></span></button>
+          </div>
+          <div class="grid-2">
+            <div class="input-group">
+              <label for="in-deezer-key">Deezer Master Key</label>
+              <input id="in-deezer-key" type="password" placeholder="Optional Deezer Master Key" autocomplete="off" />
+            </div>
+            <div class="input-group">
+              <label for="in-deezer-arl">Deezer ARL</label>
+              <input id="in-deezer-arl" type="password" placeholder="Optional Deezer ARL" autocomplete="off" />
+            </div>
+          </div>
+          <div class="field-row">
+            <div>
+              <div class="field-label">Apple Music Enabled</div>
+              <div class="field-desc">Enable Apple Music catalog lookups and playlist loading.</div>
+            </div>
+            <button id="sw-apple-enabled" class="switch" type="button" role="switch" aria-checked="false" aria-label="Apple Music enabled"><span></span></button>
+          </div>
+          <div class="input-group">
+            <label for="in-apple-token">Apple Music Token</label>
+            <input id="in-apple-token" type="password" placeholder="Optional Media API token" autocomplete="off" />
+          </div>
+        </div>
+
         <div class="actions">
           <button id="btn-save-cfg" class="white" type="button">Save Settings</button>
           <button id="btn-save-restart" class="primary" type="button">Save &amp; Restart All</button>
@@ -634,6 +687,15 @@ export function renderManagerHtml(opts?: { version?: string }): string {
         $("in-ll-pass").value = e.LAVALINK_PASSWORD || "";
         $("in-yt-refresh").value = e.YT_OAUTH_REFRESH_TOKEN || "";
         setSwitch($("sw-yt-oauth"), String(e.YT_OAUTH_ENABLED || "").toLowerCase() === "true");
+        $("in-spotify-id").value = e.SPOTIFY_CLIENT_ID || "";
+        $("in-spotify-secret").value = e.SPOTIFY_CLIENT_SECRET || "";
+        $("in-spotify-token-endpoint").value = e.SPOTIFY_TOKEN_ENDPOINT || "";
+        setSwitch($("sw-spotify-partner"), String(e.SPOTIFY_PREFER_PARTNER_API || "").toLowerCase() === "true");
+        setSwitch($("sw-deezer-enabled"), String(e.DEEZER_ENABLED || "").toLowerCase() === "true");
+        $("in-deezer-key").value = e.DEEZER_MASTER_KEY || "";
+        $("in-deezer-arl").value = e.DEEZER_ARL || "";
+        setSwitch($("sw-apple-enabled"), String(e.APPLE_MUSIC_ENABLED || "").toLowerCase() === "true");
+        $("in-apple-token").value = e.APPLE_MUSIC_TOKEN || "";
         state.configLoaded = true;
       } catch {}
     }
@@ -707,7 +769,16 @@ export function renderManagerHtml(opts?: { version?: string }): string {
           OWNER_USER_ID: $("in-owner-id").value.trim(),
           LAVALINK_PASSWORD: $("in-ll-pass").value.trim() || "youshallnotpass",
           YT_OAUTH_ENABLED: getSwitch($("sw-yt-oauth")) ? "true" : "false",
-          YT_OAUTH_REFRESH_TOKEN: $("in-yt-refresh").value.trim()
+          YT_OAUTH_REFRESH_TOKEN: $("in-yt-refresh").value.trim(),
+          SPOTIFY_CLIENT_ID: $("in-spotify-id").value.trim(),
+          SPOTIFY_CLIENT_SECRET: $("in-spotify-secret").value.trim(),
+          SPOTIFY_TOKEN_ENDPOINT: $("in-spotify-token-endpoint").value.trim(),
+          SPOTIFY_PREFER_PARTNER_API: getSwitch($("sw-spotify-partner")) ? "true" : "false",
+          DEEZER_ENABLED: getSwitch($("sw-deezer-enabled")) ? "true" : "false",
+          DEEZER_MASTER_KEY: $("in-deezer-key").value.trim(),
+          DEEZER_ARL: $("in-deezer-arl").value.trim(),
+          APPLE_MUSIC_ENABLED: getSwitch($("sw-apple-enabled")) ? "true" : "false",
+          APPLE_MUSIC_TOKEN: $("in-apple-token").value.trim()
         }
       };
       try {

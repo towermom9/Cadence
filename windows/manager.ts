@@ -1345,6 +1345,7 @@ export class PortableManager {
       baseEnv.SERVER_PORT = String(this.config.lavalinkPort);
       baseEnv.LAVALINK_SERVER_PASSWORD =
         baseEnv.LAVALINK_SERVER_PASSWORD || baseEnv.LAVALINK_PASSWORD || "youshallnotpass";
+      baseEnv.SPOTIFY_PREFER_PARTNER_API = baseEnv.SPOTIFY_PREFER_PARTNER_API || "false";
       rt.status.port = this.config.lavalinkPort;
       rt.status.state = "starting";
 

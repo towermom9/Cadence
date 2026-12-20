@@ -3,6 +3,17 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.3.8] - 2026-12-20
+
+- Improved **Spotify & Music Provider Resilience** (`lavalink/application.yml`, `lavalink/Dockerfile`, `lavalink/entrypoint.sh`, `docker-compose.yml`, `.env.example`, `scripts/build-portable.ts`, `windows/manager.ts`, `windows/manager-ui.ts`):
+  - Switched `lavasrc-plugin` to the latest snapshot (`d169a9f`) including Partner API HTTP-error fallback (`#352`), Spotify `/s/` short-link resolution (`#346`), and Partner artist/artwork fixes (`#359`), and updated the fallback `youtube-plugin` snapshot (`aec0f81f607d3a1a74065255d8b2e5557854cbe0`).
+  - Added configurable `SPOTIFY_PREFER_PARTNER_API` (defaults to `true` in Docker Compose with `spotify-tokener`, and `false` in Portable/Desktop builds and staged `.env.example`) plus optional `SPOTIFY_SP_DC` and `SPOTIFY_TOKEN_ENDPOINT`.
+  - Added a **Music Providers (Spotify, Deezer, Apple Music)** section to **Cadence Manager** (`windows/manager-ui.ts`) covering Spotify Client ID/Secret/Token Endpoint/Partner API, Deezer enable/Master Key/ARL, and Apple Music enable/token settings.
+- Cleaned up and sped up **Test Suite & GitHub Actions Workflows** (`tests/*.test.ts`, `.github/workflows/release.yml`, `.github/workflows/docker-publish.yml`, `Dockerfile`, `desktop/src-tauri/Cargo.toml`):
+  - Passed explicit `tempDir` to `CadenceDatabase(tempDir)` across DB-backed tests for strict cross-file isolation, replaced unnecessary real-time sleeps with deterministic deferred gates/event hooks, and silenced expected negative-test console output.
+  - Added Bun dependency caching, `Swatinem/rust-cache@v2`, single-job `web/dist` and Lavalink/plugin artifact sharing (`--lavalink-cache-only` + `versions.json`), and `--no-install-recommends` Linux installs in `release.yml`, plus `lto = "thin"` / `codegen-units = 4` in `desktop/src-tauri/Cargo.toml`.
+  - Added concurrency cancellation, parallel `build-cadence` and `build-lavalink` jobs, conditional QEMU setup for `arm64`, and BuildKit Bun cache mounts in `docker-publish.yml` and `Dockerfile`.
+
 ## [0.3.7] - 2026-12-09
 
 - Added **Automatic Update Checks** across Cadence Manager and the Web Dashboard (`shared/update.ts`, `windows/manager.ts`, `windows/manager-ui.ts`, `server/web.ts`, `web/src/components/SettingsView.tsx`):
