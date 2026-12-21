@@ -72,7 +72,22 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-4-7">v0.4.7 <span class="release-badge">Latest</span> <span class="release-date">2026-12-21</span></h2>
+        <h2 id="v0-4-8">v0.4.8 <span class="release-badge">Latest</span> <span class="release-date">2026-12-21</span></h2>
+        <ul>
+          <li>Fixed <strong>Mobile Viewport Scaling &amp; Breakpoint Alignment</strong> (<code>web/src/index.css</code>, <code>App.tsx</code>, <code>HomeView.tsx</code>, <code>ExploreView.tsx</code>, <code>LibraryView.tsx</code>, <code>PlayerBar.tsx</code>):</li>
+          <li>Added <code>width: 100%; max-width: 100%; overflow-x: clip; text-size-adjust: 100%</code> on <code>html, body, #root</code> and <code>font-size: 16px</code> on mobile (<code>&lt; 1024px</code>) text inputs, selects, and textareas to prevent iOS Safari auto-zoom and horizontal page bleed.</li>
+          <li>Added missing <code>w-full min-w-0</code> / <code>max-w-full</code> flex container constraints across <code>App.tsx</code>, <code>HomeView.tsx</code> sections, <code>ExploreView.tsx</code>, and <code>LibraryView.tsx</code> (stacking Library header controls cleanly on <code>&lt; sm</code>).</li>
+          <li>Clamped mobile 4-row Quick Picks and Trending horizontal shelves to <code>auto-cols-[min(84vw,330px)]</code>.</li>
+          <li>Aligned <code>PlayerBar.tsx</code> mobile mini-player breakpoint to <code>&lt; lg</code> (matching <code>TopBar</code>, <code>Sidebar</code>, <code>NowPlayingView</code>, and <code>MobileBottomNav</code>) so tablets <code>768px-1023px</code> no longer stack the desktop bar above mobile bottom navigation.</li>
+          <li>Updated <code>SettingsView.tsx</code> theme accent swatch grid from <code>grid-cols-3 sm:grid-cols-5</code> to <code>grid-cols-2 sm:grid-cols-3 lg:grid-cols-5</code> so swatch labels no longer truncate on <code>360px-390px</code> phones.</li>
+          <li>Chained <strong>Desktop Build &amp; Release After Docker Publish</strong> (<code>.github/workflows/desktop-build.yml</code>):</li>
+          <li>Switched <code>desktop-build.yml</code> to run via <code>workflow_run</code> after <code>&quot;Publish Docker Image&quot;</code> succeeds, so Docker images always finish and push first before Rust/desktop builds start.</li>
+          <li>Added <code>should_build</code> and <code>target_sha</code> outputs: publishes all 6 desktop targets when <code>v&lt;version&gt;</code> has no GitHub Release yet, runs a fast 2-target check when desktop/portable files changed, and skips Rust builds cleanly on non-release server/web pushes.</li>
+          <li>Updated <code>tests/windows-manager.test.ts</code>, <code>DESIGN.md</code>, and <code>AGENTS.md</code>.</li>
+          <li>Bumped version to <code>0.4.8</code> across <code>package.json</code>, <code>desktop/src-tauri/tauri.conf.json</code>, <code>desktop/src-tauri/Cargo.toml</code>, <code>desktop/splash/index.html</code>, and <code>windows/manager-ui.ts</code>.</li>
+        </ul>
+
+        <h2 id="v0-4-7">v0.4.7 <span class="release-date">2026-12-21</span></h2>
         <ul>
           <li>Fixed <strong>GitHub Releases skipped on version bumps</strong> (<code>.github/workflows/desktop-build.yml</code>):</li>
           <li>When <code>release.yml</code> was replaced by <code>desktop-build.yml</code> in <code>v0.4.3</code>, <code>package.json</code> and <code>CHANGELOG.md</code> were dropped from <code>on.push.paths</code> and the automatic <code>gh release view</code> check on <code>main</code> pushes was removed, so <code>v0.4.3</code> through <code>v0.4.6</code> skipped <code>publish-release</code> unless a git tag was pushed manually.</li>

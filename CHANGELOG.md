@@ -3,6 +3,20 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.4.8] - 2026-12-21
+
+- Fixed **Mobile Viewport Scaling & Breakpoint Alignment** (`web/src/index.css`, `App.tsx`, `HomeView.tsx`, `ExploreView.tsx`, `LibraryView.tsx`, `PlayerBar.tsx`):
+  - Added `width: 100%; max-width: 100%; overflow-x: clip; text-size-adjust: 100%` on `html, body, #root` and `font-size: 16px` on mobile (`< 1024px`) text inputs, selects, and textareas to prevent iOS Safari auto-zoom and horizontal page bleed.
+  - Added missing `w-full min-w-0` / `max-w-full` flex container constraints across `App.tsx`, `HomeView.tsx` sections, `ExploreView.tsx`, and `LibraryView.tsx` (stacking Library header controls cleanly on `< sm`).
+  - Clamped mobile 4-row Quick Picks and Trending horizontal shelves to `auto-cols-[min(84vw,330px)]`.
+  - Aligned `PlayerBar.tsx` mobile mini-player breakpoint to `< lg` (matching `TopBar`, `Sidebar`, `NowPlayingView`, and `MobileBottomNav`) so tablets `768px-1023px` no longer stack the desktop bar above mobile bottom navigation.
+  - Updated `SettingsView.tsx` theme accent swatch grid from `grid-cols-3 sm:grid-cols-5` to `grid-cols-2 sm:grid-cols-3 lg:grid-cols-5` so swatch labels no longer truncate on `360px-390px` phones.
+- Chained **Desktop Build & Release After Docker Publish** (`.github/workflows/desktop-build.yml`):
+  - Switched `desktop-build.yml` to run via `workflow_run` after `"Publish Docker Image"` succeeds, so Docker images always finish and push first before Rust/desktop builds start.
+  - Added `should_build` and `target_sha` outputs: publishes all 6 desktop targets when `v<version>` has no GitHub Release yet, runs a fast 2-target check when desktop/portable files changed, and skips Rust builds cleanly on non-release server/web pushes.
+- Updated `tests/windows-manager.test.ts`, `DESIGN.md`, and `AGENTS.md`.
+- Bumped version to `0.4.8` across `package.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/splash/index.html`, and `windows/manager-ui.ts`.
+
 ## [0.4.7] - 2026-12-21
 
 - Fixed **GitHub Releases skipped on version bumps** (`.github/workflows/desktop-build.yml`):

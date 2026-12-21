@@ -153,7 +153,7 @@ export function ExploreView({
   };
 
   return (
-    <div className="min-w-0 space-y-8 sm:space-y-9">
+    <div className="w-full min-w-0 space-y-8 sm:space-y-9">
       <section className="min-w-0 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
@@ -299,7 +299,7 @@ export function ExploreView({
         ) : currentTracks.length > 0 ? (
           <>
             {/* Mobile 4-row horizontal snap-paged track shelf */}
-            <div className="no-scrollbar -mx-4 grid grid-flow-col grid-rows-4 auto-cols-[84vw] gap-x-3 gap-y-1.5 overflow-x-auto px-4 pb-1 snap-x snap-mandatory sm:hidden">
+            <div className="no-scrollbar -mx-4 grid grid-flow-col grid-rows-4 auto-cols-[min(84vw,330px)] gap-x-3 gap-y-1.5 overflow-x-auto px-4 pb-1 snap-x snap-mandatory sm:hidden">
               {currentTracks.map((track, idx) => (
                 <div
                   key={`m-${track.identifier}-${idx}`}

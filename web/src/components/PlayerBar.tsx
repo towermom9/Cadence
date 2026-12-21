@@ -384,7 +384,7 @@ export const PlayerBar = memo(function PlayerBar({
 
   return (
     <footer
-      className={`relative z-40 bg-[#212121] ${!track && !isConnected ? "hidden md:block" : ""}`}
+      className={`relative z-40 bg-[#212121] ${!track && !isConnected ? "hidden lg:block" : ""}`}
     >
       {/* Thin YouTube Music red seek bar across the top edge (pointer-captured 60fps scrub) */}
       <div
@@ -437,9 +437,9 @@ export const PlayerBar = memo(function PlayerBar({
         </div>
       </div>
 
-      {/* Mobile Mini-Player (< md) */}
+      {/* Mobile Mini-Player (< lg) */}
       <div
-        className="flex h-14 items-center justify-between gap-2 px-3 md:hidden"
+        className="flex h-14 items-center justify-between gap-2 px-3 lg:hidden"
         onTouchStart={(e: ReactTouchEvent<HTMLDivElement>) => {
           const touch = e.touches[0];
           if (!touch) return;
@@ -575,8 +575,8 @@ export const PlayerBar = memo(function PlayerBar({
         </div>
       </div>
 
-      {/* Desktop Player Bar (>= md) */}
-      <div className="hidden min-h-[72px] items-center justify-between gap-3 px-4 md:flex">
+      {/* Desktop Player Bar (>= lg) */}
+      <div className="hidden min-h-[72px] items-center justify-between gap-3 px-4 lg:flex">
         {/* Left: Playback transport + timestamp */}
         <div className="flex items-center gap-1 sm:gap-2">
           <button

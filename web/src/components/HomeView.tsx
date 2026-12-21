@@ -275,7 +275,7 @@ export function HomeView({
   }, [history, pinnedTracks, playlists]);
 
   return (
-    <div className="min-w-0 space-y-8 sm:space-y-9">
+    <div className="w-full min-w-0 space-y-8 sm:space-y-9">
       {/* Mood / Activity Chips */}
       <div className="no-scrollbar -mx-4 flex items-center gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
         {MOOD_CHIPS.map((chip) => (
@@ -291,7 +291,7 @@ export function HomeView({
       </div>
 
       {/* Listen Again */}
-      <section className="space-y-4">
+      <section className="min-w-0 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             {user.avatarUrl ? (
@@ -644,7 +644,7 @@ export function HomeView({
 
       {/* Recommended for today */}
       {hasSeedSource && (recsLoading || (recs && recs.tracks.length > 0)) && (
-        <section className="space-y-4">
+        <section className="min-w-0 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-zinc-400">
@@ -683,7 +683,7 @@ export function HomeView({
 
           {recsLoading && (!recs || recs.tracks.length === 0) ? (
             <>
-              <div className="no-scrollbar -mx-4 grid grid-flow-col grid-rows-4 auto-cols-[84vw] gap-x-3 gap-y-1.5 overflow-x-auto px-4 pb-1 snap-x snap-mandatory sm:hidden">
+              <div className="no-scrollbar -mx-4 grid grid-flow-col grid-rows-4 auto-cols-[min(84vw,330px)] gap-x-3 gap-y-1.5 overflow-x-auto px-4 pb-1 snap-x snap-mandatory sm:hidden">
                 {Array.from({ length: 8 }).map((_, i) => (
                   <div key={i} className="flex min-w-0 snap-start items-center gap-3 py-1 pr-1">
                     <div className="h-12 w-12 shrink-0 animate-pulse rounded-md bg-white/[0.06]" />
@@ -707,7 +707,7 @@ export function HomeView({
           ) : (
             <>
               {/* Mobile 4-row horizontal snap-paged Quick Picks shelf */}
-              <div className="no-scrollbar -mx-4 grid grid-flow-col grid-rows-4 auto-cols-[84vw] gap-x-3 gap-y-1.5 overflow-x-auto px-4 pb-1 snap-x snap-mandatory sm:hidden">
+              <div className="no-scrollbar -mx-4 grid grid-flow-col grid-rows-4 auto-cols-[min(84vw,330px)] gap-x-3 gap-y-1.5 overflow-x-auto px-4 pb-1 snap-x snap-mandatory sm:hidden">
                 {(recs?.tracks ?? []).map((track) => (
                   <div
                     key={`rec-m-${track.identifier}`}
@@ -792,7 +792,7 @@ export function HomeView({
 
       {/* Community Playlists (above Your playlists, under Recommended for today) */}
       {communityPlaylists.length > 0 && (
-        <section className="space-y-4">
+        <section className="min-w-0 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-zinc-400">
@@ -854,7 +854,7 @@ export function HomeView({
 
       {/* Your Playlists */}
       {playlists.length > 0 && (
-        <section className="space-y-4">
+        <section className="min-w-0 space-y-4">
           <h2 className="text-xl font-bold tracking-tight text-white sm:text-2xl">Your playlists</h2>
           <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:gap-4 sm:overflow-visible sm:px-0 sm:pb-0 md:grid-cols-4 xl:grid-cols-5">
             {playlists.map((pl) => (

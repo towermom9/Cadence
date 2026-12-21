@@ -194,6 +194,7 @@ Bound strictly to loopback `127.0.0.1:8787` for portable desktop distributions.
 
 ### Strict Horizontal Overflow Containment
 Every dashboard view must prevent horizontal page scroll at `320px-390px` phone widths:
+- `html, body, #root` apply `width: 100%; max-width: 100%; overflow-x: clip; -webkit-text-size-adjust: 100%; text-size-adjust: 100%;` and mobile (`< 1024px`) inputs/selects/textareas enforce `font-size: 16px` to prevent iOS Safari auto-zoom.
 - `<main id="main-content">` uses `min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-6 lg:px-8`.
 - Inner content wrapper uses `mx-auto flex min-h-full w-full min-w-0 max-w-7xl flex-col`.
 - View roots and flex toolbars always include `min-w-0` (`w-full min-w-0`).
@@ -229,7 +230,7 @@ Every dashboard view must prevent horizontal page scroll at `320px-390px` phone 
   - Right icon trio: **Search** icon (opens fullscreen search overlay with source filter chips, recent searches, live suggestions, and instant playable songs), **Cast/Server** button (opens combined active listeners + server switcher + invites `MobilePopupSheet`), and **User Avatar** (opens YTM-style Account `MobilePopupSheet` with History, Wrapped, Settings, and Sign out).
 - **Desktop-only `AppFooter` (`hidden lg:block`):** The dashboard footer (`AppFooter.tsx`) renders strictly on desktop viewports (`>= 1024px`), keeping mobile views focused on shelves, playback controls, and bottom navigation.
 - **YTM Mobile 3-Tab Bottom Navigation (`< 1024px`):** **Home · Explore · Library** (highlights `Library` on `playlist` views; Settings lives inside the Profile Avatar sheet; seamless `#212121` surface that shifts to `#000000` in AMOLED mode).
-- **Tactile Swipeable Mobile Mini-Player (`< md`):** Auto-hides when idle (`!track && !isConnected`) while remaining visible on desktop; follows horizontal touch drag via `swipeOffsetX` for swipe left/right to skip/previous and supports vertical swipe up to expand fullscreen Now Playing.
+- **Tactile Swipeable Mobile Mini-Player (`< lg`):** Auto-hides when idle (`!track && !isConnected`) while remaining visible on desktop (`>= lg`); aligned with the `< lg` breakpoint so tablets never stack desktop and mobile bars. Follows horizontal touch drag via `swipeOffsetX` for swipe left/right to skip/previous and supports vertical swipe up to expand fullscreen Now Playing.
 - **YTM Mobile Screens & Carousels (`< sm`):** Edge-to-edge horizontal snap carousels (`-mx-4 px-4 overflow-x-auto no-scrollbar snap-x snap-mandatory`) preserve desktop grids on `>= sm` / `>= lg`:
   - **Home screen:** **Speed Dial** 3x3 square grid (`grid-cols-3`) with bottom dark gradient scrims for quick-access favorites and recent picks, plus a **Quick Picks** 4-row horizontal snap-paged track shelf (`grid-rows-4 grid-flow-col`) with a `Play all` action.
   - **Explore screen:** Compact source pills, a 4-row **Trending** horizontal snap shelf with `Play all`, and a 3-row scrolling **Moods & Genres** grid of colored-left-stripe tiles.

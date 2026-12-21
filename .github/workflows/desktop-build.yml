@@ -1,6 +1,11 @@
 name: Build & Release Desktop App
 
 on:
+  workflow_run:
+    workflows:
+      - "Publish Docker Image"
+    types:
+      - completed
   workflow_dispatch:
     inputs:
       targets:
@@ -21,54 +26,34 @@ on:
         required: false
         default: true
         type: boolean
-  push:
-    branches:
-      - main
-    paths:
-      - "package.json"
-      - "CHANGELOG.md"
-      - "desktop/**"
-      - "windows/**"
-      - "scripts/build-portable.ts"
-      - "scripts/build-windows-portable.ts"
-      - ".github/workflows/desktop-build.yml"
-    tags:
-      - "v*.*.*"
 
 permissions:
   contents: read
 
 concurrency:
-  group: "desktop-${{ github.ref }}"
+  group: "desktop-${{ github.event.workflow_run.head_branch || github.ref }}"
   cancel-in-progress: false
 
 jobs:
   prepare:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     outputs:
+      should_build: ${{ steps.meta.outputs.should_build }}
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
+      target_sha: ${{ steps.meta.outputs.target_sha }}
       should_release: ${{ steps.meta.outputs.should_release }}
       matrix: ${{ steps.meta.outputs.matrix }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 2
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
-
-      - name: Cache Bun dependencies
-        uses: actions/cache@v4
-        with:
-          path: ~/.bun/install/cache
-          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
-          restore-keys: ${{ runner.os }}-bun-
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Run typecheck, tests & web build
-        run: bun run verify
 
       - name: Determine build matrix and release metadata
         id: meta
@@ -77,6 +62,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           EVENT_NAME: ${{ github.event_name }}
           REF: ${{ github.ref }}
+          TARGET_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          WORKFLOW_RUN_EVENT: ${{ github.event.workflow_run.event }}
           INPUT_TARGETS: ${{ inputs.targets }}
           INPUT_PUBLISH_RELEASE: ${{ inputs.publish_release }}
         run: |
@@ -127,17 +114,16 @@ jobs:
             ];
 
             const eventName = process.env.EVENT_NAME || "";
-            const ref = process.env.REF || "";
+            const targetSha = process.env.TARGET_SHA || "";
             const inputTargets = process.env.INPUT_TARGETS || "all";
             const inputPublishRelease = process.env.INPUT_PUBLISH_RELEASE === "true";
 
-            let selected = allTargets;
+            let shouldBuild = false;
+            let selected = [];
             let shouldRelease = false;
 
-            if (ref.startsWith("refs/tags/v")) {
-              selected = allTargets;
-              shouldRelease = true;
-            } else if (eventName === "workflow_dispatch") {
+            if (eventName === "workflow_dispatch") {
+              shouldBuild = true;
               if (inputTargets === "windows") {
                 selected = allTargets.filter((t) => t.target.startsWith("windows_"));
               } else if (inputTargets === "macos") {
@@ -146,6 +132,8 @@ jobs:
                 selected = allTargets.filter((t) => t.target.startsWith("linux_"));
               } else if (inputTargets !== "all") {
                 selected = allTargets.filter((t) => t.target === inputTargets);
+              } else {
+                selected = allTargets;
               }
               if (selected.length === 0) {
                 throw new Error(`Unknown target selection: ${inputTargets}`);
@@ -157,32 +145,67 @@ jobs:
                 stderr: "ignore",
               });
               if (releaseCheck.exitCode !== 0) {
+                shouldBuild = true;
                 selected = allTargets;
                 shouldRelease = true;
               } else {
-                selected = allTargets.filter((t) =>
-                  t.target === "windows_x86-64" || t.target === "linux_x86-64"
+                const diff = Bun.spawnSync(
+                  ["git", "diff-tree", "--no-commit-id", "--name-only", "-r", targetSha],
+                  { stdout: "pipe", stderr: "ignore" }
                 );
-                shouldRelease = false;
+                const changed = diff.stdout.toString();
+                if (
+                  /^(desktop\/|windows\/|scripts\/build-portable\.ts|scripts\/build-windows-portable\.ts|\.github\/workflows\/desktop-build\.yml)/m.test(
+                    changed
+                  )
+                ) {
+                  shouldBuild = true;
+                  selected = allTargets.filter(
+                    (t) => t.target === "windows_x86-64" || t.target === "linux_x86-64"
+                  );
+                  shouldRelease = false;
+                }
               }
             }
 
             const matrixJson = JSON.stringify({ include: selected });
             const out = process.env.GITHUB_OUTPUT;
             if (out) {
+              appendFileSync(out, `should_build=${shouldBuild}\n`);
               appendFileSync(out, `version=${version}\n`);
               appendFileSync(out, `tag=${tag}\n`);
+              appendFileSync(out, `target_sha=${targetSha}\n`);
               appendFileSync(out, `should_release=${shouldRelease}\n`);
               appendFileSync(out, `matrix=${matrixJson}\n`);
             }
-            console.log(`version=${version} tag=${tag} should_release=${shouldRelease}`);
-            console.log(`targets=${selected.map((t) => t.target).join(",")}`);
+            console.log(
+              `should_build=${shouldBuild} version=${version} tag=${tag} target_sha=${targetSha} should_release=${shouldRelease}`
+            );
+            console.log(`targets=${selected.map((t) => t.target).join(",") || "none"}`);
           '
 
+      - name: Cache Bun dependencies
+        if: steps.meta.outputs.should_build == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: ${{ runner.os }}-bun-
+
+      - name: Install dependencies
+        if: steps.meta.outputs.should_build == 'true'
+        run: bun install --frozen-lockfile
+
+      - name: Run typecheck, tests & web build
+        if: steps.meta.outputs.should_build == 'true'
+        run: bun run verify
+
       - name: Prepare Lavalink portable cache
+        if: steps.meta.outputs.should_build == 'true'
         run: bun run scripts/build-portable.ts --lavalink-cache-only --skip-web-build
 
       - name: Upload built web dashboard
+        if: steps.meta.outputs.should_build == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: web-dist
@@ -191,6 +214,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Lavalink portable cache
+        if: steps.meta.outputs.should_build == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: lavalink-cache
@@ -200,6 +224,7 @@ jobs:
 
   build-portable:
     needs: prepare
+    if: needs.prepare.outputs.should_build == 'true'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
@@ -207,6 +232,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.target_sha }}
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -263,13 +290,15 @@ jobs:
 
   publish-release:
     needs: [prepare, build-portable]
-    if: needs.prepare.outputs.should_release == 'true'
+    if: needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.should_release == 'true'
     permissions:
       contents: write
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.target_sha }}
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -294,11 +323,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.prepare.outputs.tag }}
+          TARGET_SHA: ${{ needs.prepare.outputs.target_sha }}
         run: |
           TITLE="Cadence $TAG"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --title "$TITLE" --notes-file release-notes.md
             gh release upload "$TAG" release-assets/* --clobber
           else
-            gh release create "$TAG" release-assets/* --title "$TITLE" --notes-file release-notes.md --target "$GITHUB_SHA"
+            gh release create "$TAG" release-assets/* --title "$TITLE" --notes-file release-notes.md --target "$TARGET_SHA"
           fi

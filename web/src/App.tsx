@@ -1196,7 +1196,7 @@ export function App() {
 
   return (
     <I18nProvider locale={socket.preferences.locale}>
-    <div className="flex h-[100dvh] flex-col overflow-hidden bg-[#030303] text-zinc-100">
+    <div className="flex h-[100dvh] w-full max-w-full flex-col overflow-hidden bg-[#030303] text-zinc-100">
       <SkipToContentLink />
       <div className="sr-only" aria-live="polite" aria-atomic="true">
         {currentTrackAnnouncement}
@@ -1270,7 +1270,7 @@ export function App() {
         onToast={socket.pushToast}
       />
 
-      <div className="relative flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 w-full min-w-0 flex-1">
         <Sidebar
           activeView={activeView}
           nowPlayingOpen={nowPlayingOpen}
@@ -1316,7 +1316,7 @@ export function App() {
             onLogout={handleLogoutClick}
           />
 
-          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             <main
               id="main-content"
               tabIndex={-1}
