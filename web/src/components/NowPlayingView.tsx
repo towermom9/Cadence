@@ -2269,20 +2269,6 @@ export function NowPlayingView({
           <div className="flex items-center gap-0.5">
             <button
               type="button"
-              disabled={!privileged}
-              onClick={() => setMobileVolumeOpen((v) => !v)}
-              aria-label="Toggle volume slider"
-              style={mobileVolumeOpen ? { color: "var(--cadence-accent)" } : undefined}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-full text-zinc-200 transition hover:bg-white/10 disabled:opacity-35"
-            >
-              {mobileVol.localVolume === 0 ? (
-                <VolumeX className="h-4 w-4" />
-              ) : (
-                <Volume2 className="h-4 w-4" />
-              )}
-            </button>
-            <button
-              type="button"
               disabled={!current}
               onClick={(e) => current && onTrackContextMenu(e, current, { isCurrent: true })}
               aria-label="Track options"
@@ -2892,7 +2878,7 @@ export function NowPlayingView({
                 setEffectsOpen((v) => !v);
               }}
               style={hasActiveDsp ? { color: "var(--cadence-accent)" } : undefined}
-              className={`relative ml-1 mr-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition hover:bg-white/10 disabled:opacity-35 ${
+              className={`relative ml-1 mr-0.5 hidden h-8 w-8 shrink-0 items-center justify-center rounded-full transition hover:bg-white/10 disabled:opacity-35 lg:inline-flex ${
                 effectsOpen || hasActiveDsp ? "bg-white/[0.08]" : "text-zinc-400 hover:text-white"
               }`}
             >

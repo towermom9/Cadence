@@ -299,7 +299,7 @@ export function ExploreView({
         ) : currentTracks.length > 0 ? (
           <>
             {/* Mobile 4-row horizontal snap-paged track shelf */}
-            <div className="no-scrollbar -mx-4 grid grid-flow-col grid-rows-4 auto-cols-[min(84vw,330px)] gap-x-3 gap-y-1.5 overflow-x-auto px-4 pb-1 snap-x snap-mandatory sm:hidden">
+            <div className="no-scrollbar -mx-4 grid grid-flow-col grid-rows-4 auto-cols-[min(84vw,330px)] gap-x-3 gap-y-1.5 overflow-x-auto px-4 scroll-px-4 pb-1 snap-x snap-mandatory sm:hidden">
               {currentTracks.map((track, idx) => (
                 <div
                   key={`m-${track.identifier}-${idx}`}
@@ -416,7 +416,7 @@ export function ExploreView({
           </span>
         </div>
 
-        <div className="no-scrollbar -mx-4 grid grid-flow-col grid-rows-3 auto-cols-[152px] gap-2.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid-flow-row sm:grid-rows-none sm:grid-cols-3 sm:gap-3 sm:overflow-visible sm:px-0 sm:pb-0 lg:grid-cols-4">
+        <div className="no-scrollbar -mx-4 grid grid-flow-col grid-rows-3 auto-cols-[152px] gap-2.5 overflow-x-auto px-4 scroll-px-4 pb-1 sm:mx-0 sm:grid-flow-row sm:grid-rows-none sm:grid-cols-3 sm:gap-3 sm:overflow-visible sm:px-0 sm:pb-0 lg:grid-cols-4">
           {GENRE_TILES.map((genre) => (
             <button
               key={genre.label}

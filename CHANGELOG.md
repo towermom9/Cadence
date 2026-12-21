@@ -3,6 +3,14 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.4.10] - 2026-12-21
+
+- Refined **Mobile Home & Now Playing UI** (`HomeView.tsx`, `ExploreView.tsx`, `NowPlayingView.tsx`):
+  - Added `scroll-px-4` to horizontal snap carousels (`Recommended for today`, `Quick Picks`, `Trending`, `Moods & genres`, and playlist rows) so the first snapped item aligns cleanly with the section heading and `Play all` button instead of pulling left into the gutter.
+  - Removed the redundant speaker/volume icon from the mobile Now Playing top bar (`mobile-np-top-bar`); volume remains accessible in the hero action pills strip below the title.
+  - Hid the Audio Effects (`Sliders`) icon from the mobile bottom peek tab bar (`hidden lg:inline-flex`), leaving strictly the 3 evenly spaced tabs (`UP NEXT`, `LYRICS`, `RELATED`) on mobile while preserving it on desktop and via the hero `FX` pill.
+- Bumped version to `0.4.10` across `package.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/splash/index.html`, and `windows/manager-ui.ts`.
+
 ## [0.4.9] - 2026-12-21
 
 - Fixed **Volume Resetting on Discord Leave & Rejoin** (`server/music.ts`, `tests/music-engine.test.ts`):

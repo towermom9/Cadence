@@ -72,7 +72,16 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-4-9">v0.4.9 <span class="release-badge">Latest</span> <span class="release-date">2026-12-21</span></h2>
+        <h2 id="v0-4-10">v0.4.10 <span class="release-badge">Latest</span> <span class="release-date">2026-12-21</span></h2>
+        <ul>
+          <li>Refined <strong>Mobile Home &amp; Now Playing UI</strong> (<code>HomeView.tsx</code>, <code>ExploreView.tsx</code>, <code>NowPlayingView.tsx</code>):</li>
+          <li>Added <code>scroll-px-4</code> to horizontal snap carousels (<code>Recommended for today</code>, <code>Quick Picks</code>, <code>Trending</code>, <code>Moods &amp; genres</code>, and playlist rows) so the first snapped item aligns cleanly with the section heading and <code>Play all</code> button instead of pulling left into the gutter.</li>
+          <li>Removed the redundant speaker/volume icon from the mobile Now Playing top bar (<code>mobile-np-top-bar</code>); volume remains accessible in the hero action pills strip below the title.</li>
+          <li>Hid the Audio Effects (<code>Sliders</code>) icon from the mobile bottom peek tab bar (<code>hidden lg:inline-flex</code>), leaving strictly the 3 evenly spaced tabs (<code>UP NEXT</code>, <code>LYRICS</code>, <code>RELATED</code>) on mobile while preserving it on desktop and via the hero <code>FX</code> pill.</li>
+          <li>Bumped version to <code>0.4.10</code> across <code>package.json</code>, <code>desktop/src-tauri/tauri.conf.json</code>, <code>desktop/src-tauri/Cargo.toml</code>, <code>desktop/splash/index.html</code>, and <code>windows/manager-ui.ts</code>.</li>
+        </ul>
+
+        <h2 id="v0-4-9">v0.4.9 <span class="release-date">2026-12-21</span></h2>
         <ul>
           <li>Fixed <strong>Volume Resetting on Discord Leave &amp; Rejoin</strong> (<code>server/music.ts</code>, <code>tests/music-engine.test.ts</code>):</li>
           <li><code>MusicService.setVolume()</code> now persists the final coalesced UI volume (<code>0-100</code>) to <code>guild_settings.default_volume</code> in SQLite so rapid slider drags write once after settling.</li>
