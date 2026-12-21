@@ -5583,7 +5583,10 @@ export class MusicService {
     return vc.members.filter(
       (m) =>
         !m.user.bot &&
-        !(settings.ignoreDeafenedListeners && (m.voice.selfDeaf || m.voice.serverDeaf))
+        !(
+          settings.ignoreDeafenedListeners &&
+          (m.voice.deaf || m.voice.selfDeaf || m.voice.serverDeaf)
+        )
     ).size;
   }
 
@@ -5660,7 +5663,13 @@ export class MusicService {
 
     if (!player.paused) {
       this.autoPausedByEmptyVc.add(guildId);
-      await player.pause().catch(() => {});
+      try {
+        await player.pause();
+      } catch (err) {
+        this.autoPausedByEmptyVc.delete(guildId);
+        console.warn(`[Music] Failed to auto-pause empty VC in guild ${guildId}:`, err);
+        return;
+      }
       this.scheduleEmptyVcDisconnect(guildId);
       const disconnectNote =
         !settings.stay247 && settings.emptyVcDisconnectMinutes > 0
@@ -6065,7 +6074,7 @@ export class MusicService {
         id: member.id,
         username: member.displayName || member.user.globalName || member.user.username,
         avatarUrl: member.user.displayAvatarURL({ size: 64 }),
-        deafened: Boolean(member.voice.deaf || member.voice.selfDeaf),
+        deafened: Boolean(member.voice.deaf || member.voice.selfDeaf || member.voice.serverDeaf),
       }));
   }
 

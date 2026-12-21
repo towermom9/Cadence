@@ -1065,4 +1065,34 @@ describe("MusicService engine invariants", () => {
       await svc.destroy();
     }
   });
+
+  test("getHumanListenerCount treats deaf/selfDeaf/serverDeaf consistently when ignoreDeafenedListeners is enabled", () => {
+    const guildId = "g-deaf-count";
+    db.updateGuildSettings(guildId, { pauseOnEmpty: true, ignoreDeafenedListeners: true });
+    const membersMap = new Map<string, MockVcMember[]>([
+      [
+        guildId,
+        [
+          {
+            ...makeMember("u-deaf-flag", false),
+            voice: { deaf: true, selfDeaf: false, serverDeaf: false },
+          },
+          {
+            ...makeMember("u-self-deaf", false),
+            voice: { deaf: false, selfDeaf: true, serverDeaf: false },
+          },
+          {
+            ...makeMember("u-server-deaf", false),
+            voice: { deaf: false, selfDeaf: false, serverDeaf: true },
+          },
+        ],
+      ],
+    ]);
+    const svc = createMusic(membersMap);
+    expect(svc.getHumanListenerCount(guildId, "vc-1")).toBe(0);
+
+    // Turning off ignoreDeafenedListeners counts them again
+    db.updateGuildSettings(guildId, { ignoreDeafenedListeners: false });
+    expect(svc.getHumanListenerCount(guildId, "vc-1")).toBe(3);
+  });
 });

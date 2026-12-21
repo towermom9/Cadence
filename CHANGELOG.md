@@ -3,6 +3,15 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.4.11] - 2026-12-22
+
+- Fixed **Empty / Deafened Voice Channel Auto-Pause Consistency** (`server/music.ts`, `SettingsView.tsx`, `tests/music-engine.test.ts`):
+  - `getHumanListenerCount()` and `getActiveListeners()` now consistently check all three Discord deaf flags (`voice.deaf`, `voice.selfDeaf`, and `voice.serverDeaf`).
+  - `pauseForEmptyVoice()` now rolls back `autoPausedByEmptyVc` and logs a warning if `player.pause()` fails instead of silently marking the guild paused.
+  - Passed `disabled={!pauseOnEmpty}` to the **Ignore Deafened Listeners** toggle in Server Settings to match its faded state.
+  - Added unit test covering `deaf`, `selfDeaf`, and `serverDeaf` handling when `ignoreDeafenedListeners` is enabled vs disabled.
+- Bumped version to `0.4.11` across `package.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/splash/index.html`, and `windows/manager-ui.ts`.
+
 ## [0.4.10] - 2026-12-21
 
 - Refined **Mobile Home & Now Playing UI** (`HomeView.tsx`, `ExploreView.tsx`, `NowPlayingView.tsx`):

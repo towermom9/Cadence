@@ -72,7 +72,17 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-4-10">v0.4.10 <span class="release-badge">Latest</span> <span class="release-date">2026-12-21</span></h2>
+        <h2 id="v0-4-11">v0.4.11 <span class="release-badge">Latest</span> <span class="release-date">2026-12-22</span></h2>
+        <ul>
+          <li>Fixed <strong>Empty / Deafened Voice Channel Auto-Pause Consistency</strong> (<code>server/music.ts</code>, <code>SettingsView.tsx</code>, <code>tests/music-engine.test.ts</code>):</li>
+          <li><code>getHumanListenerCount()</code> and <code>getActiveListeners()</code> now consistently check all three Discord deaf flags (<code>voice.deaf</code>, <code>voice.selfDeaf</code>, and <code>voice.serverDeaf</code>).</li>
+          <li><code>pauseForEmptyVoice()</code> now rolls back <code>autoPausedByEmptyVc</code> and logs a warning if <code>player.pause()</code> fails instead of silently marking the guild paused.</li>
+          <li>Passed <code>disabled={!pauseOnEmpty}</code> to the <strong>Ignore Deafened Listeners</strong> toggle in Server Settings to match its faded state.</li>
+          <li>Added unit test covering <code>deaf</code>, <code>selfDeaf</code>, and <code>serverDeaf</code> handling when <code>ignoreDeafenedListeners</code> is enabled vs disabled.</li>
+          <li>Bumped version to <code>0.4.11</code> across <code>package.json</code>, <code>desktop/src-tauri/tauri.conf.json</code>, <code>desktop/src-tauri/Cargo.toml</code>, <code>desktop/splash/index.html</code>, and <code>windows/manager-ui.ts</code>.</li>
+        </ul>
+
+        <h2 id="v0-4-10">v0.4.10 <span class="release-date">2026-12-21</span></h2>
         <ul>
           <li>Refined <strong>Mobile Home &amp; Now Playing UI</strong> (<code>HomeView.tsx</code>, <code>ExploreView.tsx</code>, <code>NowPlayingView.tsx</code>):</li>
           <li>Added <code>scroll-px-4</code> to horizontal snap carousels (<code>Recommended for today</code>, <code>Quick Picks</code>, <code>Trending</code>, <code>Moods &amp; genres</code>, and playlist rows) so the first snapped item aligns cleanly with the section heading and <code>Play all</code> button instead of pulling left into the gutter.</li>

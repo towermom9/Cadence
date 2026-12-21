@@ -2690,6 +2690,7 @@ export function SettingsView({
                     </div>
                     <ThemeSwitch
                       checked={ignoreDeafenedListeners}
+                      disabled={!pauseOnEmpty}
                       onChange={(next) => {
                         setIgnoreDeafenedListeners(next);
                         commitServerPatch({ ignoreDeafenedListeners: next });
