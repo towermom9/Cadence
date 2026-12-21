@@ -985,4 +985,84 @@ describe("MusicService engine invariants", () => {
       quiz.destroy();
     }
   });
+
+  test("persists guild volume across setVolume, playerDestroy (leave), and ensurePlayer (rejoin)", async () => {
+    const guildId = "g-vol-persist";
+    const dbInst = db;
+    const svc = createMusic(new Map());
+    try {
+      const { uiVolumeToLavalink } = await import("../shared/volume");
+      let activePlayer: Record<string, unknown> | null = null;
+      const createdVolumes: number[] = [];
+      const rpcVolumes: number[] = [];
+
+      const mgr = svc.manager as unknown as {
+        getPlayer: (id: string) => unknown;
+        createPlayer: (opts: {
+          guildId: string;
+          voiceChannelId: string;
+          textChannelId: string;
+          volume: number;
+        }) => unknown;
+        emit: (event: string, ...args: unknown[]) => boolean;
+      };
+
+      const origGetPlayer = mgr.getPlayer.bind(mgr);
+      const origCreatePlayer = mgr.createPlayer.bind(mgr);
+      mgr.getPlayer = (id: string) => (id === guildId ? activePlayer : origGetPlayer(id));
+      mgr.createPlayer = (opts) => {
+        if (opts.guildId !== guildId) return origCreatePlayer(opts);
+        createdVolumes.push(opts.volume);
+        const p = {
+          guildId: opts.guildId,
+          voiceChannelId: opts.voiceChannelId,
+          textChannelId: opts.textChannelId,
+          connected: false,
+          playing: false,
+          paused: false,
+          position: 0,
+          repeatMode: "off",
+          volume: opts.volume,
+          queue: { current: null, tracks: [], previous: [] },
+          connect: async () => {
+            p.connected = true;
+          },
+          setVolume: async (v: number) => {
+            rpcVolumes.push(v);
+            p.volume = v;
+            return p;
+          },
+        };
+        activePlayer = p;
+        return p;
+      };
+
+      // Initial join uses default 100
+      await svc.ensurePlayer(guildId, "vc-1", "tc-1");
+      expect(createdVolumes[0]).toBe(uiVolumeToLavalink(100));
+
+      // Change volume via setVolume -> persisted in SQLite
+      await svc.setVolume(guildId, 37);
+      expect(rpcVolumes.at(-1)).toBe(uiVolumeToLavalink(37));
+      expect(dbInst.getGuildSettings(guildId).defaultVolume).toBe(37);
+
+      // Simulate rapid UI volume update flushed on playerDestroy (leave)
+      const uiVolMap = (svc as unknown as { uiVolumes: Map<string, number> }).uiVolumes;
+      uiVolMap.set(guildId, 62);
+      const destroyed = activePlayer!;
+      activePlayer = null;
+      mgr.emit("playerDestroy", destroyed);
+
+      expect(dbInst.getGuildSettings(guildId).defaultVolume).toBe(62);
+      expect(svc.getUiVolume(guildId)).toBe(62);
+      expect(svc.serializePlayer(guildId).volume).toBe(62);
+
+      // Rejoin creates new Lavalink player with persisted volume
+      await svc.ensurePlayer(guildId, "vc-1", "tc-1");
+      expect(createdVolumes[1]).toBe(uiVolumeToLavalink(62));
+      expect(svc.getUiVolume(guildId)).toBe(62);
+    } finally {
+      await svc.destroy();
+    }
+  });
 });

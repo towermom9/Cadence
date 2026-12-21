@@ -72,7 +72,17 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-4-8">v0.4.8 <span class="release-badge">Latest</span> <span class="release-date">2026-12-21</span></h2>
+        <h2 id="v0-4-9">v0.4.9 <span class="release-badge">Latest</span> <span class="release-date">2026-12-21</span></h2>
+        <ul>
+          <li>Fixed <strong>Volume Resetting on Discord Leave &amp; Rejoin</strong> (<code>server/music.ts</code>, <code>tests/music-engine.test.ts</code>):</li>
+          <li><code>MusicService.setVolume()</code> now persists the final coalesced UI volume (<code>0-100</code>) to <code>guild_settings.default_volume</code> in SQLite so rapid slider drags write once after settling.</li>
+          <li><code>playerDestroy</code> now flushes any latest <code>uiVolumes</code> entry to SQLite before clearing in-memory state, preventing volume loss even if the bot disconnects within <code>100ms</code> of a volume change.</li>
+          <li>Rejoining via <code>ensurePlayer()</code> automatically initializes the new Lavalink player with the saved volume, and <code>getUiVolume()</code> / <code>serializePlayer()</code> report it while disconnected.</li>
+          <li>Added unit test verifying volume persistence across <code>setVolume</code>, <code>playerDestroy</code> (leave), and <code>ensurePlayer</code> (rejoin).</li>
+          <li>Bumped version to <code>0.4.9</code> across <code>package.json</code>, <code>desktop/src-tauri/tauri.conf.json</code>, <code>desktop/src-tauri/Cargo.toml</code>, <code>desktop/splash/index.html</code>, and <code>windows/manager-ui.ts</code>.</li>
+        </ul>
+
+        <h2 id="v0-4-8">v0.4.8 <span class="release-date">2026-12-21</span></h2>
         <ul>
           <li>Fixed <strong>Mobile Viewport Scaling &amp; Breakpoint Alignment</strong> (<code>web/src/index.css</code>, <code>App.tsx</code>, <code>HomeView.tsx</code>, <code>ExploreView.tsx</code>, <code>LibraryView.tsx</code>, <code>PlayerBar.tsx</code>):</li>
           <li>Added <code>width: 100%; max-width: 100%; overflow-x: clip; text-size-adjust: 100%</code> on <code>html, body, #root</code> and <code>font-size: 16px</code> on mobile (<code>&lt; 1024px</code>) text inputs, selects, and textareas to prevent iOS Safari auto-zoom and horizontal page bleed.</li>

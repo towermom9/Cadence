@@ -3,6 +3,15 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.4.9] - 2026-12-21
+
+- Fixed **Volume Resetting on Discord Leave & Rejoin** (`server/music.ts`, `tests/music-engine.test.ts`):
+  - `MusicService.setVolume()` now persists the final coalesced UI volume (`0-100`) to `guild_settings.default_volume` in SQLite so rapid slider drags write once after settling.
+  - `playerDestroy` now flushes any latest `uiVolumes` entry to SQLite before clearing in-memory state, preventing volume loss even if the bot disconnects within `100ms` of a volume change.
+  - Rejoining via `ensurePlayer()` automatically initializes the new Lavalink player with the saved volume, and `getUiVolume()` / `serializePlayer()` report it while disconnected.
+- Added unit test verifying volume persistence across `setVolume`, `playerDestroy` (leave), and `ensurePlayer` (rejoin).
+- Bumped version to `0.4.9` across `package.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/splash/index.html`, and `windows/manager-ui.ts`.
+
 ## [0.4.8] - 2026-12-21
 
 - Fixed **Mobile Viewport Scaling & Breakpoint Alignment** (`web/src/index.css`, `App.tsx`, `HomeView.tsx`, `ExploreView.tsx`, `LibraryView.tsx`, `PlayerBar.tsx`):

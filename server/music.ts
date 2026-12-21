@@ -2459,6 +2459,13 @@ export class MusicService {
       this.autoplayInFlight.delete(player.guildId);
       this.queueNames.delete(player.guildId);
       this.recentSeeks.delete(player.guildId);
+      const lastUiVol = this.uiVolumes.get(player.guildId);
+      if (
+        typeof lastUiVol === "number" &&
+        this.db.getGuildSettings(player.guildId).defaultVolume !== lastUiVol
+      ) {
+        this.db.updateGuildSettings(player.guildId, { defaultVolume: lastUiVol });
+      }
       this.uiVolumes.delete(player.guildId);
       this.pendingVolumeUpdates.delete(player.guildId);
       this.lastVolumeRpcAt.delete(player.guildId);
@@ -4038,6 +4045,7 @@ export class MusicService {
     }
 
     entry.inFlight = true;
+    let finalTargetUi = clamped;
     try {
       while (true) {
         const elapsed = Date.now() - (this.lastVolumeRpcAt.get(guildId) ?? 0);
@@ -4045,6 +4053,7 @@ export class MusicService {
           await new Promise((resolve) => setTimeout(resolve, 100 - elapsed));
         }
         const targetUi = entry.target;
+        finalTargetUi = targetUi;
         const lavalinkVol = uiVolumeToLavalink(targetUi);
         if (this.lastSentLavalinkVolume.get(guildId) !== lavalinkVol) {
           this.lastVolumeRpcAt.set(guildId, Date.now());
@@ -4054,6 +4063,9 @@ export class MusicService {
         if (entry.target === targetUi) {
           break;
         }
+      }
+      if (this.db.getGuildSettings(guildId).defaultVolume !== finalTargetUi) {
+        this.db.updateGuildSettings(guildId, { defaultVolume: finalTargetUi });
       }
       this.emitStateChange(guildId);
     } finally {
