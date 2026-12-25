@@ -13,6 +13,7 @@ import {
   Shuffle,
   Trash2,
   Users,
+  Volume2,
   X,
 } from "lucide-react";
 import type { PlaylistDTO, TrackDTO } from "@shared/types";
@@ -37,6 +38,8 @@ interface Props {
   onReorderTracks: (playlistId: string, fromIndex: number, toIndex: number) => void;
   onOpenArtist: (artistName: string, seedTrack?: TrackDTO | null) => void;
   onTrackContextMenu: (e: MouseEvent, track: TrackDTO, ctx?: TrackMenuContext) => void;
+  currentTrackId?: string | null;
+  isPlaying?: boolean;
 }
 
 export function PlaylistDetailView({
@@ -53,23 +56,36 @@ export function PlaylistDetailView({
   onReorderTracks,
   onOpenArtist,
   onTrackContextMenu,
+  currentTrackId = null,
+  isPlaying = false,
 }: Props) {
   const { t } = useI18n();
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [linkingUrl, setLinkingUrl] = useState(false);
   const [urlInput, setUrlInput] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [dragOverPos, setDragOverPos] = useState<"above" | "below" | null>(null);
   const justDraggedRef = useRef(false);
   const dragTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const deleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {
       if (dragTimerRef.current) clearTimeout(dragTimerRef.current);
+      if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    setConfirmDelete(false);
+    if (deleteTimerRef.current) {
+      clearTimeout(deleteTimerRef.current);
+      deleteTimerRef.current = null;
+    }
+  }, [playlist?.id]);
 
   const resetDrag = () => {
     setDragIndex(null);
@@ -110,7 +126,7 @@ export function PlaylistDetailView({
   };
 
   return (
-    <div className="space-y-8">
+    <div className="w-full min-w-0 space-y-8">
       <button
         type="button"
         onClick={onBack}
@@ -303,13 +319,31 @@ export function PlaylistDetailView({
               <button
                 type="button"
                 onClick={() => {
+                  if (!confirmDelete) {
+                    setConfirmDelete(true);
+                    if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current);
+                    deleteTimerRef.current = setTimeout(() => {
+                      setConfirmDelete(false);
+                      deleteTimerRef.current = null;
+                    }, 4000);
+                    return;
+                  }
+                  if (deleteTimerRef.current) {
+                    clearTimeout(deleteTimerRef.current);
+                    deleteTimerRef.current = null;
+                  }
+                  setConfirmDelete(false);
                   onDeletePlaylist(playlist.id);
                   onBack();
                 }}
-                className="inline-flex items-center gap-1.5 rounded-full border border-white/10 px-4 py-2 text-sm font-medium text-zinc-300 transition hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-200"
+                className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-sm font-medium transition ${
+                  confirmDelete
+                    ? "border-rose-500/60 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30"
+                    : "border-white/10 text-zinc-300 hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-200"
+                }`}
               >
                 <Trash2 className="h-4 w-4" />
-                Delete
+                {confirmDelete ? "Confirm delete?" : "Delete"}
               </button>
             )}
           </div>
@@ -354,6 +388,7 @@ export function PlaylistDetailView({
       ) : (
         <div className="divide-y divide-white/8 rounded-xl border border-white/8 bg-[#121212]">
           {playlist.tracks.map((track, idx) => {
+            const isActive = Boolean(currentTrackId && track.identifier === currentTrackId);
             const isDragging = dragIndex === idx;
             const isOver = dragOverIndex === idx && dragIndex !== idx;
             return (
@@ -406,9 +441,9 @@ export function PlaylistDetailView({
                     playlistTrackIndex: idx,
                   })
                 }
-                className={`group relative flex cursor-pointer items-center gap-3 px-4 py-2.5 transition hover:bg-white/[0.04] ${
-                  idx >= 12 ? "cadence-deferred-row " : ""
-                }${isDragging ? "opacity-40" : ""}`}
+                className={`group relative flex cursor-pointer items-center gap-3 px-4 py-2.5 transition ${
+                  isActive ? "bg-white/[0.08]" : "hover:bg-white/[0.04]"
+                } ${idx >= 12 ? "cadence-deferred-row " : ""}${isDragging ? "opacity-40" : ""}`}
               >
                 {isOver && dragOverPos === "above" && (
                   <div
@@ -423,16 +458,39 @@ export function PlaylistDetailView({
                   />
                 )}
                 <GripVertical className="h-4 w-4 shrink-0 cursor-grab text-zinc-600 transition group-hover:text-zinc-300 active:cursor-grabbing" />
-                <span className="w-6 text-center text-xs tabular-nums text-zinc-500">
+                <span
+                  style={isActive ? { color: "var(--cadence-accent)" } : undefined}
+                  className="w-6 text-center text-xs tabular-nums text-zinc-500"
+                >
                   {idx + 1}
                 </span>
-              <TrackArtwork
-                track={track}
-                className="h-10 w-10 shrink-0 rounded"
-                iconClassName="h-4 w-4"
-              />
+              <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded">
+                <TrackArtwork
+                  track={track}
+                  className="h-full w-full"
+                  iconClassName="h-4 w-4"
+                />
+                {isActive ? (
+                  <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/55 text-white">
+                    {isPlaying ? (
+                      <Volume2 className="h-4 w-4" />
+                    ) : (
+                      <Play className="ml-0.5 h-4 w-4 fill-current" />
+                    )}
+                  </span>
+                ) : (
+                  <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                    <Play className="ml-0.5 h-4 w-4 fill-current" />
+                  </span>
+                )}
+              </div>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-white">{track.title}</p>
+                <p
+                  style={isActive ? { color: "var(--cadence-accent)" } : undefined}
+                  className="truncate text-sm font-medium text-white"
+                >
+                  {track.title}
+                </p>
                 <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 truncate text-xs text-zinc-400">
                   <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
                   <span>• {sourceLabel(track.sourceName)}</span>

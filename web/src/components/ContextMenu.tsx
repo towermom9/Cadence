@@ -21,11 +21,11 @@ import {
   Trash2,
   UserRound,
   Users,
-  X,
 } from "lucide-react";
 import { splitArtists } from "@shared/artists";
 import type { EnqueueMode, PlaylistDTO, ToastLevel, TrackDTO } from "@shared/types";
 import { formatMs } from "../utils/format";
+import { MobilePopupSheet } from "./MobilePopupSheet";
 
 export interface TrackMenuContext {
   queueIndex?: number;
@@ -143,14 +143,26 @@ export function ContextMenu({
 }: Props) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
-  const [isMobileSheet, setIsMobileSheet] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth < 640 : false
+  const [confirmDeletePlaylist, setConfirmDeletePlaylist] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth < 1024 : false
   );
 
+  useEffect(() => {
+    setConfirmDeletePlaylist(false);
+  }, [menu]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(max-width: 1023px)");
+    const update = () => setIsMobileViewport(mq.matches);
+    update();
+    mq.addEventListener?.("change", update);
+    return () => mq.removeEventListener?.("change", update);
+  }, []);
+
   useLayoutEffect(() => {
-    const mobile = typeof window !== "undefined" && window.innerWidth < 640;
-    setIsMobileSheet(mobile);
-    if (!menu || !menuRef.current || mobile) return;
+    if (!menu || !menuRef.current || isMobileViewport) return;
     const rect = menuRef.current.getBoundingClientRect();
     const margin = 8;
     const maxLeft = Math.max(margin, window.innerWidth - rect.width - margin);
@@ -159,10 +171,10 @@ export function ContextMenu({
       left: Math.min(Math.max(margin, menu.x), maxLeft),
       top: Math.min(Math.max(margin, menu.y), maxTop),
     });
-  }, [menu]);
+  }, [isMobileViewport, menu]);
 
   useEffect(() => {
-    if (!menu) return;
+    if (!menu || isMobileViewport) return;
 
     const handleMouseDown = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
@@ -173,7 +185,6 @@ export function ContextMenu({
       if (e.key === "Escape") onClose();
     };
     const handleScroll = (e: Event) => {
-      if (isMobileSheet) return;
       if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) {
         return;
       }
@@ -181,10 +192,9 @@ export function ContextMenu({
     };
     const handleResize = () => {
       if (typeof window === "undefined") return;
-      const mobileNow = window.innerWidth < 640;
-      if (mobileNow !== isMobileSheet) {
-        setIsMobileSheet(mobileNow);
-      } else if (!mobileNow) {
+      if (window.innerWidth < 1024) {
+        setIsMobileViewport(true);
+      } else {
         onClose();
       }
     };
@@ -199,9 +209,7 @@ export function ContextMenu({
       window.removeEventListener("scroll", handleScroll, true);
       window.removeEventListener("resize", handleResize);
     };
-  }, [isMobileSheet, menu, onClose]);
-
-  if (!menu) return null;
+  }, [isMobileViewport, menu, onClose]);
 
   const handleShareTrack = async (track: TrackDTO) => {
     const shareText =
@@ -214,96 +222,57 @@ export function ContextMenu({
     onClose();
   };
 
-  const renderTrackMenuBody = () => {
-    if (menu.kind !== "track") return null;
-    const liked = likedTrackIds.has(menu.track.identifier);
-    const pinned = pinnedTrackIds.has(menu.track.identifier);
-    const rowPad = isMobileSheet ? "px-5 py-3 text-[15px]" : "px-4 py-2 text-sm";
+  const renderTrackMenuBody = (activeMenu: Extract<ContextMenuState, { kind: "track" }>) => {
+    const liked = likedTrackIds.has(activeMenu.track.identifier);
+    const pinned = pinnedTrackIds.has(activeMenu.track.identifier);
+    const rowPad = isMobileViewport ? "px-5 py-3 text-[15px]" : "px-4 py-2 text-sm";
 
     return (
       <>
-        {isMobileSheet ? (
-          <>
-            <div className="flex items-start justify-between gap-3 border-b border-white/10 px-4 py-3.5">
-              <div className="min-w-0 flex-1">
-                <p className="line-clamp-2 text-base font-bold leading-snug text-white">
-                  {menu.track.title}
-                </p>
-                <p className="mt-0.5 truncate text-xs text-zinc-400">
-                  {menu.track.author}
-                  {menu.track.duration > 0 ? ` • ${formatMs(menu.track.duration)}` : ""}
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  disabled={menu.track.isStream}
-                  onClick={() => {
-                    onToggleLike(menu.track);
-                    onClose();
-                  }}
-                  aria-label={liked ? "Remove from liked songs" : "Add to liked songs"}
-                  className={`inline-flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-white/10 disabled:opacity-40 ${
-                    liked ? "text-white" : "text-zinc-300"
-                  }`}
-                >
-                  <ThumbsUp className={`h-5 w-5 ${liked ? "fill-current" : ""}`} />
-                </button>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  aria-label="Close menu"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-full text-zinc-300 transition hover:bg-white/10 hover:text-white"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2.5 px-4 py-3.5">
-              <button
-                type="button"
-                onClick={() => {
-                  onEnqueue([menu.track], "next");
-                  onClose();
-                }}
-                className="flex flex-col items-center justify-center gap-2 rounded-xl bg-white/[0.08] px-2 py-3 text-center transition hover:bg-white/15"
-              >
-                <ListStart className="h-5 w-5 text-white" />
-                <span className="text-xs font-medium text-zinc-100">Play next</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenSaveModal([menu.track]);
-                  onClose();
-                }}
-                className="flex flex-col items-center justify-center gap-2 rounded-xl bg-white/[0.08] px-2 py-3 text-center transition hover:bg-white/15"
-              >
-                <ListPlus className="h-5 w-5 text-white" />
-                <span className="text-xs font-medium text-zinc-100">Save to playlist</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleShareTrack(menu.track)}
-                className="flex flex-col items-center justify-center gap-2 rounded-xl bg-white/[0.08] px-2 py-3 text-center transition hover:bg-white/15"
-              >
-                <Share2 className="h-5 w-5 text-white" />
-                <span className="text-xs font-medium text-zinc-100">Share</span>
-              </button>
-            </div>
-          </>
+        {isMobileViewport ? (
+          <div className="grid grid-cols-3 gap-2.5 px-4 py-3.5">
+            <button
+              type="button"
+              onClick={() => {
+                onEnqueue([activeMenu.track], "next");
+                onClose();
+              }}
+              className="flex flex-col items-center justify-center gap-2 rounded-xl bg-white/[0.08] px-2 py-3 text-center transition hover:bg-white/15"
+            >
+              <ListStart className="h-5 w-5 text-white" />
+              <span className="text-xs font-medium text-zinc-100">Play next</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onOpenSaveModal([activeMenu.track]);
+                onClose();
+              }}
+              className="flex flex-col items-center justify-center gap-2 rounded-xl bg-white/[0.08] px-2 py-3 text-center transition hover:bg-white/15"
+            >
+              <ListPlus className="h-5 w-5 text-white" />
+              <span className="text-xs font-medium text-zinc-100">Save to playlist</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleShareTrack(activeMenu.track)}
+              className="flex flex-col items-center justify-center gap-2 rounded-xl bg-white/[0.08] px-2 py-3 text-center transition hover:bg-white/15"
+            >
+              <Share2 className="h-5 w-5 text-white" />
+              <span className="text-xs font-medium text-zinc-100">Share</span>
+            </button>
+          </div>
         ) : (
           <div className="border-b border-white/8 px-4 py-2">
-            <p className="truncate text-xs font-semibold text-white">{menu.track.title}</p>
-            <p className="truncate text-[11px] text-zinc-400">{menu.track.author}</p>
+            <p className="truncate text-xs font-semibold text-white">{activeMenu.track.title}</p>
+            <p className="truncate text-[11px] text-zinc-400">{activeMenu.track.author}</p>
           </div>
         )}
 
         <button
           type="button"
           onClick={() => {
-            onStartMix(menu.track);
+            onStartMix(activeMenu.track);
             onClose();
           }}
           className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 ${rowPad}`}
@@ -312,11 +281,11 @@ export function ContextMenu({
           <span>Start mix</span>
         </button>
 
-        {!isMobileSheet && (
+        {!isMobileViewport && (
           <button
             type="button"
             onClick={() => {
-              onEnqueue([menu.track], "next");
+              onEnqueue([activeMenu.track], "next");
               onClose();
             }}
             className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 ${rowPad}`}
@@ -329,7 +298,7 @@ export function ContextMenu({
         <button
           type="button"
           onClick={() => {
-            onEnqueue([menu.track], "end");
+            onEnqueue([activeMenu.track], "end");
             onClose();
           }}
           className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 ${rowPad}`}
@@ -338,11 +307,11 @@ export function ContextMenu({
           <span>Add to queue</span>
         </button>
 
-        {!menu.isCurrent && (
+        {!activeMenu.isCurrent && (
           <button
             type="button"
             onClick={() => {
-              onEnqueue([menu.track], "now");
+              onEnqueue([activeMenu.track], "now");
               onClose();
             }}
             className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 ${rowPad}`}
@@ -352,13 +321,13 @@ export function ContextMenu({
           </button>
         )}
 
-        {!isMobileSheet && (
+        {!isMobileViewport && (
           <>
             <button
               type="button"
-              disabled={menu.track.isStream}
+              disabled={activeMenu.track.isStream}
               onClick={() => {
-                onToggleLike(menu.track);
+                onToggleLike(activeMenu.track);
                 onClose();
               }}
               className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 disabled:opacity-40 ${rowPad}`}
@@ -374,7 +343,7 @@ export function ContextMenu({
             <button
               type="button"
               onClick={() => {
-                onOpenSaveModal([menu.track]);
+                onOpenSaveModal([activeMenu.track]);
                 onClose();
               }}
               className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 ${rowPad}`}
@@ -385,13 +354,13 @@ export function ContextMenu({
           </>
         )}
 
-        {(typeof menu.queueIndex === "number" || typeof menu.previousIndex === "number") && (
+        {(typeof activeMenu.queueIndex === "number" || typeof activeMenu.previousIndex === "number") && (
           <>
             {(() => {
               const canRemove =
                 privileged ||
-                Boolean(menu.track.isAutoplay) ||
-                menu.track.requester?.id === currentUserId;
+                Boolean(activeMenu.track.isAutoplay) ||
+                activeMenu.track.requester?.id === currentUserId;
               return (
                 <button
                   type="button"
@@ -402,10 +371,10 @@ export function ContextMenu({
                       : "Requires DJ role or being the track requester"
                   }
                   onClick={() => {
-                    if (typeof menu.queueIndex === "number") {
-                      onRemoveTrack(menu.queueIndex);
-                    } else if (typeof menu.previousIndex === "number") {
-                      onRemovePreviousTrack(menu.previousIndex);
+                    if (typeof activeMenu.queueIndex === "number") {
+                      onRemoveTrack(activeMenu.queueIndex);
+                    } else if (typeof activeMenu.previousIndex === "number") {
+                      onRemovePreviousTrack(activeMenu.previousIndex);
                     }
                     onClose();
                   }}
@@ -417,11 +386,11 @@ export function ContextMenu({
               );
             })()}
 
-            {privileged && typeof menu.queueIndex === "number" && menu.queueIndex > 0 && (
+            {privileged && typeof activeMenu.queueIndex === "number" && activeMenu.queueIndex > 0 && (
               <button
                 type="button"
                 onClick={() => {
-                  onMoveTrack(menu.queueIndex!, 0);
+                  onMoveTrack(activeMenu.queueIndex!, 0);
                   onClose();
                 }}
                 className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 ${rowPad}`}
@@ -433,7 +402,7 @@ export function ContextMenu({
           </>
         )}
 
-        {menu.isCurrent && (
+        {activeMenu.isCurrent && (
           <button
             type="button"
             disabled={!privileged}
@@ -450,13 +419,13 @@ export function ContextMenu({
         )}
 
         {(() => {
-          const artists = splitArtists(menu.track.author).slice(0, 3);
+          const artists = splitArtists(activeMenu.track.author).slice(0, 3);
           return artists.map((artistName, idx) => (
             <button
               key={`${artistName}-${idx}`}
               type="button"
               onClick={() => {
-                onOpenArtist(artistName, menu.track);
+                onOpenArtist(artistName, activeMenu.track);
                 onClose();
               }}
               className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 ${rowPad}`}
@@ -472,7 +441,7 @@ export function ContextMenu({
         <button
           type="button"
           onClick={() => {
-            onFindRelated(menu.track);
+            onFindRelated(activeMenu.track);
             onClose();
           }}
           className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 ${rowPad}`}
@@ -484,7 +453,7 @@ export function ContextMenu({
         <button
           type="button"
           onClick={() => {
-            onViewLyrics(menu.track);
+            onViewLyrics(activeMenu.track);
             onClose();
           }}
           className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 ${rowPad}`}
@@ -493,10 +462,10 @@ export function ContextMenu({
           <span>View lyrics</span>
         </button>
 
-        {!isMobileSheet && (
+        {!isMobileViewport && (
           <button
             type="button"
-            onClick={() => void handleShareTrack(menu.track)}
+            onClick={() => void handleShareTrack(activeMenu.track)}
             className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 ${rowPad}`}
           >
             <Share2 className="h-4 w-4 shrink-0 text-zinc-300" />
@@ -506,9 +475,9 @@ export function ContextMenu({
 
         <button
           type="button"
-          disabled={menu.track.isStream}
+          disabled={activeMenu.track.isStream}
           onClick={() => {
-            onTogglePinTrack(menu.track);
+            onTogglePinTrack(activeMenu.track);
             onClose();
           }}
           className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 disabled:opacity-40 ${rowPad}`}
@@ -526,9 +495,9 @@ export function ContextMenu({
           )}
         </button>
 
-        {(menu.isCurrent ||
-          typeof menu.queueIndex === "number" ||
-          typeof menu.previousIndex === "number") && (
+        {(activeMenu.isCurrent ||
+          typeof activeMenu.queueIndex === "number" ||
+          typeof activeMenu.previousIndex === "number") && (
           <button
             type="button"
             disabled={!privileged}
@@ -544,13 +513,13 @@ export function ContextMenu({
           </button>
         )}
 
-        {menu.playlistId && typeof menu.playlistTrackIndex === "number" && (
+        {activeMenu.playlistId && typeof activeMenu.playlistTrackIndex === "number" && (
           <>
             <div className="my-1 border-t border-white/10" />
             <button
               type="button"
               onClick={() => {
-                onRemoveFromPlaylist(menu.playlistId!, menu.playlistTrackIndex!);
+                onRemoveFromPlaylist(activeMenu.playlistId!, activeMenu.playlistTrackIndex!);
                 onClose();
               }}
               className={`flex w-full items-center gap-3.5 text-left text-zinc-200 transition hover:bg-rose-500/15 hover:text-rose-200 ${rowPad}`}
@@ -561,15 +530,15 @@ export function ContextMenu({
           </>
         )}
 
-        {(menu.inHistory || typeof menu.historyId === "number") && onRemoveFromHistory && (
+        {(activeMenu.inHistory || typeof activeMenu.historyId === "number") && onRemoveFromHistory && (
           <>
             <div className="my-1 border-t border-white/10" />
             <button
               type="button"
               onClick={() => {
                 onRemoveFromHistory({
-                  historyId: menu.historyId,
-                  trackIdentifier: menu.track.identifier,
+                  historyId: activeMenu.historyId,
+                  trackIdentifier: activeMenu.track.identifier,
                 });
                 onClose();
               }}
@@ -584,47 +553,30 @@ export function ContextMenu({
     );
   };
 
-  const renderPlaylistMenuBody = () => {
-    if (menu.kind !== "playlist") return null;
-    const isHistoryPlaylist = menu.playlist.id.startsWith("history-pl:");
-    const rowPad = isMobileSheet ? "px-5 py-3 text-[15px]" : "px-4 py-2 text-sm";
+  const renderPlaylistMenuBody = (activeMenu: Extract<ContextMenuState, { kind: "playlist" }>) => {
+    const isHistoryPlaylist = activeMenu.playlist.id.startsWith("history-pl:");
+    const rowPad = isMobileViewport ? "px-5 py-3 text-[15px]" : "px-4 py-2 text-sm";
 
     return (
       <>
-        <div
-          className={`flex items-center justify-between gap-3 border-b border-white/10 ${
-            isMobileSheet ? "px-4 py-3.5" : "px-4 py-2"
-          }`}
-        >
-          <div className="min-w-0">
-            <p className={`truncate font-semibold text-white ${isMobileSheet ? "text-base font-bold" : "text-xs"}`}>
-              {menu.playlist.name}
-            </p>
+        {!isMobileViewport && (
+          <div className="border-b border-white/10 px-4 py-2">
+            <p className="truncate text-xs font-semibold text-white">{activeMenu.playlist.name}</p>
             <p className="truncate text-xs text-zinc-400">
-              {menu.playlist.tracks.length}{" "}
-              {menu.playlist.tracks.length === 1 ? "track" : "tracks"}
+              {activeMenu.playlist.tracks.length}{" "}
+              {activeMenu.playlist.tracks.length === 1 ? "track" : "tracks"}
             </p>
           </div>
-          {isMobileSheet && (
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close menu"
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-300 transition hover:bg-white/10 hover:text-white"
-            >
-              <X className="h-5 w-5" />
-            </button>
-          )}
-        </div>
+        )}
 
         <button
           type="button"
-          disabled={menu.playlist.tracks.length === 0}
+          disabled={activeMenu.playlist.tracks.length === 0}
           onClick={() => {
             if (isHistoryPlaylist) {
-              onEnqueue(menu.playlist.tracks, "replace", menu.playlist.name);
+              onEnqueue(activeMenu.playlist.tracks, "replace", activeMenu.playlist.name);
             } else {
-              onPlayPlaylist(menu.playlist.id, false);
+              onPlayPlaylist(activeMenu.playlist.id, false);
             }
             onClose();
           }}
@@ -636,17 +588,17 @@ export function ContextMenu({
 
         <button
           type="button"
-          disabled={menu.playlist.tracks.length === 0}
+          disabled={activeMenu.playlist.tracks.length === 0}
           onClick={() => {
             if (isHistoryPlaylist) {
-              const shuffled = [...menu.playlist.tracks];
+              const shuffled = [...activeMenu.playlist.tracks];
               for (let i = shuffled.length - 1; i > 0; i--) {
                 const j = Math.floor(Math.random() * (i + 1));
                 [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
               }
-              onEnqueue(shuffled, "replace", menu.playlist.name);
+              onEnqueue(shuffled, "replace", activeMenu.playlist.name);
             } else {
-              onPlayPlaylist(menu.playlist.id, true);
+              onPlayPlaylist(activeMenu.playlist.id, true);
             }
             onClose();
           }}
@@ -658,9 +610,9 @@ export function ContextMenu({
 
         <button
           type="button"
-          disabled={menu.playlist.tracks.length === 0}
+          disabled={activeMenu.playlist.tracks.length === 0}
           onClick={() => {
-            onEnqueue(menu.playlist.tracks, "end", menu.playlist.name);
+            onEnqueue(activeMenu.playlist.tracks, "end", activeMenu.playlist.name);
             onClose();
           }}
           className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 disabled:opacity-40 ${rowPad}`}
@@ -673,9 +625,9 @@ export function ContextMenu({
           <>
             <button
               type="button"
-              disabled={menu.playlist.tracks.length === 0}
+              disabled={activeMenu.playlist.tracks.length === 0}
               onClick={() => {
-                onCreatePlaylistWithTracks(menu.playlist.name, menu.playlist.tracks, false);
+                onCreatePlaylistWithTracks(activeMenu.playlist.name, activeMenu.playlist.tracks, false);
                 onClose();
               }}
               className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 disabled:opacity-40 ${rowPad}`}
@@ -685,9 +637,9 @@ export function ContextMenu({
             </button>
             <button
               type="button"
-              disabled={menu.playlist.tracks.length === 0}
+              disabled={activeMenu.playlist.tracks.length === 0}
               onClick={() => {
-                onCreatePlaylistWithTracks(menu.playlist.name, menu.playlist.tracks, true);
+                onCreatePlaylistWithTracks(activeMenu.playlist.name, activeMenu.playlist.tracks, true);
                 onClose();
               }}
               className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 disabled:opacity-40 ${rowPad}`}
@@ -698,16 +650,16 @@ export function ContextMenu({
           </>
         ) : (
           <>
-            {!menu.playlist.isLiked && !menu.playlist.isCommunity && (
+            {!activeMenu.playlist.isLiked && !activeMenu.playlist.isCommunity && (
               <button
                 type="button"
                 onClick={() => {
-                  onTogglePinPlaylist(menu.playlist.id);
+                  onTogglePinPlaylist(activeMenu.playlist.id);
                   onClose();
                 }}
                 className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 ${rowPad}`}
               >
-                {menu.playlist.isPinned ? (
+                {activeMenu.playlist.isPinned ? (
                   <>
                     <PinOff className="h-4 w-4 shrink-0 text-zinc-300" />
                     <span>Unpin playlist</span>
@@ -721,12 +673,12 @@ export function ContextMenu({
               </button>
             )}
 
-            {menu.playlist.sourceUrl && !menu.playlist.isCommunity && (
+            {activeMenu.playlist.sourceUrl && !activeMenu.playlist.isCommunity && (
               <>
                 <button
                   type="button"
                   onClick={() => {
-                    onSyncPlaylist(menu.playlist.id);
+                    onSyncPlaylist(activeMenu.playlist.id);
                     onClose();
                   }}
                   className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 ${rowPad}`}
@@ -734,11 +686,11 @@ export function ContextMenu({
                   <RefreshCw className="h-4 w-4 shrink-0 text-zinc-300" />
                   <span>Sync playlist</span>
                 </button>
-                {!menu.playlist.isLiked && onDuplicatePlaylistAsLocal && (
+                {!activeMenu.playlist.isLiked && onDuplicatePlaylistAsLocal && (
                   <button
                     type="button"
                     onClick={() => {
-                      onDuplicatePlaylistAsLocal(menu.playlist.id);
+                      onDuplicatePlaylistAsLocal(activeMenu.playlist.id);
                       onClose();
                     }}
                     className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 ${rowPad}`}
@@ -750,15 +702,15 @@ export function ContextMenu({
               </>
             )}
 
-            {!menu.playlist.sourceUrl &&
-              !menu.playlist.isLiked &&
-              !menu.playlist.isCommunity &&
+            {!activeMenu.playlist.sourceUrl &&
+              !activeMenu.playlist.isLiked &&
+              !activeMenu.playlist.isCommunity &&
               onPublishPlaylistToCommunity && (
                 <button
                   type="button"
-                  disabled={menu.playlist.tracks.length === 0}
+                  disabled={activeMenu.playlist.tracks.length === 0}
                   onClick={() => {
-                    onPublishPlaylistToCommunity(menu.playlist.id);
+                    onPublishPlaylistToCommunity(activeMenu.playlist.id);
                     onClose();
                   }}
                   className={`flex w-full items-center gap-3.5 text-left transition hover:bg-white/10 disabled:opacity-40 ${rowPad}`}
@@ -768,19 +720,28 @@ export function ContextMenu({
                 </button>
               )}
 
-            {!menu.playlist.isLiked && (
+            {!activeMenu.playlist.isLiked && (
               <>
                 <div className="my-1 border-t border-white/10" />
                 <button
                   type="button"
                   onClick={() => {
-                    onDeletePlaylist(menu.playlist.id);
+                    if (!confirmDeletePlaylist) {
+                      setConfirmDeletePlaylist(true);
+                      return;
+                    }
+                    setConfirmDeletePlaylist(false);
+                    onDeletePlaylist(activeMenu.playlist.id);
                     onClose();
                   }}
-                  className={`flex w-full items-center gap-3.5 text-left text-zinc-200 transition hover:bg-rose-500/15 hover:text-rose-200 ${rowPad}`}
+                  className={`flex w-full items-center gap-3.5 text-left transition ${rowPad} ${
+                    confirmDeletePlaylist
+                      ? "bg-rose-500/20 font-semibold text-rose-200 hover:bg-rose-500/30"
+                      : "text-zinc-200 hover:bg-rose-500/15 hover:text-rose-200"
+                  }`}
                 >
                   <Trash2 className="h-4 w-4 shrink-0" />
-                  <span>Delete playlist</span>
+                  <span>{confirmDeletePlaylist ? "Confirm delete" : "Delete playlist"}</span>
                 </button>
               </>
             )}
@@ -790,27 +751,68 @@ export function ContextMenu({
     );
   };
 
-  if (isMobileSheet) {
-    return (
-      <div
-        data-context-menu-backdrop="true"
-        onClick={(e) => {
-          if (e.target === e.currentTarget) onClose();
+  const mobileSheetTitle =
+    menu?.kind === "track"
+      ? menu.track.title
+      : menu?.kind === "playlist"
+        ? menu.playlist.name
+        : "";
+
+  const mobileSheetSubtitle =
+    menu?.kind === "track"
+      ? `${menu.track.author}${menu.track.duration > 0 ? ` • ${formatMs(menu.track.duration)}` : ""}`
+      : menu?.kind === "playlist"
+        ? `${menu.playlist.tracks.length} ${menu.playlist.tracks.length === 1 ? "track" : "tracks"}`
+        : undefined;
+
+  const mobileSheetHeaderAction =
+    menu?.kind === "track" ? (
+      <button
+        type="button"
+        disabled={menu.track.isStream}
+        onClick={() => {
+          onToggleLike(menu.track);
+          onClose();
         }}
-        onContextMenu={(e) => e.preventDefault()}
-        className="fixed inset-0 z-50 flex items-end justify-center bg-black/65"
+        aria-label={
+          likedTrackIds.has(menu.track.identifier)
+            ? "Remove from liked songs"
+            : "Add to liked songs"
+        }
+        className={`inline-flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-white/10 disabled:opacity-40 ${
+          likedTrackIds.has(menu.track.identifier) ? "text-white" : "text-zinc-300"
+        }`}
       >
-        <div
-          ref={menuRef}
-          role="menu"
-          data-context-menu="true"
-          className="animate-sheet-in mx-2.5 mb-[calc(0.625rem+env(safe-area-inset-bottom))] max-h-[82dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-white/10 bg-[#212121] pb-2 text-zinc-100 shadow-2xl select-none"
-        >
-          {menu.kind === "track" ? renderTrackMenuBody() : renderPlaylistMenuBody()}
-        </div>
-      </div>
+        <ThumbsUp
+          className={`h-5 w-5 ${likedTrackIds.has(menu.track.identifier) ? "fill-current" : ""}`}
+        />
+      </button>
+    ) : undefined;
+
+  if (isMobileViewport) {
+    return (
+      <MobilePopupSheet
+        open={Boolean(menu)}
+        onClose={onClose}
+        title={mobileSheetTitle}
+        subtitle={mobileSheetSubtitle}
+        headerAction={mobileSheetHeaderAction}
+      >
+        {menu && (
+          <div
+            role="menu"
+            data-context-menu="true"
+            onContextMenu={(e) => e.preventDefault()}
+            className="-mx-4 -my-3.5 pb-2"
+          >
+            {menu.kind === "track" ? renderTrackMenuBody(menu) : renderPlaylistMenuBody(menu)}
+          </div>
+        )}
+      </MobilePopupSheet>
     );
   }
+
+  if (!menu) return null;
 
   return (
     <div
@@ -819,9 +821,9 @@ export function ContextMenu({
       data-context-menu="true"
       onContextMenu={(e) => e.preventDefault()}
       style={{ left: `${position.left}px`, top: `${position.top}px` }}
-      className="fixed z-50 max-h-[calc(100vh-16px)] w-64 overflow-y-auto rounded-lg border border-white/10 bg-[#212121] py-1.5 text-sm text-zinc-100 shadow-2xl select-none"
+      className="animate-popover-in fixed z-50 max-h-[calc(100vh-16px)] w-64 overflow-y-auto rounded-lg border border-white/10 bg-[#212121] py-1.5 text-sm text-zinc-100 shadow-2xl select-none"
     >
-      {menu.kind === "track" ? renderTrackMenuBody() : renderPlaylistMenuBody()}
+      {menu.kind === "track" ? renderTrackMenuBody(menu) : renderPlaylistMenuBody(menu)}
     </div>
   );
 }

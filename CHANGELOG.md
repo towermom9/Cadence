@@ -3,6 +3,23 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.4.15] - 2026-12-25
+
+- Polished **Web & Mobile Dashboard UX, Motion, and Accessibility** (`web/src/`):
+  - Fixed duplicate `--cadence-accent` drop-line highlight when dragging a queue track below the last manual track in `NowPlayingView.tsx` (kept the Autoplay divider drop zone intact).
+  - Migrated mobile `ContextMenu` to native `<MobilePopupSheet>` (`<dialog>` with `showModal()`) and unified mobile sheet breakpoints for `ContextMenu` and `LibraryView` sort menus at `< 1024px`.
+  - Added active-track highlight and speaker/play thumbnail overlay (`Volume2` / `Play`) across `HomeView`, `ExploreView`, `PlaylistDetailView`, `SearchResultsView`, and `ArtistView`, plus hover Play scrims across all track rows and cards.
+  - Added visible `...` (`MoreVertical`) overflow menu triggers on `HomeView` cards, `PlayerBar` (desktop and mobile `>= 375px`), and `TopBar` search suggestions so users no longer have to discover hidden right-click or long-press actions.
+  - Upgraded desktop `TopBar` with Recent Searches history (click to re-run, per-item remove, Clear all), live search re-query when changing the source selector, and `History` / `Wrapped` links in the desktop User Avatar menu.
+  - Added `PlayerBar` micro-interactions: smoothly rotating Now Playing chevron, tactile `active:scale-95` button feedback, and accent indicators on active Repeat and Shuffle buttons.
+  - Added Undo action snackbars in `ToastStack` (positioned above mobile bottom nav and bottom-left on desktop) for removing tracks from playlists and from the upcoming queue, plus two-step confirmation guards on `Clear history` (`HomeView`, `LibraryView`) and `Delete playlist` (`PlaylistDetailView`, `ContextMenu`).
+  - Added a non-intrusive WebSocket reconnecting status banner in `App.tsx` (delayed 2.5s on initial load so it never flashes on cold page load).
+  - Added GPU-friendly entrance transitions (`.animate-popover-in`, `.animate-toast-in`, `.animate-modal-in`) in `web/src/index.css` (all honoring reduced motion) and removed unused `.ytm-progress` rules.
+- Fixed **Discord Activity `/.proxy` API & Artwork Fetching** (`TopBar.tsx`, `HomeView.tsx`, `ExploreView.tsx`, `ArtistView.tsx`, `WrappedStatsPanel.tsx`):
+  - Wrapped `/api/search/suggest`, `/api/recommendations`, `/api/explore`, `/api/artist`, `/api/artwork`, `/api/stats`, `/api/stats/send-dm`, and `/api/stats/card.png` requests with `resolveApiUrl` and `getActivityHeaders` (including authenticated blob card rendering in `WrappedStatsPanel`) so all dashboard views work inside Discord Activity iframes.
+- Updated `DESIGN.md` to document the unified `< 1024px` `<MobilePopupSheet>` breakpoints, new motion utilities, and snackbar positioning.
+- Bumped version to `0.4.15` across `package.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/splash/index.html`, and `windows/manager-ui.ts`.
+
 ## [0.4.14] - 2026-12-25
 
 - Fixed **Playlist Importer Timeout on Large / Multi-Page URLs** (`server/music.ts`, `tests/music-engine.test.ts`):

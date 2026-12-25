@@ -72,7 +72,25 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-4-14">v0.4.14 <span class="release-badge">Latest</span> <span class="release-date">2026-12-25</span></h2>
+        <h2 id="v0-4-15">v0.4.15 <span class="release-badge">Latest</span> <span class="release-date">2026-12-25</span></h2>
+        <ul>
+          <li>Polished <strong>Web &amp; Mobile Dashboard UX, Motion, and Accessibility</strong> (<code>web/src/</code>):</li>
+          <li>Fixed duplicate <code>--cadence-accent</code> drop-line highlight when dragging a queue track below the last manual track in <code>NowPlayingView.tsx</code> (kept the Autoplay divider drop zone intact).</li>
+          <li>Migrated mobile <code>ContextMenu</code> to native <code>&lt;MobilePopupSheet&gt;</code> (<code>&lt;dialog&gt;</code> with <code>showModal()</code>) and unified mobile sheet breakpoints for <code>ContextMenu</code> and <code>LibraryView</code> sort menus at <code>&lt; 1024px</code>.</li>
+          <li>Added active-track highlight and speaker/play thumbnail overlay (<code>Volume2</code> / <code>Play</code>) across <code>HomeView</code>, <code>ExploreView</code>, <code>PlaylistDetailView</code>, <code>SearchResultsView</code>, and <code>ArtistView</code>, plus hover Play scrims across all track rows and cards.</li>
+          <li>Added visible <code>...</code> (<code>MoreVertical</code>) overflow menu triggers on <code>HomeView</code> cards, <code>PlayerBar</code> (desktop and mobile <code>&gt;= 375px</code>), and <code>TopBar</code> search suggestions so users no longer have to discover hidden right-click or long-press actions.</li>
+          <li>Upgraded desktop <code>TopBar</code> with Recent Searches history (click to re-run, per-item remove, Clear all), live search re-query when changing the source selector, and <code>History</code> / <code>Wrapped</code> links in the desktop User Avatar menu.</li>
+          <li>Added <code>PlayerBar</code> micro-interactions: smoothly rotating Now Playing chevron, tactile <code>active:scale-95</code> button feedback, and accent indicators on active Repeat and Shuffle buttons.</li>
+          <li>Added Undo action snackbars in <code>ToastStack</code> (positioned above mobile bottom nav and bottom-left on desktop) for removing tracks from playlists and from the upcoming queue, plus two-step confirmation guards on <code>Clear history</code> (<code>HomeView</code>, <code>LibraryView</code>) and <code>Delete playlist</code> (<code>PlaylistDetailView</code>, <code>ContextMenu</code>).</li>
+          <li>Added a non-intrusive WebSocket reconnecting status banner in <code>App.tsx</code> (delayed 2.5s on initial load so it never flashes on cold page load).</li>
+          <li>Added GPU-friendly entrance transitions (<code>.animate-popover-in</code>, <code>.animate-toast-in</code>, <code>.animate-modal-in</code>) in <code>web/src/index.css</code> (all honoring reduced motion) and removed unused <code>.ytm-progress</code> rules.</li>
+          <li>Fixed <strong>Discord Activity <code>/.proxy</code> API &amp; Artwork Fetching</strong> (<code>TopBar.tsx</code>, <code>HomeView.tsx</code>, <code>ExploreView.tsx</code>, <code>ArtistView.tsx</code>, <code>WrappedStatsPanel.tsx</code>):</li>
+          <li>Wrapped <code>/api/search/suggest</code>, <code>/api/recommendations</code>, <code>/api/explore</code>, <code>/api/artist</code>, <code>/api/artwork</code>, <code>/api/stats</code>, <code>/api/stats/send-dm</code>, and <code>/api/stats/card.png</code> requests with <code>resolveApiUrl</code> and <code>getActivityHeaders</code> (including authenticated blob card rendering in <code>WrappedStatsPanel</code>) so all dashboard views work inside Discord Activity iframes.</li>
+          <li>Updated <code>DESIGN.md</code> to document the unified <code>&lt; 1024px</code> <code>&lt;MobilePopupSheet&gt;</code> breakpoints, new motion utilities, and snackbar positioning.</li>
+          <li>Bumped version to <code>0.4.15</code> across <code>package.json</code>, <code>desktop/src-tauri/tauri.conf.json</code>, <code>desktop/src-tauri/Cargo.toml</code>, <code>desktop/splash/index.html</code>, and <code>windows/manager-ui.ts</code>.</li>
+        </ul>
+
+        <h2 id="v0-4-14">v0.4.14 <span class="release-date">2026-12-25</span></h2>
         <ul>
           <li>Fixed <strong>Playlist Importer Timeout on Large / Multi-Page URLs</strong> (<code>server/music.ts</code>, <code>tests/music-engine.test.ts</code>):</li>
           <li>Raised <code>requestSignalTimeoutMS</code> on the Lavalink node from <code>lavalink-client</code>'s 10-second default to <code>60000</code> ms (60s) so multi-page Spotify (<code>spotify-tokener</code>), YouTube, SoundCloud, and Bandcamp playlist imports and <code>/play</code> URL loads finish cleanly instead of aborting at 10s with <code>TimeoutError</code>.</li>

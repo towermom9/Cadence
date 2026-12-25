@@ -13,6 +13,7 @@ import {
   Plus,
   Radio,
   Shuffle,
+  Volume2,
 } from "lucide-react";
 import type {
   ArtistProfileDTO,
@@ -21,6 +22,7 @@ import type {
   SearchSource,
   TrackDTO,
 } from "@shared/types";
+import { getActivityHeaders, resolveApiUrl } from "../utils/discordActivity";
 import { formatMs, sourceLabel } from "../utils/format";
 import { useI18n } from "../i18n";
 import { ArtistLinks } from "./ArtistLinks";
@@ -58,6 +60,8 @@ interface Props {
   ) => void;
   onOpenSaveModal: (tracks: TrackDTO[]) => void;
   onTrackContextMenu: (e: MouseEvent, track: TrackDTO, ctx?: TrackMenuContext) => void;
+  currentTrackId?: string | null;
+  isPlaying?: boolean;
 }
 
 export function ArtistView({
@@ -70,6 +74,8 @@ export function ArtistView({
   onOpenArtist,
   onOpenSaveModal,
   onTrackContextMenu,
+  currentTrackId = null,
+  isPlaying = false,
 }: Props) {
   const { t } = useI18n();
   const [loading, setLoading] = useState(true);
@@ -126,8 +132,9 @@ export function ArtistView({
     if (seedTrackUri) params.set("trackUri", seedTrackUri);
     if (seedTrackAuthor) params.set("trackAuthor", seedTrackAuthor);
 
-    fetch(`/api/artist?${params.toString()}`, {
+    fetch(resolveApiUrl(`/api/artist?${params.toString()}`), {
       signal: controller.signal,
+      headers: getActivityHeaders(),
     })
       .then(async (res) => {
         if (!res.ok) {
@@ -211,7 +218,7 @@ export function ArtistView({
   const visibleSongs = showAllSongs || trimmedFilter ? filteredSongs : filteredSongs.slice(0, 15);
 
   return (
-    <div className="space-y-8">
+    <div className="w-full min-w-0 space-y-8">
       {/* YouTube Music style artist banner */}
       <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#121212]">
         {heroTrack && (
@@ -242,7 +249,7 @@ export function ArtistView({
               <div className="hidden h-24 w-24 shrink-0 overflow-hidden rounded-full bg-[#181818] shadow-2xl ring-2 ring-white/20 sm:block">
                 {profile.artworkUrl && !avatarFailed ? (
                   <img
-                    src={`/api/artwork?url=${encodeURIComponent(profile.artworkUrl)}`}
+                    src={resolveApiUrl(`/api/artwork?url=${encodeURIComponent(profile.artworkUrl)}`)}
                     alt={profile.name}
                     onError={() => setAvatarFailed(true)}
                     className="h-full w-full object-cover"
@@ -406,71 +413,96 @@ export function ArtistView({
               refreshing ? "opacity-60" : "opacity-100"
             }`}
           >
-            {visibleSongs.map((track, idx) => (
-              <div
-                key={`artist-top-${track.identifier}-${idx}`}
-                onClick={() => onEnqueue([track], "now")}
-                onContextMenu={(e) => onTrackContextMenu(e, track)}
-                className="group flex cursor-pointer items-center gap-3 px-4 py-2.5 transition hover:bg-white/[0.04]"
-              >
-                <TrackArtwork
-                  track={track}
-                  className="h-10 w-10 shrink-0 rounded"
-                  iconClassName="h-4 w-4"
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-white">{track.title}</p>
-                  <p className="truncate text-xs text-zinc-400">
-                    <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
-                    <span> • {sourceLabel(track.sourceName)}</span>
-                    {track.viewCount && track.viewCount > 0 ? (
-                      <span> • {formatPlayOrViewCount(track.viewCount, track.sourceName)}</span>
-                    ) : null}
-                    {track.publishedText ? <span> • {track.publishedText}</span> : null}
-                  </p>
-                </div>
-                <span className="hidden text-xs tabular-nums text-zinc-400 sm:inline">
-                  {track.isStream ? "LIVE" : formatMs(track.duration)}
-                </span>
+            {visibleSongs.map((track, idx) => {
+              const isActive = Boolean(currentTrackId && track.identifier === currentTrackId);
+              return (
                 <div
-                  onClick={(e) => e.stopPropagation()}
-                  className="flex items-center gap-0.5"
+                  key={`artist-top-${track.identifier}-${idx}`}
+                  onClick={() => onEnqueue([track], "now")}
+                  onContextMenu={(e) => onTrackContextMenu(e, track)}
+                  className={`group flex cursor-pointer items-center gap-3 px-4 py-2.5 transition ${
+                    isActive ? "bg-white/[0.08]" : "hover:bg-white/[0.04]"
+                  }`}
                 >
-                  <button
-                    type="button"
-                    onClick={() => onEnqueue([track], "now")}
-                    title="Play now"
-                    className="rounded-full p-2 text-zinc-300 transition hover:bg-white/10 hover:text-white"
+                  <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded">
+                    <TrackArtwork
+                      track={track}
+                      className="h-full w-full"
+                      iconClassName="h-4 w-4"
+                    />
+                    {isActive ? (
+                      <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/55 text-white">
+                        {isPlaying ? (
+                          <Volume2 className="h-4 w-4" />
+                        ) : (
+                          <Play className="ml-0.5 h-4 w-4 fill-current" />
+                        )}
+                      </span>
+                    ) : (
+                      <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                        <Play className="ml-0.5 h-4 w-4 fill-current" />
+                      </span>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p
+                      style={isActive ? { color: "var(--cadence-accent)" } : undefined}
+                      className="truncate text-sm font-medium text-white"
+                    >
+                      {track.title}
+                    </p>
+                    <p className="truncate text-xs text-zinc-400">
+                      <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
+                      <span> • {sourceLabel(track.sourceName)}</span>
+                      {track.viewCount && track.viewCount > 0 ? (
+                        <span> • {formatPlayOrViewCount(track.viewCount, track.sourceName)}</span>
+                      ) : null}
+                      {track.publishedText ? <span> • {track.publishedText}</span> : null}
+                    </p>
+                  </div>
+                  <span className="hidden text-xs tabular-nums text-zinc-400 sm:inline">
+                    {track.isStream ? "LIVE" : formatMs(track.duration)}
+                  </span>
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="flex items-center gap-0.5"
                   >
-                    <Play className="h-4 w-4 fill-current" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onEnqueue([track], "end")}
-                    title="Add to queue"
-                    className="rounded-full p-2 text-zinc-400 transition hover:bg-white/10 hover:text-white"
-                  >
-                    <Plus className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onOpenSaveModal([track])}
-                    title="Save to playlist"
-                    className="rounded-full p-2 text-zinc-400 transition hover:bg-white/10 hover:text-white"
-                  >
-                    <ListPlus className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => onTrackContextMenu(e, track)}
-                    title="More options"
-                    className="rounded-full p-2 text-zinc-400 transition hover:bg-white/10 hover:text-white"
-                  >
-                    <MoreVertical className="h-4 w-4" />
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => onEnqueue([track], "now")}
+                      title="Play now"
+                      className="rounded-full p-2 text-zinc-300 transition hover:bg-white/10 hover:text-white"
+                    >
+                      <Play className="h-4 w-4 fill-current" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onEnqueue([track], "end")}
+                      title="Add to queue"
+                      className="rounded-full p-2 text-zinc-400 transition hover:bg-white/10 hover:text-white"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenSaveModal([track])}
+                      title="Save to playlist"
+                      className="rounded-full p-2 text-zinc-400 transition hover:bg-white/10 hover:text-white"
+                    >
+                      <ListPlus className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => onTrackContextMenu(e, track)}
+                      title="More options"
+                      className="rounded-full p-2 text-zinc-400 transition hover:bg-white/10 hover:text-white"
+                    >
+                      <MoreVertical className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
@@ -513,7 +545,7 @@ export function ArtistView({
                 <div className="relative h-28 w-28 overflow-hidden rounded-full bg-[#181818] ring-1 ring-white/10 transition group-hover:ring-white/25">
                   {rel.artworkUrl ? (
                     <img
-                      src={`/api/artwork?url=${encodeURIComponent(rel.artworkUrl)}`}
+                      src={resolveApiUrl(`/api/artwork?url=${encodeURIComponent(rel.artworkUrl)}`)}
                       alt={rel.name}
                       loading="lazy"
                       className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
@@ -543,31 +575,51 @@ export function ArtistView({
         <section className="space-y-3">
           <h2 className="text-xl font-bold tracking-tight text-white">More results</h2>
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
-            {profile.relatedTracks.map((track, idx) => (
-              <div
-                key={`artist-rel-${track.identifier}-${idx}`}
-                onClick={() => onEnqueue([track], "now")}
-                onContextMenu={(e) => onTrackContextMenu(e, track)}
-                className="group cursor-pointer space-y-2"
-              >
-                <div className="relative aspect-square overflow-hidden rounded-lg bg-[#181818]">
-                  <TrackArtwork
-                    track={track}
-                    className="h-full w-full transition duration-300 group-hover:scale-105 group-hover:brightness-75"
-                    iconClassName="h-10 w-10"
-                  />
-                  <span className="absolute bottom-2 right-2 flex h-9 w-9 items-center justify-center rounded-full bg-black/80 text-white opacity-0 shadow-lg transition group-hover:opacity-100">
-                    <Play className="ml-0.5 h-4 w-4 fill-current" />
-                  </span>
+            {profile.relatedTracks.map((track, idx) => {
+              const isActive = Boolean(currentTrackId && track.identifier === currentTrackId);
+              return (
+                <div
+                  key={`artist-rel-${track.identifier}-${idx}`}
+                  onClick={() => onEnqueue([track], "now")}
+                  onContextMenu={(e) => onTrackContextMenu(e, track)}
+                  className={`group cursor-pointer space-y-2 ${
+                    isActive ? "-m-1.5 rounded-xl bg-white/[0.08] p-1.5" : ""
+                  }`}
+                >
+                  <div className="relative aspect-square overflow-hidden rounded-lg bg-[#181818]">
+                    <TrackArtwork
+                      track={track}
+                      className="h-full w-full transition duration-300 group-hover:scale-105 group-hover:brightness-75"
+                      iconClassName="h-10 w-10"
+                    />
+                    {isActive ? (
+                      <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/55 text-white">
+                        {isPlaying ? (
+                          <Volume2 className="h-6 w-6" />
+                        ) : (
+                          <Play className="ml-0.5 h-6 w-6 fill-current" />
+                        )}
+                      </span>
+                    ) : (
+                      <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                        <Play className="ml-0.5 h-6 w-6 fill-current" />
+                      </span>
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p
+                      style={isActive ? { color: "var(--cadence-accent)" } : undefined}
+                      className="truncate text-sm font-medium text-white"
+                    >
+                      {track.title}
+                    </p>
+                    <p className="truncate text-xs text-zinc-400">
+                      <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-white">{track.title}</p>
-                  <p className="truncate text-xs text-zinc-400">
-                    <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
-                  </p>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}

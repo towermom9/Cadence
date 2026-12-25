@@ -12,6 +12,7 @@ import {
   Users,
 } from "lucide-react";
 import type { ListeningStatsDTO, WrappedPeriod, WrappedScope } from "@shared/types";
+import { getActivityHeaders, resolveApiUrl } from "../utils/discordActivity";
 
 interface Props {
   guildId: string | null;
@@ -45,6 +46,7 @@ export function WrappedStatsPanel({
   const [sendingDm, setSendingDm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cardTick, setCardTick] = useState(() => Date.now());
+  const [cardBlobUrl, setCardBlobUrl] = useState<string | null>(null);
 
   const fetchStats = useCallback(async () => {
     setLoading(true);
@@ -55,7 +57,9 @@ export function WrappedStatsPanel({
       ...(guildId ? { guildId } : {}),
     });
     try {
-      const res = await fetch(`/api/stats?${params.toString()}`);
+      const res = await fetch(resolveApiUrl(`/api/stats?${params.toString()}`), {
+        headers: getActivityHeaders(),
+      });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: string } | null;
         throw new Error(body?.error || "Failed to load listening stats.");
@@ -74,14 +78,49 @@ export function WrappedStatsPanel({
     void fetchStats();
   }, [fetchStats]);
 
-  const cardUrl = `/api/stats/card.png?scope=${encodeURIComponent(scope)}&period=${encodeURIComponent(period)}${guildId ? `&guildId=${encodeURIComponent(guildId)}` : ""}&t=${cardTick}`;
+  const cardUrl = resolveApiUrl(
+    `/api/stats/card.png?scope=${encodeURIComponent(scope)}&period=${encodeURIComponent(period)}${guildId ? `&guildId=${encodeURIComponent(guildId)}` : ""}&t=${cardTick}`
+  );
+
+  useEffect(() => {
+    const headers = getActivityHeaders();
+    if (!headers.Authorization) {
+      setCardBlobUrl(null);
+      return;
+    }
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    const controller = new AbortController();
+
+    fetch(cardUrl, { headers, signal: controller.signal })
+      .then((res) => (res.ok ? res.blob() : null))
+      .then((blob) => {
+        if (!blob || cancelled) return;
+        objectUrl = URL.createObjectURL(blob);
+        setCardBlobUrl(objectUrl);
+      })
+      .catch(() => {
+        // Fall back to direct resolved card URL on transient failure
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [cardUrl]);
+
+  const resolvedCardSrc = cardBlobUrl ?? cardUrl;
 
   const handleSendDm = async () => {
     setSendingDm(true);
     try {
-      const res = await fetch("/api/stats/send-dm", {
+      const res = await fetch(resolveApiUrl("/api/stats/send-dm"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...getActivityHeaders(),
+        },
         body: JSON.stringify({ scope, period, guildId }),
       });
       if (!res.ok) {
@@ -162,7 +201,7 @@ export function WrappedStatsPanel({
           </button>
 
           <a
-            href={cardUrl}
+            href={resolvedCardSrc}
             download={`cadence-wrapped-${scope}-${period}.png`}
             className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3.5 py-1.5 text-xs font-medium text-zinc-100 transition hover:bg-white/15"
           >
@@ -239,7 +278,7 @@ export function WrappedStatsPanel({
           {/* Generated Wrapped PNG Card Preview */}
           <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#0d0d12] p-3">
             <img
-              src={cardUrl}
+              src={resolvedCardSrc}
               alt={`${stats.title} card`}
               className="mx-auto w-full max-w-3xl rounded-xl shadow-2xl ring-1 ring-white/10"
             />

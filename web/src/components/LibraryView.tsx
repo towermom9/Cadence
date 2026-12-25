@@ -121,9 +121,13 @@ export function LibraryView({
   });
   const [createSheetOpen, setCreateSheetOpen] = useState(false);
   const [createSheetTab, setCreateSheetTab] = useState<"create" | "import">("create");
-  const [isMobile, setIsMobile] = useState(() =>
+  const [isPhone, setIsPhone] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth < 640 : false
   );
+  const [isCompactViewport, setIsCompactViewport] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth < 1024 : false
+  );
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [visibleHistoryLimit, setVisibleHistoryLimit] = useState(40);
@@ -137,8 +141,23 @@ export function LibraryView({
   useEffect(() => {
     if (tab !== "history") {
       setVisibleHistoryLimit(40);
+      setConfirmClearHistory(false);
     }
   }, [tab]);
+
+  useEffect(() => {
+    if (history.length === 0) {
+      setConfirmClearHistory(false);
+    }
+  }, [history.length]);
+
+  useEffect(() => {
+    if (!confirmClearHistory) return;
+    const timer = setTimeout(() => {
+      setConfirmClearHistory(false);
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [confirmClearHistory]);
 
   const historyDisplayItems = useMemo<HistoryDisplayItem[]>(() => {
     const items: HistoryDisplayItem[] = [];
@@ -180,15 +199,22 @@ export function LibraryView({
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia("(max-width: 639px)");
-    const update = () => setIsMobile(mq.matches);
-    update();
-    mq.addEventListener?.("change", update);
-    return () => mq.removeEventListener?.("change", update);
+    const phoneMq = window.matchMedia("(max-width: 639px)");
+    const compactMq = window.matchMedia("(max-width: 1023px)");
+    const updatePhone = () => setIsPhone(phoneMq.matches);
+    const updateCompact = () => setIsCompactViewport(compactMq.matches);
+    updatePhone();
+    updateCompact();
+    phoneMq.addEventListener?.("change", updatePhone);
+    compactMq.addEventListener?.("change", updateCompact);
+    return () => {
+      phoneMq.removeEventListener?.("change", updatePhone);
+      compactMq.removeEventListener?.("change", updateCompact);
+    };
   }, []);
 
   useEffect(() => {
-    if (!sortOpen || isMobile) return;
+    if (!sortOpen || isCompactViewport) return;
     const onDocClick = (e: globalThis.MouseEvent) => {
       if (sortRef.current && !sortRef.current.contains(e.target as Node)) {
         setSortOpen(false);
@@ -203,7 +229,7 @@ export function LibraryView({
       document.removeEventListener("mousedown", onDocClick);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [sortOpen, isMobile]);
+  }, [sortOpen, isCompactViewport]);
 
   const toggleViewMode = () => {
     setViewMode((prev) => {
@@ -336,8 +362,8 @@ export function LibraryView({
                 <ChevronDown className="h-4 w-4 text-zinc-400" />
               </button>
 
-              {sortOpen && !isMobile && (
-                <div className="absolute left-0 top-10 z-30 w-52 overflow-hidden rounded-xl border border-white/12 bg-[#212121] py-1.5 shadow-2xl sm:left-auto sm:right-0">
+              {sortOpen && !isCompactViewport && (
+                <div className="animate-popover-in absolute left-0 top-10 z-30 w-52 overflow-hidden rounded-xl border border-white/12 bg-[#212121] py-1.5 shadow-2xl sm:left-auto sm:right-0">
                   <div className="border-b border-white/10 px-4 py-2 text-xs font-semibold text-zinc-400">
                     Sort by
                   </div>
@@ -438,11 +464,23 @@ export function LibraryView({
         {tab === "history" && history.length > 0 && (
           <button
             type="button"
-            onClick={onClearHistory}
-            className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-4 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-200"
+            onClick={() => {
+              if (!confirmClearHistory) {
+                setConfirmClearHistory(true);
+                return;
+              }
+              setConfirmClearHistory(false);
+              onClearHistory();
+            }}
+            onBlur={() => setConfirmClearHistory(false)}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-xs font-medium transition ${
+              confirmClearHistory
+                ? "border-rose-500/60 bg-rose-500/20 text-rose-100 hover:bg-rose-500/30"
+                : "border-white/15 bg-white/[0.04] text-zinc-200 hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-200"
+            }`}
           >
             <Trash2 className="h-3.5 w-3.5" />
-            {t("home.clearHistory")}
+            {confirmClearHistory ? "Confirm clear?" : t("home.clearHistory")}
           </button>
         )}
       </div>
@@ -1122,7 +1160,7 @@ export function LibraryView({
       )}
 
       <MobilePopupSheet
-        open={createSheetOpen && isMobile}
+        open={createSheetOpen && isPhone}
         onClose={() => setCreateSheetOpen(false)}
         title={tab === "community" ? "New community playlist" : "New playlist"}
       >
@@ -1245,7 +1283,7 @@ export function LibraryView({
       </MobilePopupSheet>
 
       <MobilePopupSheet
-        open={sortOpen && isMobile}
+        open={sortOpen && isCompactViewport}
         onClose={() => setSortOpen(false)}
         title="Sort by"
       >

@@ -10,10 +10,10 @@ import {
   type TouchEvent as ReactTouchEvent,
 } from "react";
 import {
-  ChevronDown,
   ChevronUp,
   ListPlus,
   Moon,
+  MoreVertical,
   Pause,
   PhoneOff,
   Play,
@@ -180,6 +180,7 @@ export const PlayerBar = memo(function PlayerBar({
   const [sleepAction, setSleepAction] = useState<SleepTimerAction>("pause");
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [swipeOffsetX, setSwipeOffsetX] = useState(0);
+  const [shuffleActive, setShuffleActive] = useState(false);
 
   const barRef = useRef<HTMLDivElement>(null);
   const fillRef = useRef<HTMLDivElement>(null);
@@ -190,6 +191,13 @@ export const PlayerBar = memo(function PlayerBar({
   const sleepRef = useRef<HTMLDivElement>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const justSwipedRef = useRef(false);
+  const shuffleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (shuffleTimerRef.current) clearTimeout(shuffleTimerRef.current);
+    };
+  }, []);
 
   const track = playerState?.current ?? null;
   const duration = track?.duration || 0;
@@ -382,6 +390,17 @@ export const PlayerBar = memo(function PlayerBar({
     onRepeat(next);
   };
 
+  const handleShuffleClick = () => {
+    onShuffle();
+    setShuffleActive(true);
+    if (shuffleTimerRef.current) clearTimeout(shuffleTimerRef.current);
+    shuffleTimerRef.current = setTimeout(() => {
+      setShuffleActive(false);
+    }, 1200);
+  };
+
+  const repeatActive = Boolean(playerState?.repeatMode && playerState.repeatMode !== "off");
+
   return (
     <footer
       className={`relative z-40 bg-[#212121] ${!track && !isConnected ? "hidden lg:block" : ""}`}
@@ -541,7 +560,7 @@ export const PlayerBar = memo(function PlayerBar({
               disabled={track.isStream}
               onClick={() => onToggleLike(track)}
               title={isCurrentLiked ? "Remove from Liked Music" : "Save to Liked Music"}
-              className={`rounded-full p-2 transition hover:bg-white/10 disabled:opacity-35 ${
+              className={`rounded-full p-2 transition hover:bg-white/10 active:scale-95 disabled:opacity-35 ${
                 isCurrentLiked ? "text-white" : "text-zinc-400"
               }`}
             >
@@ -554,7 +573,7 @@ export const PlayerBar = memo(function PlayerBar({
             disabled={!hasPlayer}
             onClick={onTogglePause}
             title={playerState?.paused ? "Play" : "Pause"}
-            className="flex h-9 w-9 items-center justify-center rounded-full text-white transition hover:bg-white/10 disabled:opacity-40"
+            className="flex h-9 w-9 items-center justify-center rounded-full text-white transition hover:bg-white/10 active:scale-95 disabled:opacity-40"
           >
             {playerState?.paused || !hasPlayer ? (
               <Play className="ml-0.5 h-5 w-5 fill-current" />
@@ -568,10 +587,25 @@ export const PlayerBar = memo(function PlayerBar({
             disabled={!hasPlayer}
             onClick={onSkip}
             title="Next"
-            className="rounded-full p-2 text-zinc-200 transition hover:bg-white/10 disabled:opacity-40"
+            className="rounded-full p-2 text-zinc-200 transition hover:bg-white/10 active:scale-95 disabled:opacity-40"
           >
             <SkipForward className="h-4 w-4 fill-current" />
           </button>
+
+          {track && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onTrackContextMenu(e, track, { isCurrent: true });
+              }}
+              title="More options"
+              aria-label="More options"
+              className="hidden rounded-full p-1.5 text-zinc-400 transition hover:bg-white/10 hover:text-white active:scale-95 min-[375px]:inline-flex"
+            >
+              <MoreVertical className="h-4 w-4" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -584,7 +618,7 @@ export const PlayerBar = memo(function PlayerBar({
             disabled={!hasPlayer}
             onClick={onPrevious}
             title="Previous"
-            className="rounded-full p-2 text-zinc-200 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
+            className="rounded-full p-2 text-zinc-200 transition hover:bg-white/10 hover:text-white active:scale-95 disabled:opacity-40"
           >
             <SkipBack className="h-5 w-5 fill-current" />
           </button>
@@ -594,7 +628,7 @@ export const PlayerBar = memo(function PlayerBar({
             disabled={!hasPlayer}
             onClick={onTogglePause}
             title={playerState?.paused ? "Play" : "Pause"}
-            className="flex h-10 w-10 items-center justify-center rounded-full text-white transition hover:bg-white/10 disabled:opacity-40"
+            className="flex h-10 w-10 items-center justify-center rounded-full text-white transition hover:bg-white/10 active:scale-95 disabled:opacity-40"
           >
             {playerState?.paused || !hasPlayer ? (
               <Play className="ml-0.5 h-6 w-6 fill-current" />
@@ -614,7 +648,7 @@ export const PlayerBar = memo(function PlayerBar({
                   ? `Next (${playerState.voteSkip.voters.length}/${playerState.voteSkip.required} vote-skip)`
                   : "Next"
             }
-            className="inline-flex items-center gap-1 rounded-full p-2 text-zinc-200 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-full p-2 text-zinc-200 transition hover:bg-white/10 hover:text-white active:scale-95 disabled:opacity-40"
           >
             <SkipForward className="h-5 w-5 fill-current" />
             {playerState?.voteSkip?.active && (
@@ -714,7 +748,7 @@ export const PlayerBar = memo(function PlayerBar({
                 onClick={() => onToggleLike(track)}
                 title={isCurrentLiked ? "Remove from Liked Music" : "Save to Liked Music"}
                 aria-label={isCurrentLiked ? "Remove from Liked Music" : "Save to Liked Music"}
-                className={`rounded-full p-2 transition hover:bg-white/10 disabled:opacity-35 ${
+                className={`rounded-full p-2 transition hover:bg-white/10 active:scale-95 disabled:opacity-35 ${
                   isCurrentLiked ? "text-white" : "text-zinc-400 hover:text-white"
                 }`}
               >
@@ -724,9 +758,21 @@ export const PlayerBar = memo(function PlayerBar({
                 type="button"
                 onClick={() => onOpenSaveModal([track])}
                 title="Save to playlist"
-                className="rounded-full p-2 text-zinc-400 transition hover:bg-white/10 hover:text-white"
+                className="rounded-full p-2 text-zinc-400 transition hover:bg-white/10 hover:text-white active:scale-95"
               >
                 <ListPlus className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onTrackContextMenu(e, track, { isCurrent: true });
+                }}
+                title="More options"
+                aria-label="More options"
+                className="rounded-full p-2 text-zinc-400 transition hover:bg-white/10 hover:text-white active:scale-95"
+              >
+                <MoreVertical className="h-4 w-4" />
               </button>
             </div>
           )}
@@ -740,7 +786,7 @@ export const PlayerBar = memo(function PlayerBar({
               disabled={!isConnected || !privileged}
               onClick={volume.toggleMute}
               title="Mute / Unmute"
-              className="rounded-full p-2 text-zinc-300 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
+              className="rounded-full p-2 text-zinc-300 transition hover:bg-white/10 hover:text-white active:scale-95 disabled:opacity-40"
             >
               {volume.localVolume === 0 ? (
                 <VolumeX className="h-4 w-4" />
@@ -793,7 +839,7 @@ export const PlayerBar = memo(function PlayerBar({
               }}
               title={sleepTimer ? `${t("player.sleepTimer")}: ${sleepCountdownText || "Active"}` : t("player.sleepTimer")}
               style={sleepTimer ? { color: "var(--cadence-accent)" } : undefined}
-              className={`inline-flex items-center gap-1 rounded-full p-2 transition hover:bg-white/10 disabled:opacity-40 ${
+              className={`inline-flex items-center gap-1 rounded-full p-2 transition hover:bg-white/10 active:scale-95 disabled:opacity-40 ${
                 sleepTimer ? "" : "text-zinc-400 hover:text-white"
               }`}
             >
@@ -806,7 +852,7 @@ export const PlayerBar = memo(function PlayerBar({
             </button>
 
             {sleepOpen && (
-              <div className="absolute bottom-11 right-0 z-50 w-56 rounded-xl border border-white/12 bg-[#212121] p-2 shadow-2xl">
+              <div className="animate-popover-in absolute bottom-11 right-0 z-50 w-56 rounded-xl border border-white/12 bg-[#212121] p-2 shadow-2xl">
                 <div className="flex items-center justify-between px-2 py-1">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
                     {t("player.sleepTimer")}
@@ -889,10 +935,13 @@ export const PlayerBar = memo(function PlayerBar({
             <button
               type="button"
               disabled={!isConnected || !privileged}
-              onClick={() => setEffectsOpen((v) => !v)}
+              onClick={() => {
+                setSleepOpen(false);
+                setEffectsOpen((v) => !v);
+              }}
               title={t("player.audioEffects")}
               style={activeFilter !== "none" ? { color: "var(--cadence-accent)" } : undefined}
-              className={`rounded-full p-2 transition hover:bg-white/10 disabled:opacity-40 ${
+              className={`rounded-full p-2 transition hover:bg-white/10 active:scale-95 disabled:opacity-40 ${
                 activeFilter !== "none" ? "" : "text-zinc-400 hover:text-white"
               }`}
             >
@@ -900,7 +949,7 @@ export const PlayerBar = memo(function PlayerBar({
             </button>
 
             {effectsOpen && (
-              <div className="absolute bottom-11 right-0 z-50 w-52 rounded-xl border border-white/12 bg-[#212121] p-1.5 shadow-2xl">
+              <div className="animate-popover-in absolute bottom-11 right-0 z-50 w-52 rounded-xl border border-white/12 bg-[#212121] p-1.5 shadow-2xl">
                 <div className="flex items-center justify-between px-2.5 py-1">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
                     {t("player.audioEffects")}
@@ -950,9 +999,11 @@ export const PlayerBar = memo(function PlayerBar({
             type="button"
             disabled={!hasPlayer}
             onClick={cycleRepeat}
+            aria-pressed={repeatActive}
             title={`Repeat: ${playerState?.repeatMode ?? "off"}`}
-            className={`hidden rounded-full p-2 transition hover:bg-white/10 disabled:opacity-40 sm:inline-flex ${
-              playerState?.repeatMode !== "off" ? "text-white" : "text-zinc-400"
+            style={repeatActive ? { color: "var(--cadence-accent)" } : undefined}
+            className={`relative hidden rounded-full p-2 transition hover:bg-white/10 active:scale-95 disabled:opacity-40 sm:inline-flex ${
+              repeatActive ? "bg-white/[0.06]" : "text-zinc-400 hover:text-white"
             }`}
           >
             {playerState?.repeatMode === "track" ? (
@@ -960,16 +1011,33 @@ export const PlayerBar = memo(function PlayerBar({
             ) : (
               <Repeat className="h-4 w-4" />
             )}
+            {repeatActive && (
+              <span
+                aria-hidden="true"
+                style={{ backgroundColor: "var(--cadence-accent)" }}
+                className="pointer-events-none absolute bottom-0.5 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full"
+              />
+            )}
           </button>
 
           <button
             type="button"
             disabled={!hasPlayer}
-            onClick={onShuffle}
+            onClick={handleShuffleClick}
             title="Shuffle queue"
-            className="hidden items-center justify-center rounded-full p-2 text-zinc-400 transition hover:bg-white/10 hover:text-white disabled:opacity-40 sm:inline-flex"
+            style={shuffleActive ? { color: "var(--cadence-accent)" } : undefined}
+            className={`relative hidden items-center justify-center rounded-full p-2 transition hover:bg-white/10 active:scale-95 disabled:opacity-40 sm:inline-flex ${
+              shuffleActive ? "bg-white/[0.06]" : "text-zinc-400 hover:text-white"
+            }`}
           >
             <Shuffle className="h-4 w-4" />
+            {shuffleActive && (
+              <span
+                aria-hidden="true"
+                style={{ backgroundColor: "var(--cadence-accent)" }}
+                className="pointer-events-none absolute bottom-0.5 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full"
+              />
+            )}
           </button>
 
           <button
@@ -981,7 +1049,7 @@ export const PlayerBar = memo(function PlayerBar({
                 ? `Disconnect from #${playerState.voiceChannelName}`
                 : "Disconnect"
             }
-            className="rounded-full p-2 text-zinc-400 transition hover:bg-rose-500/20 hover:text-rose-300 disabled:opacity-35"
+            className="rounded-full p-2 text-zinc-400 transition hover:bg-rose-500/20 hover:text-rose-300 active:scale-95 disabled:opacity-35"
           >
             <PhoneOff className="h-4 w-4" />
           </button>
@@ -990,13 +1058,14 @@ export const PlayerBar = memo(function PlayerBar({
             type="button"
             onClick={onToggleDrawer}
             title={drawerOpen ? "Close Now Playing" : "Open Up Next, Lyrics & Related"}
-            className="inline-flex items-center gap-1 rounded-full p-2 text-zinc-200 transition hover:bg-white/10 hover:text-white"
+            aria-expanded={drawerOpen}
+            className="inline-flex items-center gap-1 rounded-full p-2 text-zinc-200 transition hover:bg-white/10 hover:text-white active:scale-95"
           >
-            {drawerOpen ? (
-              <ChevronDown className="h-5 w-5" />
-            ) : (
-              <ChevronUp className="h-5 w-5" />
-            )}
+            <ChevronUp
+              className={`h-5 w-5 transition-transform duration-200 ${
+                drawerOpen ? "rotate-180" : ""
+              }`}
+            />
           </button>
         </div>
       </div>

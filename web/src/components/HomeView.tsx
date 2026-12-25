@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { Disc3, GripVertical, MoreVertical, Pin, Play, Plus, RefreshCw, Sparkles, Trash2, Users } from "lucide-react";
+import { Disc3, GripVertical, MoreVertical, Pin, Play, Plus, RefreshCw, Sparkles, Trash2, Users, Volume2 } from "lucide-react";
 import type {
   DailyRecommendationsDTO,
   EnqueueMode,
@@ -11,6 +11,7 @@ import type {
   UserProfileDTO,
 } from "@shared/types";
 import { useI18n } from "../i18n";
+import { getActivityHeaders, resolveApiUrl } from "../utils/discordActivity";
 import { formatMs, sourceLabel } from "../utils/format";
 import { ArtistLinks } from "./ArtistLinks";
 import type { TrackMenuContext } from "./ContextMenu";
@@ -38,6 +39,8 @@ interface Props {
   onOpenArtist: (artistName: string, seedTrack?: TrackDTO | null) => void;
   onTrackContextMenu: (e: MouseEvent, track: TrackDTO, ctx?: TrackMenuContext) => void;
   onPlaylistContextMenu: (e: MouseEvent, playlist: PlaylistDTO) => void;
+  currentTrackId?: string | null;
+  isPlaying?: boolean;
 }
 
 const MOOD_CHIPS = [
@@ -107,20 +110,53 @@ export function HomeView({
   onOpenArtist,
   onTrackContextMenu,
   onPlaylistContextMenu,
+  currentTrackId = null,
+  isPlaying = false,
 }: Props) {
   const { t } = useI18n();
   const [recs, setRecs] = useState<DailyRecommendationsDTO | null>(null);
   const [recsLoading, setRecsLoading] = useState(false);
   const [dragPinnedId, setDragPinnedId] = useState<string | null>(null);
   const [dragOverPinnedId, setDragOverPinnedId] = useState<string | null>(null);
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const justDraggedRef = useRef(false);
   const dragTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearHistoryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {
       if (dragTimerRef.current) clearTimeout(dragTimerRef.current);
+      if (clearHistoryTimerRef.current) clearTimeout(clearHistoryTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (history.length === 0 && confirmClearHistory) {
+      setConfirmClearHistory(false);
+      if (clearHistoryTimerRef.current) {
+        clearTimeout(clearHistoryTimerRef.current);
+        clearHistoryTimerRef.current = null;
+      }
+    }
+  }, [confirmClearHistory, history.length]);
+
+  const handleClearHistoryClick = () => {
+    if (!confirmClearHistory) {
+      setConfirmClearHistory(true);
+      if (clearHistoryTimerRef.current) clearTimeout(clearHistoryTimerRef.current);
+      clearHistoryTimerRef.current = setTimeout(() => {
+        setConfirmClearHistory(false);
+        clearHistoryTimerRef.current = null;
+      }, 4000);
+      return;
+    }
+    if (clearHistoryTimerRef.current) {
+      clearTimeout(clearHistoryTimerRef.current);
+      clearHistoryTimerRef.current = null;
+    }
+    setConfirmClearHistory(false);
+    onClearHistory();
+  };
 
   const handlePinnedDrop = useCallback(
     (targetTrackId: string) => {
@@ -155,9 +191,10 @@ export function HomeView({
   const fetchRecommendations = useCallback(async (forceRefresh = false) => {
     setRecsLoading(true);
     try {
-      const res = await fetch(
+      const url = resolveApiUrl(
         forceRefresh ? "/api/recommendations?refresh=1" : "/api/recommendations"
       );
+      const res = await fetch(url, { headers: getActivityHeaders() });
       if (res.ok) {
         const data = (await res.json()) as DailyRecommendationsDTO;
         setRecs(data);
@@ -324,11 +361,15 @@ export function HomeView({
               </button>
               <button
                 type="button"
-                onClick={onClearHistory}
-                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3.5 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-white/25 hover:bg-white/10 hover:text-white"
+                onClick={handleClearHistoryClick}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition ${
+                  confirmClearHistory
+                    ? "border-rose-500/60 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30"
+                    : "border-white/15 bg-white/[0.04] text-zinc-300 hover:border-white/25 hover:bg-white/10 hover:text-white"
+                }`}
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                {t("home.clearHistory")}
+                {confirmClearHistory ? "Confirm clear?" : t("home.clearHistory")}
               </button>
             </div>
           )}
@@ -353,9 +394,12 @@ export function HomeView({
                         }
                       }}
                       onContextMenu={(e) => onPlaylistContextMenu(e, playlist)}
-                      className="relative aspect-square cursor-pointer overflow-hidden rounded-lg bg-[#181818] transition active:scale-[0.98]"
+                      className="group relative aspect-square cursor-pointer overflow-hidden rounded-lg bg-[#181818] transition active:scale-[0.98]"
                     >
                       <PlaylistArtwork playlist={playlist} className="h-full w-full" />
+                      <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                        <Play className="ml-0.5 h-5 w-5 fill-current" />
+                      </span>
                       {isPinnedPlaylist && (
                         <span
                           aria-label="Pinned"
@@ -364,6 +408,18 @@ export function HomeView({
                           <Pin className="h-2.5 w-2.5 fill-current" />
                         </span>
                       )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onPlaylistContextMenu(e, playlist);
+                        }}
+                        aria-label="More options"
+                        title="More options"
+                        className="absolute right-1.5 top-1.5 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white/90 backdrop-blur-sm transition hover:bg-black/85 active:scale-95"
+                      >
+                        <MoreVertical className="h-3.5 w-3.5" />
+                      </button>
                       <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent px-2 pb-1.5 pt-7">
                         <p className="line-clamp-2 text-[11px] font-semibold leading-tight text-white">
                           {playlist.name}
@@ -375,18 +431,34 @@ export function HomeView({
 
                 const { track, isPinned } = item;
                 const inHistory = history.some((h) => h.track.identifier === track.identifier);
+                const isActive = Boolean(currentTrackId && track.identifier === currentTrackId);
                 return (
                   <div
                     key={`sd-${item.key}`}
                     onClick={() => onEnqueue([track], "now")}
                     onContextMenu={(e) => onTrackContextMenu(e, track, { inHistory })}
-                    className="relative aspect-square cursor-pointer overflow-hidden rounded-lg bg-[#181818] transition active:scale-[0.98]"
+                    className={`group relative aspect-square cursor-pointer overflow-hidden rounded-lg bg-[#181818] transition active:scale-[0.98] ${
+                      isActive ? "ring-1 ring-white/40" : ""
+                    }`}
                   >
                     <TrackArtwork
                       track={track}
                       className="h-full w-full"
                       iconClassName="h-8 w-8"
                     />
+                    {isActive ? (
+                      <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/55 text-white">
+                        {isPlaying ? (
+                          <Volume2 className="h-5 w-5" />
+                        ) : (
+                          <Play className="ml-0.5 h-5 w-5 fill-current" />
+                        )}
+                      </span>
+                    ) : (
+                      <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                        <Play className="ml-0.5 h-5 w-5 fill-current" />
+                      </span>
+                    )}
                     {isPinned && (
                       <span
                         aria-label="Pinned"
@@ -395,8 +467,23 @@ export function HomeView({
                         <Pin className="h-2.5 w-2.5 fill-current" />
                       </span>
                     )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onTrackContextMenu(e, track, { inHistory });
+                      }}
+                      aria-label="More options"
+                      title="More options"
+                      className="absolute right-1.5 top-1.5 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white/90 backdrop-blur-sm transition hover:bg-black/85 active:scale-95"
+                    >
+                      <MoreVertical className="h-3.5 w-3.5" />
+                    </button>
                     <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent px-2 pb-1.5 pt-7">
-                      <p className="line-clamp-2 text-[11px] font-semibold leading-tight text-white">
+                      <p
+                        style={isActive ? { color: "var(--cadence-accent)" } : undefined}
+                        className="line-clamp-2 text-[11px] font-semibold leading-tight text-white"
+                      >
                         {track.title}
                       </p>
                     </div>
@@ -429,6 +516,7 @@ export function HomeView({
                         playlist={playlist}
                         className="h-full w-full transition duration-300 group-hover:scale-105 group-hover:brightness-75"
                       />
+                      <span className="pointer-events-none absolute inset-0 bg-black/30 opacity-0 transition-opacity duration-150 group-hover:opacity-100" />
                       {!playlist.isLiked && (
                         <button
                           type="button"
@@ -450,10 +538,10 @@ export function HomeView({
                               ? "Unpin playlist from Listen again"
                               : "Pin playlist to Listen again"
                           }
-                          className={`absolute left-2.5 top-2.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/75 text-white shadow transition ${
+                          className={`absolute left-2.5 top-2.5 z-10 flex h-7 w-7 items-center justify-center rounded-full bg-black/75 text-white shadow transition ${
                             isPinnedPlaylist
                               ? "opacity-100"
-                              : "opacity-100 sm:opacity-0 hover:bg-black sm:group-hover:opacity-100"
+                              : "opacity-100 sm:opacity-0 hover:bg-black sm:group-hover:opacity-100 focus-visible:opacity-100"
                           }`}
                         >
                           <Pin className={`h-3.5 w-3.5 ${isPinnedPlaylist ? "fill-current" : ""}`} />
@@ -463,20 +551,34 @@ export function HomeView({
                         <Disc3 className="h-3 w-3" />
                         {t("home.playlistLabel")}
                       </span>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (tracks.length > 0) {
-                            onEnqueue(tracks, "end", playlist.name);
-                          }
-                        }}
-                        title="Add playlist to queue"
-                        className="absolute right-2.5 top-2.5 rounded-full bg-black/75 p-1.5 text-white opacity-0 transition hover:bg-black group-hover:opacity-100"
-                      >
-                        <Plus className="h-4 w-4" />
-                      </button>
-                      <span className="absolute bottom-2.5 right-2.5 flex h-10 w-10 items-center justify-center rounded-full bg-black/80 text-white opacity-0 shadow-lg transition group-hover:opacity-100">
+                      <div className="absolute right-2 top-2 z-10 flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (tracks.length > 0) {
+                              onEnqueue(tracks, "end", playlist.name);
+                            }
+                          }}
+                          title="Add playlist to queue"
+                          className="rounded-full bg-black/75 p-1.5 text-white opacity-0 transition hover:bg-black group-hover:opacity-100 focus-visible:opacity-100"
+                        >
+                          <Plus className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onPlaylistContextMenu(e, playlist);
+                          }}
+                          aria-label="More options"
+                          title="More options"
+                          className="flex h-7 w-7 items-center justify-center rounded-full bg-black/70 text-white/95 opacity-85 transition hover:bg-black [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100"
+                        >
+                          <MoreVertical className="h-4 w-4" />
+                        </button>
+                      </div>
+                      <span className="pointer-events-none absolute bottom-2.5 right-2.5 flex h-10 w-10 items-center justify-center rounded-full bg-black/80 text-white opacity-0 shadow-lg transition group-hover:opacity-100">
                         <Play className="ml-0.5 h-5 w-5 fill-current" />
                       </span>
                     </div>
@@ -505,6 +607,7 @@ export function HomeView({
 
               const { track, isPinned } = item;
               const inHistory = history.some((h) => h.track.identifier === track.identifier);
+              const isActive = Boolean(currentTrackId && track.identifier === currentTrackId);
               const isDragging = isPinned && dragPinnedId === track.identifier;
               const isDragTarget =
                 isPinned &&
@@ -550,7 +653,9 @@ export function HomeView({
                   onContextMenu={(e) => onTrackContextMenu(e, track, { inHistory })}
                   className={`group w-[148px] shrink-0 snap-start space-y-2.5 transition sm:w-auto ${
                     isPinned ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
-                  } ${isDragging ? "opacity-40" : ""}`}
+                  } ${isDragging ? "opacity-40" : ""} ${
+                    isActive ? "-m-1.5 rounded-xl bg-white/[0.08] p-1.5" : ""
+                  }`}
                 >
                   <div
                     style={
@@ -564,6 +669,18 @@ export function HomeView({
                       iconClassName="h-12 w-12"
                     />
 
+                    {isActive ? (
+                      <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/55 text-white">
+                        {isPlaying ? (
+                          <Volume2 className="h-7 w-7" />
+                        ) : (
+                          <Play className="ml-0.5 h-7 w-7 fill-current" />
+                        )}
+                      </span>
+                    ) : (
+                      <span className="pointer-events-none absolute inset-0 bg-black/30 opacity-0 transition-opacity duration-150 group-hover:opacity-100" />
+                    )}
+
                     <button
                       type="button"
                       onClick={(e) => {
@@ -571,8 +688,8 @@ export function HomeView({
                         onTogglePinTrack(track);
                       }}
                       title={isPinned ? "Unpin from Listen again" : "Pin to Listen again"}
-                      className={`absolute left-2.5 top-2.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/75 text-white shadow transition ${
-                        isPinned ? "opacity-100" : "opacity-0 hover:bg-black group-hover:opacity-100"
+                      className={`absolute left-2.5 top-2.5 z-10 flex h-7 w-7 items-center justify-center rounded-full bg-black/75 text-white shadow transition ${
+                        isPinned ? "opacity-100" : "opacity-0 hover:bg-black group-hover:opacity-100 focus-visible:opacity-100"
                       }`}
                     >
                       <Pin className={`h-3.5 w-3.5 ${isPinned ? "fill-current" : ""}`} />
@@ -587,25 +704,46 @@ export function HomeView({
                       </span>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onEnqueue([track], "end");
-                      }}
-                      title="Add to queue"
-                      className="absolute right-2.5 top-2.5 rounded-full bg-black/75 p-1.5 text-white opacity-0 transition hover:bg-black group-hover:opacity-100"
-                    >
-                      <Plus className="h-4 w-4" />
-                    </button>
+                    <div className="absolute right-2 top-2 z-10 flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onEnqueue([track], "end");
+                        }}
+                        title="Add to queue"
+                        className="rounded-full bg-black/75 p-1.5 text-white opacity-0 transition hover:bg-black group-hover:opacity-100 focus-visible:opacity-100"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onTrackContextMenu(e, track, { inHistory });
+                        }}
+                        aria-label="More options"
+                        title="More options"
+                        className="flex h-7 w-7 items-center justify-center rounded-full bg-black/70 text-white/95 opacity-85 transition hover:bg-black [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100"
+                      >
+                        <MoreVertical className="h-4 w-4" />
+                      </button>
+                    </div>
 
-                    <span className="absolute bottom-2.5 right-2.5 flex h-10 w-10 items-center justify-center rounded-full bg-black/80 text-white opacity-0 shadow-lg transition group-hover:opacity-100">
-                      <Play className="ml-0.5 h-5 w-5 fill-current" />
-                    </span>
+                    {!isActive && (
+                      <span className="pointer-events-none absolute bottom-2.5 right-2.5 flex h-10 w-10 items-center justify-center rounded-full bg-black/80 text-white opacity-0 shadow-lg transition group-hover:opacity-100">
+                        <Play className="ml-0.5 h-5 w-5 fill-current" />
+                      </span>
+                    )}
                   </div>
 
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-white">{track.title}</p>
+                    <p
+                      style={isActive ? { color: "var(--cadence-accent)" } : undefined}
+                      className="truncate text-sm font-medium text-white"
+                    >
+                      {track.title}
+                    </p>
                     <p className="truncate text-xs text-zinc-400">
                       <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
                       <span> • {sourceLabel(track.sourceName)} • {formatMs(track.duration)}</span>
@@ -708,82 +846,145 @@ export function HomeView({
             <>
               {/* Mobile 4-row horizontal snap-paged Quick Picks shelf */}
               <div className="no-scrollbar -mx-4 grid grid-flow-col grid-rows-4 auto-cols-[min(84vw,330px)] gap-x-3 gap-y-1.5 overflow-x-auto px-4 scroll-px-4 pb-1 snap-x snap-mandatory sm:hidden">
-                {(recs?.tracks ?? []).map((track) => (
-                  <div
-                    key={`rec-m-${track.identifier}`}
-                    onClick={() => onEnqueue([track], "now")}
-                    onContextMenu={(e) => onTrackContextMenu(e, track)}
-                    className="flex min-w-0 snap-start cursor-pointer items-center gap-3 rounded-lg py-1 pr-1 transition active:bg-white/[0.06]"
-                  >
-                    <TrackArtwork
-                      track={track}
-                      className="h-12 w-12 shrink-0 rounded-md"
-                      iconClassName="h-5 w-5"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-white">{track.title}</p>
-                      <p className="truncate text-xs text-zinc-400">
-                        <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
-                        <span> · {sourceLabel(track.sourceName)}</span>
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onTrackContextMenu(e, track);
-                      }}
-                      aria-label="More options"
-                      className="shrink-0 rounded-full p-2 text-zinc-400 hover:bg-white/10 hover:text-white"
+                {(recs?.tracks ?? []).map((track) => {
+                  const isActive = Boolean(currentTrackId && track.identifier === currentTrackId);
+                  return (
+                    <div
+                      key={`rec-m-${track.identifier}`}
+                      onClick={() => onEnqueue([track], "now")}
+                      onContextMenu={(e) => onTrackContextMenu(e, track)}
+                      className={`group flex min-w-0 snap-start cursor-pointer items-center gap-3 rounded-lg px-1.5 py-1 transition ${
+                        isActive ? "bg-white/[0.08]" : "active:bg-white/[0.06]"
+                      }`}
                     >
-                      <MoreVertical className="h-4 w-4" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-
-              {/* Desktop Recommendations grid */}
-              <div className="hidden sm:grid sm:grid-cols-3 sm:gap-4 md:grid-cols-4 xl:grid-cols-5">
-                {(recs?.tracks ?? []).slice(0, 10).map((track) => (
-                  <div
-                    key={`rec-${track.identifier}`}
-                    onClick={() => onEnqueue([track], "now")}
-                    onContextMenu={(e) => onTrackContextMenu(e, track)}
-                    className="group cursor-pointer space-y-2.5"
-                  >
-                    <div className="relative aspect-square overflow-hidden rounded-lg bg-[#181818]">
-                      <TrackArtwork
-                        track={track}
-                        className="h-full w-full transition duration-300 group-hover:scale-105 group-hover:brightness-75"
-                        iconClassName="h-12 w-12"
-                      />
-
+                      <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-md">
+                        <TrackArtwork
+                          track={track}
+                          className="h-full w-full"
+                          iconClassName="h-5 w-5"
+                        />
+                        {isActive ? (
+                          <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/55 text-white">
+                            {isPlaying ? (
+                              <Volume2 className="h-4 w-4" />
+                            ) : (
+                              <Play className="ml-0.5 h-4 w-4 fill-current" />
+                            )}
+                          </span>
+                        ) : (
+                          <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                            <Play className="ml-0.5 h-4 w-4 fill-current" />
+                          </span>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p
+                          style={isActive ? { color: "var(--cadence-accent)" } : undefined}
+                          className="truncate text-sm font-medium text-white"
+                        >
+                          {track.title}
+                        </p>
+                        <p className="truncate text-xs text-zinc-400">
+                          <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
+                          <span> · {sourceLabel(track.sourceName)}</span>
+                        </p>
+                      </div>
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          onEnqueue([track], "end");
+                          onTrackContextMenu(e, track);
                         }}
-                        title="Add to queue"
-                        className="absolute right-2.5 top-2.5 rounded-full bg-black/75 p-1.5 text-white opacity-0 transition hover:bg-black group-hover:opacity-100"
+                        aria-label="More options"
+                        className="shrink-0 rounded-full p-2 text-zinc-400 hover:bg-white/10 hover:text-white"
                       >
-                        <Plus className="h-4 w-4" />
+                        <MoreVertical className="h-4 w-4" />
                       </button>
-
-                      <span className="absolute bottom-2.5 right-2.5 flex h-10 w-10 items-center justify-center rounded-full bg-black/80 text-white opacity-0 shadow-lg transition group-hover:opacity-100">
-                        <Play className="ml-0.5 h-5 w-5 fill-current" />
-                      </span>
                     </div>
+                  );
+                })}
+              </div>
 
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-white">{track.title}</p>
-                      <p className="truncate text-xs text-zinc-400">
-                        <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
-                        <span> • {sourceLabel(track.sourceName)} • {formatMs(track.duration)}</span>
-                      </p>
+              {/* Desktop Recommendations grid */}
+              <div className="hidden sm:grid sm:grid-cols-3 sm:gap-4 md:grid-cols-4 xl:grid-cols-5">
+                {(recs?.tracks ?? []).slice(0, 10).map((track) => {
+                  const isActive = Boolean(currentTrackId && track.identifier === currentTrackId);
+                  return (
+                    <div
+                      key={`rec-${track.identifier}`}
+                      onClick={() => onEnqueue([track], "now")}
+                      onContextMenu={(e) => onTrackContextMenu(e, track)}
+                      className={`group cursor-pointer space-y-2.5 ${
+                        isActive ? "-m-1.5 rounded-xl bg-white/[0.08] p-1.5" : ""
+                      }`}
+                    >
+                      <div className="relative aspect-square overflow-hidden rounded-lg bg-[#181818]">
+                        <TrackArtwork
+                          track={track}
+                          className="h-full w-full transition duration-300 group-hover:scale-105 group-hover:brightness-75"
+                          iconClassName="h-12 w-12"
+                        />
+
+                        {isActive ? (
+                          <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/55 text-white">
+                            {isPlaying ? (
+                              <Volume2 className="h-7 w-7" />
+                            ) : (
+                              <Play className="ml-0.5 h-7 w-7 fill-current" />
+                            )}
+                          </span>
+                        ) : (
+                          <span className="pointer-events-none absolute inset-0 bg-black/30 opacity-0 transition-opacity duration-150 group-hover:opacity-100" />
+                        )}
+
+                        <div className="absolute right-2 top-2 z-10 flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onEnqueue([track], "end");
+                            }}
+                            title="Add to queue"
+                            className="rounded-full bg-black/75 p-1.5 text-white opacity-0 transition hover:bg-black group-hover:opacity-100 focus-visible:opacity-100"
+                          >
+                            <Plus className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onTrackContextMenu(e, track);
+                            }}
+                            aria-label="More options"
+                            title="More options"
+                            className="flex h-7 w-7 items-center justify-center rounded-full bg-black/70 text-white/95 opacity-85 transition hover:bg-black [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100"
+                          >
+                            <MoreVertical className="h-4 w-4" />
+                          </button>
+                        </div>
+
+                        {!isActive && (
+                          <span className="pointer-events-none absolute bottom-2.5 right-2.5 flex h-10 w-10 items-center justify-center rounded-full bg-black/80 text-white opacity-0 shadow-lg transition group-hover:opacity-100">
+                            <Play className="ml-0.5 h-5 w-5 fill-current" />
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="min-w-0">
+                        <p
+                          style={isActive ? { color: "var(--cadence-accent)" } : undefined}
+                          className="truncate text-sm font-medium text-white"
+                        >
+                          {track.title}
+                        </p>
+                        <p className="truncate text-xs text-zinc-400">
+                          <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
+                          <span> • {sourceLabel(track.sourceName)} • {formatMs(track.duration)}</span>
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </>
           )}
@@ -816,15 +1017,28 @@ export function HomeView({
                 <div className="relative aspect-square overflow-hidden rounded-lg bg-[#181818] ring-1 ring-white/10">
                   <PlaylistArtwork
                     playlist={pl}
-                    className="h-full w-full transition duration-300 group-hover:brightness-75"
+                    className="h-full w-full transition duration-300 group-hover:scale-105 group-hover:brightness-75"
                   />
+                  <span className="pointer-events-none absolute inset-0 bg-black/30 opacity-0 transition-opacity duration-150 group-hover:opacity-100" />
                   <span
                     title="Community playlist"
-                    className="absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded-full bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-zinc-100 shadow"
+                    className="absolute left-2.5 top-2.5 z-10 inline-flex items-center gap-1 rounded-full bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-zinc-100 shadow"
                   >
                     <Users className="h-3 w-3" />
                     Server
                   </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onPlaylistContextMenu(e, pl);
+                    }}
+                    aria-label="More options"
+                    title="More options"
+                    className="absolute right-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-full bg-black/65 text-white/95 opacity-100 backdrop-blur-sm transition hover:bg-black [@media(hover:hover)]:sm:opacity-0 [@media(hover:hover)]:sm:group-hover:opacity-100 focus-visible:opacity-100"
+                  >
+                    <MoreVertical className="h-4 w-4" />
+                  </button>
                   {pl.tracks.length > 0 && (
                     <button
                       type="button"
@@ -833,7 +1047,7 @@ export function HomeView({
                         onPlayPlaylist(pl.id);
                       }}
                       title="Play playlist"
-                      className="absolute bottom-2.5 right-2.5 flex h-10 w-10 items-center justify-center rounded-full bg-black/80 text-white opacity-0 shadow-lg transition hover:scale-105 group-hover:opacity-100"
+                      className="absolute bottom-2.5 right-2.5 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-black/80 text-white opacity-0 shadow-lg transition hover:scale-105 group-hover:opacity-100 focus-visible:opacity-100"
                     >
                       <Play className="ml-0.5 h-5 w-5 fill-current" />
                     </button>
@@ -865,23 +1079,43 @@ export function HomeView({
                 className="group w-[148px] shrink-0 snap-start cursor-pointer space-y-2.5 sm:w-auto"
               >
                 <div className="relative aspect-square overflow-hidden rounded-lg bg-[#181818] ring-1 ring-white/10">
-                  <PlaylistArtwork playlist={pl} className="h-full w-full transition duration-300 group-hover:brightness-75" />
-                  {pl.sourceUrl && (
-                    <span
-                      title="Synced online playlist"
-                      className="absolute left-2.5 top-2.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/75 text-zinc-200 shadow"
-                    >
-                      <RefreshCw className="h-3 w-3" />
-                    </span>
+                  <PlaylistArtwork
+                    playlist={pl}
+                    className="h-full w-full transition duration-300 group-hover:scale-105 group-hover:brightness-75"
+                  />
+                  <span className="pointer-events-none absolute inset-0 bg-black/30 opacity-0 transition-opacity duration-150 group-hover:opacity-100" />
+                  {(pl.sourceUrl || (pl.isPinned && !pl.isLiked)) && (
+                    <div className="absolute left-2 top-2 z-10 flex items-center gap-1">
+                      {pl.sourceUrl && (
+                        <span
+                          title="Synced online playlist"
+                          className="flex h-6 w-6 items-center justify-center rounded-full bg-black/75 text-zinc-200 shadow"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                        </span>
+                      )}
+                      {pl.isPinned && !pl.isLiked && (
+                        <span
+                          title="Pinned playlist"
+                          className="flex h-6 w-6 items-center justify-center rounded-full bg-black/75 text-white shadow"
+                        >
+                          <Pin className="h-3 w-3 fill-current" />
+                        </span>
+                      )}
+                    </div>
                   )}
-                  {pl.isPinned && !pl.isLiked && (
-                    <span
-                      title="Pinned playlist"
-                      className="absolute right-2.5 top-2.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/75 text-white shadow"
-                    >
-                      <Pin className="h-3 w-3 fill-current" />
-                    </span>
-                  )}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onPlaylistContextMenu(e, pl);
+                    }}
+                    aria-label="More options"
+                    title="More options"
+                    className="absolute right-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-full bg-black/65 text-white/95 opacity-100 backdrop-blur-sm transition hover:bg-black [@media(hover:hover)]:sm:opacity-0 [@media(hover:hover)]:sm:group-hover:opacity-100 focus-visible:opacity-100"
+                  >
+                    <MoreVertical className="h-4 w-4" />
+                  </button>
                   {pl.tracks.length > 0 && (
                     <button
                       type="button"
@@ -890,7 +1124,7 @@ export function HomeView({
                         onPlayPlaylist(pl.id);
                       }}
                       title="Play playlist"
-                      className="absolute bottom-2.5 right-2.5 flex h-10 w-10 items-center justify-center rounded-full bg-black/80 text-white opacity-0 shadow-lg transition hover:scale-105 group-hover:opacity-100"
+                      className="absolute bottom-2.5 right-2.5 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-black/80 text-white opacity-0 shadow-lg transition hover:scale-105 group-hover:opacity-100 focus-visible:opacity-100"
                     >
                       <Play className="ml-0.5 h-5 w-5 fill-current" />
                     </button>

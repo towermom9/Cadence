@@ -17,6 +17,7 @@ import {
   Keyboard,
   Loader2,
   LogOut,
+  MoreVertical,
   PlusCircle,
   Search,
   Settings,
@@ -36,6 +37,7 @@ import type {
 } from "@shared/types";
 import { useI18n } from "../i18n";
 import { useShowKeyboardShortcuts } from "../utils/device";
+import { getActivityHeaders, resolveApiUrl } from "../utils/discordActivity";
 import { formatMs } from "../utils/format";
 import { loadUiPrefs, saveUiPrefs } from "../utils/theme";
 import { ArtistLinks } from "./ArtistLinks";
@@ -270,8 +272,13 @@ export function TopBar({
     const timer = setTimeout(async () => {
       try {
         const res = await fetch(
-          `/api/search/suggest?q=${encodeURIComponent(trimmed)}&source=${encodeURIComponent(source)}`,
-          { signal: controller.signal }
+          resolveApiUrl(
+            `/api/search/suggest?q=${encodeURIComponent(trimmed)}&source=${encodeURIComponent(source)}`
+          ),
+          {
+            signal: controller.signal,
+            headers: getActivityHeaders(),
+          }
         );
         if (!res.ok) {
           setSuggestLoading(false);
@@ -298,7 +305,12 @@ export function TopBar({
   }, [query, source]);
 
   const totalSuggestItems = suggestions.length + suggestTracks.length;
-  const showDropdown = suggestOpen && query.trim().length >= 2 && (totalSuggestItems > 0 || suggestLoading);
+  const isShowingRecent =
+    suggestOpen && query.trim().length < 2 && recentSearches.length > 0;
+  const isShowingSuggestions =
+    suggestOpen && query.trim().length >= 2 && (totalSuggestItems > 0 || suggestLoading);
+  const showDropdown = isShowingRecent || isShowingSuggestions;
+  const totalDropdownItems = isShowingRecent ? recentSearches.length : totalSuggestItems;
 
   const recordRecentSearch = (text: string) => {
     const clean = text.trim();
@@ -319,6 +331,13 @@ export function TopBar({
       saveRecentSearches(next);
       return next;
     });
+    setActiveIndex(-1);
+  };
+
+  const clearRecentSearches = () => {
+    setRecentSearches([]);
+    saveRecentSearches([]);
+    setActiveIndex(-1);
   };
 
   const runSearch = (text: string, closeMobile = false) => {
@@ -337,19 +356,27 @@ export function TopBar({
 
   const executeSearchOrSelected = () => {
     if (showDropdown && activeIndex >= 0) {
-      if (activeIndex < suggestions.length) {
+      if (isShowingRecent) {
+        const text = recentSearches[activeIndex];
+        if (text) {
+          setQuery(text);
+          runSearch(text);
+          return;
+        }
+      } else if (activeIndex < suggestions.length) {
         const text = suggestions[activeIndex];
         setQuery(text);
         runSearch(text);
         return;
-      }
-      const track = suggestTracks[activeIndex - suggestions.length];
-      if (track) {
-        setSuggestOpen(false);
-        setActiveIndex(-1);
-        searchInputRef.current?.blur();
-        onPlayTrack(track);
-        return;
+      } else {
+        const track = suggestTracks[activeIndex - suggestions.length];
+        if (track) {
+          setSuggestOpen(false);
+          setActiveIndex(-1);
+          searchInputRef.current?.blur();
+          onPlayTrack(track);
+          return;
+        }
       }
     }
     runSearch(query);
@@ -367,17 +394,20 @@ export function TopBar({
       return;
     }
 
-    if (!showDropdown || totalSuggestItems === 0) return;
+    if (e.key === "Escape" && showDropdown) {
+      setSuggestOpen(false);
+      setActiveIndex(-1);
+      return;
+    }
+
+    if (!showDropdown || totalDropdownItems === 0) return;
 
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setActiveIndex((prev) => (prev + 1 >= totalSuggestItems ? 0 : prev + 1));
+      setActiveIndex((prev) => (prev + 1 >= totalDropdownItems ? 0 : prev + 1));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setActiveIndex((prev) => (prev <= 0 ? totalSuggestItems - 1 : prev - 1));
-    } else if (e.key === "Escape") {
-      setSuggestOpen(false);
-      setActiveIndex(-1);
+      setActiveIndex((prev) => (prev <= 0 ? totalDropdownItems - 1 : prev - 1));
     }
   };
 
@@ -570,11 +600,21 @@ export function TopBar({
               spellCheck={false}
               value={query}
               onFocus={() => {
-                if (totalSuggestItems > 0) setSuggestOpen(true);
+                if (
+                  totalSuggestItems > 0 ||
+                  (query.trim().length < 2 && recentSearches.length > 0)
+                ) {
+                  setSuggestOpen(true);
+                }
               }}
               onChange={(e) => {
-                setQuery(e.target.value);
-                if (e.target.value.trim().length >= 2) {
+                const nextValue = e.target.value;
+                setQuery(nextValue);
+                setActiveIndex(-1);
+                if (
+                  nextValue.trim().length >= 2 ||
+                  (nextValue.trim().length < 2 && recentSearches.length > 0)
+                ) {
                   setSuggestOpen(true);
                 } else {
                   setSuggestOpen(false);
@@ -591,7 +631,9 @@ export function TopBar({
                   setQuery("");
                   setSuggestions([]);
                   setSuggestTracks([]);
-                  setSuggestOpen(false);
+                  setActiveIndex(-1);
+                  setSuggestOpen(recentSearches.length > 0);
+                  searchInputRef.current?.focus();
                 }}
                 className="rounded-full p-0.5 text-zinc-400 hover:text-white"
                 aria-label="Clear search"
@@ -606,6 +648,9 @@ export function TopBar({
                 const next = e.target.value as SearchSource;
                 setSource(next);
                 saveUiPrefs({ searchSource: next });
+                if (activeView === "search" && query.trim().length > 0) {
+                  onSearch(query.trim(), next);
+                }
               }}
               aria-label="Search source"
               className="max-w-24 cursor-pointer bg-transparent pr-0.5 text-xs font-medium text-zinc-300 outline-none sm:max-w-none sm:pr-1 [&>option]:bg-[#181818]"
@@ -620,80 +665,149 @@ export function TopBar({
 
           {showDropdown && (
             <div className="absolute inset-x-0 top-full z-40 overflow-hidden rounded-b-xl border border-t-0 border-white/20 bg-[#0f0f0f] shadow-2xl">
-              {suggestions.length > 0 && (
+              {isShowingRecent ? (
                 <div className="py-1.5">
-                  {suggestions.map((text, idx) => {
+                  <div className="flex items-center justify-between px-3.5 py-1.5">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                      Recent searches
+                    </span>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={clearRecentSearches}
+                      className="text-xs font-medium text-zinc-400 transition hover:text-white"
+                    >
+                      Clear all
+                    </button>
+                  </div>
+                  {recentSearches.map((item, idx) => {
                     const highlighted = activeIndex === idx;
                     return (
-                      <button
-                        key={`${text}-${idx}`}
-                        type="button"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => {
-                          setQuery(text);
-                          runSearch(text);
-                        }}
-                        className={`flex w-full items-center gap-3.5 px-3.5 py-2 text-left text-sm transition ${
-                          highlighted ? "bg-white/12" : "hover:bg-white/[0.08]"
-                        }`}
-                      >
-                        <Search className="h-4 w-4 shrink-0 text-zinc-400" />
-                        <span className="truncate">{renderHighlightedSuggestion(text)}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {suggestTracks.length > 0 && (
-                <div
-                  className={
-                    suggestions.length > 0 ? "border-t border-white/10 py-1.5" : "py-1.5"
-                  }
-                >
-                  {suggestTracks.map((track, idx) => {
-                    const itemIdx = suggestions.length + idx;
-                    const highlighted = activeIndex === itemIdx;
-                    return (
                       <div
-                        key={`suggest-${track.identifier}-${idx}`}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => {
-                          setSuggestOpen(false);
-                          setActiveIndex(-1);
-                          onPlayTrack(track);
-                        }}
-                        onContextMenu={(e) => {
-                          onTrackContextMenu(e, track);
-                        }}
-                        className={`flex cursor-pointer items-center gap-3 px-3.5 py-2 transition ${
+                        key={`recent-${item}`}
+                        className={`flex items-center gap-1 pr-2 transition ${
                           highlighted ? "bg-white/12" : "hover:bg-white/[0.08]"
                         }`}
                       >
-                        <TrackArtwork
-                          track={track}
-                          className="h-10 w-10 shrink-0 rounded"
-                          iconClassName="h-4 w-4"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-medium text-white">{track.title}</p>
-                          <p className="truncate text-xs text-zinc-400">
-                            <span>Song • </span>
-                            <ArtistLinks
-                              author={track.author}
-                              track={track}
-                              onOpenArtist={(name, seedTrack) => {
-                                setSuggestOpen(false);
-                                onOpenArtist(name, seedTrack ?? track);
-                              }}
-                            />
-                            <span> • {track.isStream ? "LIVE" : formatMs(track.duration)}</span>
-                          </p>
-                        </div>
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            setQuery(item);
+                            runSearch(item);
+                          }}
+                          className="flex min-w-0 flex-1 items-center gap-3.5 px-3.5 py-2 text-left text-sm text-zinc-100"
+                        >
+                          <Clock className="h-4 w-4 shrink-0 text-zinc-400" />
+                          <span className="truncate">{item}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeRecentSearch(item);
+                          }}
+                          aria-label={`Remove ${item} from recent searches`}
+                          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-zinc-400 transition hover:bg-white/10 hover:text-white"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
                       </div>
                     );
                   })}
                 </div>
+              ) : (
+                <>
+                  {suggestions.length > 0 && (
+                    <div className="py-1.5">
+                      {suggestions.map((text, idx) => {
+                        const highlighted = activeIndex === idx;
+                        return (
+                          <button
+                            key={`${text}-${idx}`}
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              setQuery(text);
+                              runSearch(text);
+                            }}
+                            className={`flex w-full items-center gap-3.5 px-3.5 py-2 text-left text-sm transition ${
+                              highlighted ? "bg-white/12" : "hover:bg-white/[0.08]"
+                            }`}
+                          >
+                            <Search className="h-4 w-4 shrink-0 text-zinc-400" />
+                            <span className="truncate">{renderHighlightedSuggestion(text)}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {suggestTracks.length > 0 && (
+                    <div
+                      className={
+                        suggestions.length > 0 ? "border-t border-white/10 py-1.5" : "py-1.5"
+                      }
+                    >
+                      {suggestTracks.map((track, idx) => {
+                        const itemIdx = suggestions.length + idx;
+                        const highlighted = activeIndex === itemIdx;
+                        return (
+                          <div
+                            key={`suggest-${track.identifier}-${idx}`}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              setSuggestOpen(false);
+                              setActiveIndex(-1);
+                              onPlayTrack(track);
+                            }}
+                            onContextMenu={(e) => {
+                              onTrackContextMenu(e, track);
+                            }}
+                            className={`flex cursor-pointer items-center gap-3 px-3.5 py-2 transition ${
+                              highlighted ? "bg-white/12" : "hover:bg-white/[0.08]"
+                            }`}
+                          >
+                            <TrackArtwork
+                              track={track}
+                              className="h-10 w-10 shrink-0 rounded"
+                              iconClassName="h-4 w-4"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-sm font-medium text-white">{track.title}</p>
+                              <p className="truncate text-xs text-zinc-400">
+                                <span>Song • </span>
+                                <ArtistLinks
+                                  author={track.author}
+                                  track={track}
+                                  onOpenArtist={(name, seedTrack) => {
+                                    setSuggestOpen(false);
+                                    onOpenArtist(name, seedTrack ?? track);
+                                  }}
+                                />
+                                <span> • {track.isStream ? "LIVE" : formatMs(track.duration)}</span>
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onTrackContextMenu(e, track);
+                              }}
+                              aria-label={`More options for ${track.title}`}
+                              title="More options"
+                              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-400 transition hover:bg-white/10 hover:text-white"
+                            >
+                              <MoreVertical className="h-4 w-4" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -803,7 +917,7 @@ export function TopBar({
 
         {/* Active Listeners Presence Popover */}
         {openMenu === "listeners" && listeners.length > 0 && !isMobile && (
-          <div className="absolute right-12 top-11 z-30 w-64 rounded-xl border border-white/12 bg-[#212121] p-2 shadow-2xl">
+          <div className="animate-popover-in absolute right-12 top-11 z-30 w-64 rounded-xl border border-white/12 bg-[#212121] p-2 shadow-2xl">
             <div className="flex items-center justify-between border-b border-white/10 px-2.5 py-1.5">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-300">
                 <Users className="h-3.5 w-3.5 text-emerald-400" />
@@ -849,7 +963,7 @@ export function TopBar({
 
         {/* Server / Cast Popover */}
         {openMenu === "cast" && !isMobile && (
-          <div className="absolute right-10 top-11 z-30 w-72 rounded-xl border border-white/12 bg-[#212121] p-2 shadow-2xl">
+          <div className="animate-popover-in absolute right-10 top-11 z-30 w-72 rounded-xl border border-white/12 bg-[#212121] p-2 shadow-2xl">
             <div className="flex items-center justify-between px-2.5 py-1.5">
               <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
                 {t("search.serverPill")}
@@ -943,7 +1057,7 @@ export function TopBar({
 
         {/* User Avatar Popover */}
         {openMenu === "user" && !isMobile && (
-          <div className="absolute right-0 top-11 z-30 w-56 rounded-xl border border-white/12 bg-[#212121] p-1.5 shadow-2xl">
+          <div className="animate-popover-in absolute right-0 top-11 z-30 w-56 rounded-xl border border-white/12 bg-[#212121] p-1.5 shadow-2xl">
             <div className="border-b border-white/10 px-3 py-2">
               <p className="truncate text-sm font-medium text-white">
                 {user.globalName || user.username}
@@ -954,9 +1068,31 @@ export function TopBar({
               type="button"
               onClick={() => {
                 setOpenMenu(null);
-                onOpenSettings();
+                onOpenHistory();
               }}
               className="mt-1 flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-zinc-200 transition hover:bg-white/10"
+            >
+              <History className="h-4 w-4 text-zinc-400" />
+              History
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenu(null);
+                onOpenWrapped();
+              }}
+              className="mt-0.5 flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-zinc-200 transition hover:bg-white/10"
+            >
+              <BarChart3 className="h-4 w-4 text-zinc-400" />
+              Wrapped
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenu(null);
+                onOpenSettings();
+              }}
+              className="mt-0.5 flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-zinc-200 transition hover:bg-white/10"
             >
               <Settings className="h-4 w-4 text-zinc-400" />
               Settings
@@ -975,10 +1111,14 @@ export function TopBar({
                 <span className="ml-auto font-mono text-[10px] text-zinc-500">?</span>
               </button>
             )}
+            <div className="my-1 border-t border-white/10" />
             <button
               type="button"
-              onClick={onLogout}
-              className="mt-0.5 flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-zinc-200 transition hover:bg-white/10"
+              onClick={() => {
+                setOpenMenu(null);
+                onLogout();
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-zinc-200 transition hover:bg-white/10"
             >
               <LogOut className="h-4 w-4 text-zinc-400" />
               Sign out
@@ -1071,9 +1211,18 @@ export function TopBar({
             {query.trim().length < 2 ? (
               recentSearches.length > 0 ? (
                 <div className="py-2">
-                  <p className="px-4 py-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                    Recent searches
-                  </p>
+                  <div className="flex items-center justify-between px-4 py-1.5">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                      Recent searches
+                    </p>
+                    <button
+                      type="button"
+                      onClick={clearRecentSearches}
+                      className="text-xs font-medium text-zinc-400 transition hover:text-white"
+                    >
+                      Clear all
+                    </button>
+                  </div>
                   {recentSearches.map((item) => (
                     <div
                       key={item}
@@ -1177,6 +1326,18 @@ export function TopBar({
                             <span> • {track.isStream ? "LIVE" : formatMs(track.duration)}</span>
                           </p>
                         </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onTrackContextMenu(e, track);
+                          }}
+                          aria-label={`More options for ${track.title}`}
+                          title="More options"
+                          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-400 transition hover:bg-white/10 hover:text-white"
+                        >
+                          <MoreVertical className="h-4 w-4" />
+                        </button>
                       </div>
                     ))}
                   </div>

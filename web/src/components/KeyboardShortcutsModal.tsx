@@ -75,7 +75,7 @@ export function KeyboardShortcutsModal({ open, stepSeconds = 10, onClose }: Prop
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[85vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-white/12 bg-[#212121] p-6 shadow-2xl"
+        className="animate-modal-in max-h-[85vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-white/12 bg-[#212121] p-6 shadow-2xl"
       >
         <div className="mb-6 flex items-center justify-between gap-4">
           <h2 className="text-xl font-bold text-white">Keyboard shortcuts</h2>

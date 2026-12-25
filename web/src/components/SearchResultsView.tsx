@@ -1,5 +1,5 @@
 import type { MouseEvent } from "react";
-import { ListPlus, Loader2, MoreVertical, Play, Plus, RefreshCw, SkipForward } from "lucide-react";
+import { ListPlus, Loader2, MoreVertical, Play, Plus, RefreshCw, SkipForward, Volume2 } from "lucide-react";
 import type { EnqueueMode, SearchSource, TrackDTO } from "@shared/types";
 import { formatMs, sourceLabel } from "../utils/format";
 import { ArtistLinks } from "./ArtistLinks";
@@ -19,6 +19,8 @@ interface Props {
   onOpenSaveModal: (tracks: TrackDTO[]) => void;
   onOpenArtist: (artistName: string, seedTrack?: TrackDTO | null) => void;
   onTrackContextMenu: (e: MouseEvent, track: TrackDTO, ctx?: TrackMenuContext) => void;
+  currentTrackId?: string | null;
+  isPlaying?: boolean;
 }
 
 export function SearchResultsView({
@@ -29,6 +31,8 @@ export function SearchResultsView({
   onOpenSaveModal,
   onOpenArtist,
   onTrackContextMenu,
+  currentTrackId = null,
+  isPlaying = false,
 }: Props) {
   if (searching) {
     return (
@@ -61,12 +65,13 @@ export function SearchResultsView({
   }
 
   const topResult = searchResults.tracks[0];
+  const topIsActive = Boolean(currentTrackId && topResult?.identifier === currentTrackId);
   const songs = searchResults.tracks.slice(0, 25);
   const resultLabel = searchResults.playlistName || searchResults.query;
   const playlistQueueName = searchResults.playlistName ?? undefined;
 
   return (
-    <div className="space-y-8">
+    <div className="w-full min-w-0 space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-xs font-medium uppercase tracking-wider text-zinc-400">
@@ -110,16 +115,40 @@ export function SearchResultsView({
           <div
             onClick={() => onEnqueue([topResult], "now", playlistQueueName)}
             onContextMenu={(e) => onTrackContextMenu(e, topResult)}
-            className="flex cursor-pointer flex-col gap-5 rounded-xl border border-white/10 bg-gradient-to-br from-[#242424] to-[#121212] p-5 transition hover:border-white/20 sm:flex-row sm:items-center"
+            className={`group flex cursor-pointer flex-col gap-5 rounded-xl border p-5 transition sm:flex-row sm:items-center ${
+              topIsActive
+                ? "border-white/25 bg-white/[0.08]"
+                : "border-white/10 bg-gradient-to-br from-[#242424] to-[#121212] hover:border-white/20"
+            }`}
           >
-            <TrackArtwork
-              track={topResult}
-              className="h-28 w-28 shrink-0 rounded-lg shadow-xl"
-              iconClassName="h-10 w-10"
-            />
+            <div className="relative h-28 w-28 shrink-0 overflow-hidden rounded-lg shadow-xl">
+              <TrackArtwork
+                track={topResult}
+                className="h-full w-full"
+                iconClassName="h-10 w-10"
+              />
+              {topIsActive ? (
+                <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/55 text-white">
+                  {isPlaying ? (
+                    <Volume2 className="h-7 w-7" />
+                  ) : (
+                    <Play className="ml-0.5 h-7 w-7 fill-current" />
+                  )}
+                </span>
+              ) : (
+                <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                  <Play className="ml-0.5 h-7 w-7 fill-current" />
+                </span>
+              )}
+            </div>
 
             <div className="min-w-0 flex-1 space-y-1.5">
-              <h4 className="truncate text-xl font-bold text-white">{topResult.title}</h4>
+              <h4
+                style={topIsActive ? { color: "var(--cadence-accent)" } : undefined}
+                className="truncate text-xl font-bold text-white"
+              >
+                {topResult.title}
+              </h4>
               <p className="truncate text-sm text-zinc-300">
                 <ArtistLinks author={topResult.author} track={topResult} onOpenArtist={onOpenArtist} />
                 <span>
@@ -171,77 +200,102 @@ export function SearchResultsView({
       <section className="space-y-3">
         <h3 className="text-lg font-bold text-white">Songs</h3>
         <div className="divide-y divide-white/8 rounded-xl border border-white/8 bg-[#121212]">
-          {songs.map((track, idx) => (
-            <div
-              key={`${track.identifier}-${idx}`}
-              onClick={() => onEnqueue([track], "now", playlistQueueName)}
-              onContextMenu={(e) => onTrackContextMenu(e, track)}
-              className="relative flex cursor-pointer items-center gap-3 px-4 py-2.5 transition hover:bg-white/[0.04]"
-            >
-              <TrackArtwork
-                track={track}
-                className="h-11 w-11 shrink-0 rounded"
-                iconClassName="h-5 w-5"
-              />
-
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-white">{track.title}</p>
-                <p className="truncate text-xs text-zinc-400">
-                  <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
-                  <span>
-                    {" "}• {sourceLabel(track.sourceName)} •{" "}
-                    {track.isStream ? "LIVE" : formatMs(track.duration)}
-                  </span>
-                </p>
-              </div>
-
+          {songs.map((track, idx) => {
+            const isActive = Boolean(currentTrackId && track.identifier === currentTrackId);
+            return (
               <div
-                onClick={(e) => e.stopPropagation()}
-                className="flex items-center gap-1"
+                key={`${track.identifier}-${idx}`}
+                onClick={() => onEnqueue([track], "now", playlistQueueName)}
+                onContextMenu={(e) => onTrackContextMenu(e, track)}
+                className={`group relative flex cursor-pointer items-center gap-3 px-4 py-2.5 transition ${
+                  isActive ? "bg-white/[0.08]" : "hover:bg-white/[0.04]"
+                }`}
               >
-                <button
-                  type="button"
-                  onClick={() => onEnqueue([track], "now", playlistQueueName)}
-                  title="Play now"
-                  className="rounded-full p-2 text-zinc-200 transition hover:bg-white/12 hover:text-white"
+                <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded">
+                  <TrackArtwork
+                    track={track}
+                    className="h-full w-full"
+                    iconClassName="h-5 w-5"
+                  />
+                  {isActive ? (
+                    <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/55 text-white">
+                      {isPlaying ? (
+                        <Volume2 className="h-4 w-4" />
+                      ) : (
+                        <Play className="ml-0.5 h-4 w-4 fill-current" />
+                      )}
+                    </span>
+                  ) : (
+                    <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                      <Play className="ml-0.5 h-4 w-4 fill-current" />
+                    </span>
+                  )}
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <p
+                    style={isActive ? { color: "var(--cadence-accent)" } : undefined}
+                    className="truncate text-sm font-medium text-white"
+                  >
+                    {track.title}
+                  </p>
+                  <p className="truncate text-xs text-zinc-400">
+                    <ArtistLinks author={track.author} track={track} onOpenArtist={onOpenArtist} />
+                    <span>
+                      {" "}• {sourceLabel(track.sourceName)} •{" "}
+                      {track.isStream ? "LIVE" : formatMs(track.duration)}
+                    </span>
+                  </p>
+                </div>
+
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="flex items-center gap-1"
                 >
-                  <Play className="h-4 w-4 fill-current" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onEnqueue([track], "next", playlistQueueName)}
-                  title="Play next"
-                  className="rounded-full p-2 text-zinc-400 transition hover:bg-white/12 hover:text-white"
-                >
-                  <SkipForward className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onEnqueue([track], "end", playlistQueueName)}
-                  title="Add to queue"
-                  className="rounded-full p-2 text-zinc-400 transition hover:bg-white/12 hover:text-white"
-                >
-                  <Plus className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenSaveModal([track])}
-                  title="Save to playlist"
-                  className="rounded-full p-2 text-zinc-400 transition hover:bg-white/12 hover:text-white"
-                >
-                  <ListPlus className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => onTrackContextMenu(e, track)}
-                  title="More options"
-                  className="rounded-full p-2 text-zinc-400 transition hover:bg-white/12 hover:text-white"
-                >
-                  <MoreVertical className="h-4 w-4" />
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => onEnqueue([track], "now", playlistQueueName)}
+                    title="Play now"
+                    className="rounded-full p-2 text-zinc-200 transition hover:bg-white/12 hover:text-white"
+                  >
+                    <Play className="h-4 w-4 fill-current" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onEnqueue([track], "next", playlistQueueName)}
+                    title="Play next"
+                    className="rounded-full p-2 text-zinc-400 transition hover:bg-white/12 hover:text-white"
+                  >
+                    <SkipForward className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onEnqueue([track], "end", playlistQueueName)}
+                    title="Add to queue"
+                    className="rounded-full p-2 text-zinc-400 transition hover:bg-white/12 hover:text-white"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenSaveModal([track])}
+                    title="Save to playlist"
+                    className="rounded-full p-2 text-zinc-400 transition hover:bg-white/12 hover:text-white"
+                  >
+                    <ListPlus className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => onTrackContextMenu(e, track)}
+                    title="More options"
+                    className="rounded-full p-2 text-zinc-400 transition hover:bg-white/12 hover:text-white"
+                  >
+                    <MoreVertical className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
     </div>

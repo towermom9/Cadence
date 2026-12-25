@@ -2902,7 +2902,7 @@ export function NowPlayingView({
                 onTouchMove={(e) => e.stopPropagation()}
                 onTouchEnd={(e) => e.stopPropagation()}
                 onTouchCancel={(e) => e.stopPropagation()}
-                className="absolute right-0 top-full z-40 mt-2 w-[320px] max-w-[calc(100vw-2rem)] rounded-2xl border border-white/12 bg-[#1a1a1a]/95 p-3.5 shadow-2xl backdrop-blur-xl"
+                className="animate-popover-in absolute right-0 top-full z-40 mt-2 w-[320px] max-w-[calc(100vw-2rem)] rounded-2xl border border-white/12 bg-[#1a1a1a]/95 p-3.5 shadow-2xl backdrop-blur-xl"
               >
                 {renderDspPanel("desktop")}
               </div>
@@ -3096,11 +3096,19 @@ export function NowPlayingView({
                         <GripVertical className="h-4 w-4" />
                       </button>
                     )}
-                    <TrackArtwork
-                      track={track}
-                      className="h-10 w-10 shrink-0 rounded"
-                      iconClassName="h-4 w-4"
-                    />
+                    <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded">
+                      <TrackArtwork
+                        track={track}
+                        className="h-10 w-10"
+                        iconClassName="h-4 w-4"
+                      />
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 opacity-0 transition-opacity duration-150 group-hover:opacity-100"
+                      >
+                        <Play className="ml-0.5 h-4 w-4 fill-current text-white" />
+                      </div>
+                    </div>
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-zinc-200">{track.title}</p>
                       <p className="truncate text-xs text-zinc-400">
@@ -3517,11 +3525,19 @@ export function NowPlayingView({
                         <GripVertical className="h-4 w-4" />
                       </button>
                     )}
-                    <TrackArtwork
-                      track={track}
-                      className="h-10 w-10 shrink-0 rounded"
-                      iconClassName="h-4 w-4"
-                    />
+                    <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded">
+                      <TrackArtwork
+                        track={track}
+                        className="h-10 w-10"
+                        iconClassName="h-4 w-4"
+                      />
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 opacity-0 transition-opacity duration-150 group-hover:opacity-100"
+                      >
+                        <Play className="ml-0.5 h-4 w-4 fill-current text-white" />
+                      </div>
+                    </div>
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-white">{track.title}</p>
                       <p className="truncate text-xs text-zinc-400">
@@ -3673,19 +3689,6 @@ export function NowPlayingView({
                 }}
                 className="relative mt-4 border-t border-white/10 px-2.5 pb-2 pt-3.5"
               >
-                {manualEntries.length > 0 &&
-                  dragTarget?.section === "manual" &&
-                  dragTarget.queueIndex === manualEntries[manualEntries.length - 1]?.queueIndex &&
-                  dragOverPosition === "below" &&
-                  !(
-                    dragSource?.section === "manual" &&
-                    dragSource.queueIndex === manualEntries[manualEntries.length - 1]?.queueIndex
-                  ) && (
-                    <div
-                      style={{ backgroundColor: "var(--cadence-accent)" }}
-                      className="pointer-events-none absolute inset-x-2 -top-0.5 z-20 h-[3px] rounded-full"
-                    />
-                  )}
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-white">Autoplay</p>
@@ -3847,11 +3850,19 @@ export function NowPlayingView({
                             <GripVertical className="h-4 w-4" />
                           </button>
                         )}
-                        <TrackArtwork
-                          track={track}
-                          className="h-10 w-10 shrink-0 rounded"
-                          iconClassName="h-4 w-4"
-                        />
+                        <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded">
+                          <TrackArtwork
+                            track={track}
+                            className="h-10 w-10"
+                            iconClassName="h-4 w-4"
+                          />
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 opacity-0 transition-opacity duration-150 group-hover:opacity-100"
+                          >
+                            <Play className="ml-0.5 h-4 w-4 fill-current text-white" />
+                          </div>
+                        </div>
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-sm font-medium text-white">{track.title}</p>
                           <p className="truncate text-xs text-zinc-400">
@@ -4125,11 +4136,19 @@ export function NowPlayingView({
                           onContextMenu={(e) => onTrackContextMenu(e, track)}
                           className="group flex cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 transition hover:bg-white/[0.06]"
                         >
-                          <TrackArtwork
-                            track={track}
-                            className="h-10 w-10 shrink-0 rounded"
-                            iconClassName="h-4 w-4"
-                          />
+                          <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded">
+                            <TrackArtwork
+                              track={track}
+                              className="h-10 w-10"
+                              iconClassName="h-4 w-4"
+                            />
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 opacity-0 transition-opacity duration-150 group-hover:opacity-100"
+                            >
+                              <Play className="ml-0.5 h-4 w-4 fill-current text-white" />
+                            </div>
+                          </div>
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-sm font-medium text-white">{track.title}</p>
                             <p className="truncate text-xs text-zinc-400">

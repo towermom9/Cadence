@@ -109,6 +109,9 @@ Controlled via `:root[data-ambience="on|off"]`:
 - **Motion curves:**
   - Primary sheet and view transitions: `cubic-bezier(0.2, 0.9, 0.25, 1)`.
   - `.animate-sheet-in`: runs `@keyframes cadence-sheet-in` (`translate3d(0, 100%, 0)` / `opacity: 0.9` to `translate3d(0, 0, 0)` / `opacity: 1`) over `200ms`.
+  - `.animate-popover-in`: runs `@keyframes cadence-popover-in` (`translate3d(0, 6px, 0) scale(0.97)` to `translate3d(0, 0, 0) scale(1)`) over `150ms` for desktop popovers (`TopBar`, `PlayerBar`, `NowPlayingView`, `LibraryView`, `ContextMenu`).
+  - `.animate-toast-in`: runs `@keyframes cadence-toast-in` (`translate3d(0, 12px, 0) scale(0.98)` to `translate3d(0, 0, 0) scale(1)`) over `180ms` for `ToastStack` snackbars.
+  - `.animate-modal-in`: runs `@keyframes cadence-modal-in` (`translate3d(0, 8px, 0) scale(0.96)` to `translate3d(0, 0, 0) scale(1)`) over `180ms` for centered desktop/web modals (`KeyboardShortcutsModal`, `SaveToPlaylistModal`).
   - Mobile `NowPlayingView` open/close slide: `duration-[220ms] ease-[cubic-bezier(0.2,0.9,0.25,1)]`.
   - Desktop hover / color transitions: `120ms-200ms ease`.
   - Mobile sheet snap duration: velocity-scaled between `140ms` and `210ms` (`computeSnapDurationMs`).
@@ -169,7 +172,7 @@ Bound strictly to loopback `127.0.0.1:8787` for portable desktop distributions.
 ### Desktop Web Viewport (`>= 1024px`)
 - **Left `Sidebar` (`w-60` / `240px`):** Fixed rail with brand header (`h-16`), primary navigation (`Home`, `Explore`, `Library`, `Settings`), quick playlist list, and pinned items.
 - **Sticky `TopBar` (`h-16` / `64px`):** Instant search bar with autofill dropdown (`z-40`), provider selector, live listener avatars popover, server/cast switcher popover, and user profile menu popover (all anchored top-right on `>= 1024px`).
-- **Persistent bottom `PlayerBar` (`bg-[#212121]`, `z-40`):** Full-width slim scrub bar (`.ytm-progress`, `3px` idle -> `5px` hover with revealable `12px` accent thumb), playback controls, artwork + track info, perceptual volume slider (`uiVolumeToLavalink` curve `x^1.6`, throttled at `150ms` during drags), and anchored bottom-right popovers (`Sleep Timer`, `Audio Effects`, `z-50`).
+- **Persistent bottom `PlayerBar` (`bg-[#212121]`, `z-40`):** Full-width slim scrub bar (`3px` idle -> `5px` hover with revealable `12px` accent thumb), playback controls with tactile `active:scale-95` feedback and active Repeat/Shuffle accent indicators, rotating `ChevronUp` drawer toggle, artwork + track info with visible `MoreVertical` overflow trigger, perceptual volume slider (`uiVolumeToLavalink` curve `x^1.6`, throttled at `150ms` during drags), and anchored bottom-right `.animate-popover-in` popovers (`Sleep Timer`, `Audio Effects`, `z-50`).
 - **12-column `NowPlayingView` (`lg:grid-cols-12 lg:gap-10`):**
   - Left `7` columns: Centered square hero artwork (`aspect-square w-full max-w-[460px] rounded-2xl shadow-2xl ring-1 ring-white/10`) with `fetchpriority="high"` / `loading="eager"`, hover/paused play-pause overlay, and optional floating rewind/forward seek buttons (`5-30s`).
   - Right `5` columns (`lg:col-span-5`): Tabbed panel for **Up Next** (timeline queue), **Lyrics** (synced ELRC/LRC), and **Related** (mood/seed suggestions).
@@ -188,7 +191,7 @@ Bound strictly to loopback `127.0.0.1:8787` for portable desktop distributions.
 | Viewport | Width | Navigation & Shell | Now Playing & Menus |
 |----------|-------|--------------------|---------------------|
 | Phone | `< 640px` | YTM Mobile `TopBar` (`h-14`, zero hamburger/sidebar drawer), edge-to-edge horizontal snap carousels (`-mx-4 px-4`), auto-hiding swipeable mini-player, 3-tab bottom nav (`Home`, `Explore`, `Library`) | Fullscreen overlay (`z-[45]`), 3-state GPU sheet, **mandatory `MobilePopupSheet`** for all popups/sorts/menus |
-| Tablet / Compact | `640px - 1023px` | YTM Mobile `TopBar` (`h-14`, zero hamburger/sidebar drawer), 3-tab bottom nav (`Home`, `Explore`, `Library`) with safe-area padding; desktop grids on `>= sm` | Fullscreen overlay (`z-[45]`), 3-state GPU sheet, `MobilePopupSheet` for `TopBar` Cast/Account menus |
+| Tablet / Compact | `640px - 1023px` | YTM Mobile `TopBar` (`h-14`, zero hamburger/sidebar drawer), 3-tab bottom nav (`Home`, `Explore`, `Library`) with safe-area padding; desktop grids on `>= sm` | Fullscreen overlay (`z-[45]`), 3-state GPU sheet, `MobilePopupSheet` for `TopBar` Cast/Account menus, `ContextMenu`, and `LibraryView` sort sheet |
 | Desktop | `>= 1024px` (`lg`) | Fixed `240px` `Sidebar`, `64px` `TopBar`, persistent bottom `PlayerBar` | 12-column grid (`lg:z-20`), anchored popovers, cursor-clamped `ContextMenu` |
 | Wide Desktop | `>= 1280px` (`xl`) | Centered `max-w-7xl` inner content container with generous breathing room | Same 12-column grid capped at `max-w-7xl` with `max-w-[460px]` square artwork |
 
@@ -259,7 +262,12 @@ When Now Playing is open on `< 1024px`, the queue/lyrics/related sheet transitio
   - Configurable long-press context menu trigger (`longPressMs`, clamped `200-1200ms`, default `450ms`).
 
 ### Mandatory Mobile Popup Sheet Standard (`MobilePopupSheet.tsx`)
-All mobile menus, **Audio Effects**, **Sleep Timer**, **Library Sort**, **TopBar** popovers (`Listeners`, `Server/Cast`, `User`), and long-press **`ContextMenu`** sheets **must** open as a floating bottom popup sheet backed by the native HTML `<dialog>` element. Never render cramped inline panels inside Now Playing controls or edge-clipped absolute dropdowns on phones.
+All mobile and compact-viewport (`< 1024px`) menus, **Audio Effects**, **Sleep Timer**, **Library Sort**, **TopBar** popovers (`Listeners`, `Server/Cast`, `User`), and **`ContextMenu`** sheets **must** open as a floating bottom popup sheet backed by the native HTML `<dialog>` element. Never render cramped inline panels inside Now Playing controls or edge-clipped absolute dropdowns on phones.
+
+### Action Snackbars & Reconnecting Banner (`ToastStack.tsx`, `App.tsx`)
+- `ToastStack` renders `.animate-toast-in` snackbars with optional high-contrast `--cadence-accent` / `--cadence-accent-fg` action pills (such as `Undo` on queue and playlist track removals) and dismiss buttons.
+- Positioning avoids overlapping navigation or player chrome: on mobile (`< lg`), snackbars dock above the mini-player and bottom nav (`bottom-[calc(8.25rem+env(safe-area-inset-bottom))]`); on desktop (`>= lg`), they dock at bottom-left (`lg:bottom-24 lg:left-6`).
+- When the WebSocket connection drops after initial handshake (or fails to connect within `2.5s` on cold page load), a slim amber `role="status"` reconnecting banner renders directly below `TopBar`.
 
 Standard implementation requirements:
 - **Native modal API:** Call `dialog.showModal()` when open and `dialog.close()` when closed so the browser promotes the sheet to the **top layer**, manages keyboard focus trapping, handles `Esc` dismissal, and exposes proper modal semantics automatically. Do **not** add redundant `role="dialog"`, `aria-modal`, custom focus traps, or manual `Esc` listeners.

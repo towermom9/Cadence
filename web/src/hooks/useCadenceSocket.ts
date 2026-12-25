@@ -31,6 +31,9 @@ import {
   saveUiPrefs,
 } from "../utils/theme";
 
+import type { ToastAction, ToastItem } from "../components/ToastStack";
+export type { ToastAction, ToastItem } from "../components/ToastStack";
+
 export interface PlaybackAnchor {
   guildId?: string;
   position: number;
@@ -40,12 +43,6 @@ export interface PlaybackAnchor {
   duration: number;
   trackId: string | null;
   isStream: boolean;
-}
-
-export interface ToastItem {
-  id: number;
-  level: ToastLevel;
-  message: string;
 }
 
 export function useCadenceSocket(
@@ -110,14 +107,35 @@ export function useCadenceSocket(
     loading: boolean;
   }>({ guildId: "", lyrics: null, loading: false });
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const pendingToastActionRef = useRef<{
+    matchPrefix: string;
+    action: ToastAction;
+    overrideMessage?: string;
+    expiresAt: number;
+  } | null>(null);
 
-  const pushToast = useCallback((level: ToastLevel, message: string) => {
+  const pushToast = useCallback((level: ToastLevel, message: string, action?: ToastAction) => {
     const id = toastIdRef.current++;
-    setToasts((prev) => [...prev.slice(-3), { id, level, message }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, 4000);
+    setToasts((prev) => [...prev.slice(-3), { id, level, message, action }]);
+    setTimeout(
+      () => {
+        setToasts((prev) => prev.filter((item) => item.id !== id));
+      },
+      action ? 6000 : 4000
+    );
   }, []);
+
+  const registerPendingToastAction = useCallback(
+    (matchPrefix: string, action: ToastAction, overrideMessage?: string) => {
+      pendingToastActionRef.current = {
+        matchPrefix,
+        action,
+        overrideMessage,
+        expiresAt: Date.now() + 4000,
+      };
+    },
+    []
+  );
 
   const dismissToast = useCallback((id: number) => {
     setToasts((prev) => prev.filter((item) => item.id !== id));
@@ -380,10 +398,25 @@ export function useCadenceSocket(
               loading: false,
             });
             break;
-          case "toast":
+          case "toast": {
             setSearching(false);
-            pushToast(msg.level, msg.message);
+            const pending = pendingToastActionRef.current;
+            if (
+              pending &&
+              msg.level === "info" &&
+              Date.now() <= pending.expiresAt &&
+              msg.message.startsWith(pending.matchPrefix)
+            ) {
+              pendingToastActionRef.current = null;
+              pushToast(msg.level, pending.overrideMessage ?? msg.message, pending.action);
+            } else {
+              if (pending && Date.now() > pending.expiresAt) {
+                pendingToastActionRef.current = null;
+              }
+              pushToast(msg.level, msg.message);
+            }
             break;
+          }
           case "pong":
             break;
         }
@@ -625,6 +658,7 @@ export function useCadenceSocket(
     toasts,
     pushToast,
     dismissToast,
+    registerPendingToastAction,
     selectGuild,
     search,
     enqueue,

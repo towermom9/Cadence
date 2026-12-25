@@ -98,7 +98,7 @@ export function SaveToPlaylistModal({
         role="dialog"
         aria-modal="true"
         aria-label="Save to playlist"
-        className="relative flex max-h-[82vh] w-full max-w-md flex-col overflow-hidden rounded-xl border border-white/10 bg-[#212121] shadow-2xl"
+        className="animate-modal-in relative flex max-h-[82vh] w-full max-w-md flex-col overflow-hidden rounded-xl border border-white/10 bg-[#212121] shadow-2xl"
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-3 px-5 pb-3 pt-4">

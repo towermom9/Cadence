@@ -8,7 +8,7 @@ import {
   useState,
   type MouseEvent,
 } from "react";
-import { Bookmark, Compass, Home, Loader2 } from "lucide-react";
+import { Bookmark, Compass, Home, Loader2, WifiOff } from "lucide-react";
 import type {
   AppMetaDTO,
   EnqueueMode,
@@ -232,6 +232,7 @@ export function App() {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [showReconnectBanner, setShowReconnectBanner] = useState(false);
   const gPrefixUntilRef = useRef<number>(0);
   const preMuteVolumeRef = useRef<number>(50);
   const activityGuildIdRef = useRef<string | null>(null);
@@ -387,6 +388,19 @@ export function App() {
     };
   }, []);
 
+  // Show a non-intrusive reconnecting banner only after initial connection or a 2.5s cold-load delay
+  useEffect(() => {
+    if (!user || socket.connected) {
+      setShowReconnectBanner(false);
+      return;
+    }
+    const delayMs = hasConnectedOnceRef.current ? 400 : 2500;
+    const timer = setTimeout(() => {
+      setShowReconnectBanner(true);
+    }, delayMs);
+    return () => clearTimeout(timer);
+  }, [socket.connected, user]);
+
   // Auto-select Activity/saved/mutual guild with the bot if server didn't preselect one
   useEffect(() => {
     if (!socket.connected || socket.selectedGuildId) return;
@@ -514,13 +528,52 @@ export function App() {
 
   const handleRemoveTrackFromAnyPlaylist = useCallback(
     (playlistId: string, index: number) => {
-      if (isCommunityPlaylistId(playlistId)) {
+      const isCommunity = isCommunityPlaylistId(playlistId);
+      const playlist = (isCommunity ? socket.communityPlaylists : socket.playlists).find(
+        (p) => p.id === playlistId
+      );
+      const removedTrack = playlist?.tracks[index];
+      if (removedTrack) {
+        socket.registerPendingToastAction(
+          isCommunity ? "Removed " : "Removed track from playlist",
+          {
+            label: "Undo",
+            onClick: () => {
+              if (isCommunity) {
+                socket.addTracksToCommunityPlaylist(playlistId, [removedTrack]);
+              } else {
+                socket.addTrackToPlaylist(playlistId, removedTrack);
+              }
+            },
+          },
+          `Removed "${removedTrack.title}" from "${playlist?.name ?? "playlist"}"`
+        );
+      }
+      if (isCommunity) {
         socket.removeTrackFromCommunityPlaylist(playlistId, index);
       } else {
         socket.removeTrackFromPlaylist(playlistId, index);
       }
     },
     [isCommunityPlaylistId, socket]
+  );
+
+  const handleRemoveQueueTrack = useCallback(
+    (index: number) => {
+      const removedTrack = socket.playerState?.queue[index];
+      if (removedTrack) {
+        socket.registerPendingToastAction(
+          "Removed track from queue",
+          {
+            label: "Undo",
+            onClick: () => socket.enqueue([removedTrack], "next"),
+          },
+          `Removed "${removedTrack.title}" from queue`
+        );
+      }
+      socket.removeTrack(index);
+    },
+    [socket]
   );
 
   const handleReorderAnyPlaylistTracks = useCallback(
@@ -1189,6 +1242,9 @@ export function App() {
     socket.communityPlaylists.find((p) => p.id === selectedPlaylistId) ??
     null;
 
+  const currentTrackId = socket.playerState?.current?.identifier ?? null;
+  const isTrackPlaying = Boolean(socket.playerState?.playing && !socket.playerState?.paused);
+
   const currentTrackAnnouncement =
     socket.preferences.screenReaderAnnouncements !== false && socket.playerState?.current
       ? `${socket.playerState.paused ? "Paused" : "Now playing"}: ${socket.playerState.current.title} by ${socket.playerState.current.author}`
@@ -1250,7 +1306,7 @@ export function App() {
         onOpenArtist={handleOpenArtist}
         onViewLyrics={handleViewLyrics}
         onMoveTrack={socket.moveTrack}
-        onRemoveTrack={socket.removeTrack}
+        onRemoveTrack={handleRemoveQueueTrack}
         onRemovePreviousTrack={socket.removePreviousTrack}
         onDismissQueue={socket.dismissQueue}
         onRemoveFromPlaylist={handleRemoveTrackFromAnyPlaylist}
@@ -1316,6 +1372,18 @@ export function App() {
             onLogout={handleLogoutClick}
           />
 
+          {showReconnectBanner && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex shrink-0 items-center justify-center gap-2 border-b border-amber-500/25 bg-amber-500/12 px-4 py-1.5 text-xs font-medium text-amber-200"
+            >
+              <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+              <span className="truncate">Connection lost - reconnecting to Cadence...</span>
+              <Loader2 className="h-3 w-3 shrink-0 animate-spin text-amber-300" />
+            </div>
+          )}
+
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             <main
               id="main-content"
@@ -1332,6 +1400,8 @@ export function App() {
                     communityPlaylists={socket.communityPlaylists}
                     guildName={currentGuild?.name}
                     defaultSearchSource={socket.preferences.defaultSearchSource}
+                    currentTrackId={currentTrackId}
+                    isPlaying={isTrackPlaying}
                     onMoodSearch={(q, src) =>
                       handleSearch(q, src ?? socket.preferences.defaultSearchSource)
                     }
@@ -1357,6 +1427,8 @@ export function App() {
                 {activeView === "explore" && (
                   <ExploreView
                     defaultSearchSource={socket.preferences.defaultSearchSource}
+                    currentTrackId={currentTrackId}
+                    isPlaying={isTrackPlaying}
                     onSearch={(q, src) => handleSearch(q, src)}
                     onEnqueue={handleEnqueue}
                     onOpenSaveModal={handleOpenSaveModal}
@@ -1405,6 +1477,8 @@ export function App() {
                 {activeView === "playlist" && (
                   <PlaylistDetailView
                     playlist={activePlaylist}
+                    currentTrackId={currentTrackId}
+                    isPlaying={isTrackPlaying}
                     onBack={goBackView}
                     onPlayPlaylist={handlePlayPlaylist}
                     onTogglePinPlaylist={socket.togglePinPlaylist}
@@ -1424,6 +1498,8 @@ export function App() {
                   <SearchResultsView
                     searching={socket.searching}
                     searchResults={socket.searchResults}
+                    currentTrackId={currentTrackId}
+                    isPlaying={isTrackPlaying}
                     onEnqueue={handleEnqueue}
                     onImportPlaylist={socket.importPlaylist}
                     onOpenSaveModal={handleOpenSaveModal}
@@ -1437,6 +1513,8 @@ export function App() {
                     artistName={selectedArtist}
                     seedTrack={selectedArtistTrack}
                     browseId={selectedArtistBrowseId}
+                    currentTrackId={currentTrackId}
+                    isPlaying={isTrackPlaying}
                     onBack={goBackView}
                     onEnqueue={handleEnqueue}
                     onStartMix={handleStartMix}
@@ -1524,7 +1602,7 @@ export function App() {
                   onMoveQueueToPrevious={socket.moveQueueToPrevious}
                   onMoveCurrentToQueue={socket.moveCurrentToQueue}
                   onMoveCurrentToPrevious={socket.moveCurrentToPrevious}
-                  onRemoveTrack={socket.removeTrack}
+                  onRemoveTrack={handleRemoveQueueTrack}
                   onRemovePreviousTrack={socket.removePreviousTrack}
                   onShuffle={socket.shuffle}
                   onClear={socket.clearQueue}
