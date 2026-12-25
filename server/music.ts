@@ -5575,7 +5575,7 @@ export class MusicService {
     if (!guild) return 0;
     const player = this.getPlayer(guildId);
     const vcId =
-      overrideVcId ?? player?.voiceChannelId ?? guild.members.me?.voice.channelId ?? null;
+      overrideVcId ?? guild.members.me?.voice.channelId ?? player?.voiceChannelId ?? null;
     if (!vcId) return 0;
     const vc = guild.channels.cache.get(vcId);
     if (!vc || !vc.isVoiceBased()) return 0;
@@ -5643,7 +5643,7 @@ export class MusicService {
     this.emptyVcDisconnectTimers.set(guildId, timer);
   }
 
-  private async pauseForEmptyVoice(guildId: string): Promise<void> {
+  private async pauseForEmptyVoice(guildId: string, overrideVcId?: string | null): Promise<void> {
     this.clearEmptyVcTimer(guildId);
     const player = this.getPlayer(guildId);
     if (!player || !player.queue.current) {
@@ -5657,19 +5657,55 @@ export class MusicService {
       return;
     }
 
-    if (this.getHumanListenerCount(guildId) > 0) {
+    if (this.getHumanListenerCount(guildId, overrideVcId) > 0) {
       return;
     }
 
     if (!player.paused) {
+      const wasPlaying = Boolean(player.playing);
       this.autoPausedByEmptyVc.add(guildId);
       try {
         await player.pause();
       } catch (err) {
         this.autoPausedByEmptyVc.delete(guildId);
+        // lavalink-client sets player.paused/playing optimistically before awaiting updatePlayer;
+        // restore local flags so Lavalink audio and future empty-VC checks remain in sync.
+        player.paused = false;
+        player.playing = wasPlaying;
         console.warn(`[Music] Failed to auto-pause empty VC in guild ${guildId}:`, err);
+        this.emitStateChange(guildId);
         return;
       }
+
+      // Guard against a listener rejoining or manual resume/stop while player.pause() was in flight.
+      const currentPlayer = this.getPlayer(guildId);
+      if (
+        !currentPlayer ||
+        currentPlayer !== player ||
+        !this.autoPausedByEmptyVc.has(guildId) ||
+        !currentPlayer.paused ||
+        this.getHumanListenerCount(guildId, overrideVcId) > 0
+      ) {
+        if (
+          currentPlayer === player &&
+          currentPlayer.paused &&
+          currentPlayer.queue.current &&
+          this.getHumanListenerCount(guildId, overrideVcId) > 0
+        ) {
+          this.autoPausedByEmptyVc.delete(guildId);
+          void currentPlayer.resume().catch((resumeErr) => {
+            console.warn(
+              `[Music] Failed to resume after empty-VC rejoin race in guild ${guildId}:`,
+              resumeErr
+            );
+          });
+        }
+        return;
+      }
+
+      console.log(
+        `[Music] Auto-paused empty VC in guild ${guildId} (vc=${overrideVcId ?? player.voiceChannelId ?? "unknown"}).`
+      );
       this.scheduleEmptyVcDisconnect(guildId);
       const disconnectNote =
         !settings.stay247 && settings.emptyVcDisconnectMinutes > 0
@@ -5715,7 +5751,7 @@ export class MusicService {
         Math.min(300, Math.round(settings.pauseOnEmptySeconds ?? 0))
       );
       if (delaySec <= 0) {
-        void this.pauseForEmptyVoice(guildId);
+        void this.pauseForEmptyVoice(guildId, overrideVcId);
       } else {
         const pauseAt = Date.now() + delaySec * 1000;
         this.emptyVcPauseAt.set(guildId, pauseAt);
@@ -5762,6 +5798,7 @@ export class MusicService {
       void player
         .resume()
         .then(() => {
+          console.log(`[Music] Auto-resumed playback in guild ${guildId} (listener joined VC).`);
           this.onGuildToast(
             guildId,
             "info",
@@ -5773,7 +5810,15 @@ export class MusicService {
           );
           this.emitStateChange(guildId);
         })
-        .catch(() => {});
+        .catch((err) => {
+          // lavalink-client sets player.paused = false optimistically before awaiting updatePlayer;
+          // restore paused state and flag if resume fails so playback state stays consistent.
+          player.paused = true;
+          player.playing = false;
+          this.autoPausedByEmptyVc.add(guildId);
+          console.warn(`[Music] Failed to auto-resume occupied VC in guild ${guildId}:`, err);
+          this.emitStateChange(guildId);
+        });
       return;
     }
 
@@ -6065,7 +6110,8 @@ export class MusicService {
   private getActiveListeners(guildId: string): ListenerDTO[] {
     const guild = this.client.guilds.cache.get(guildId);
     const player = this.getPlayer(guildId);
-    const vcId = player?.voiceChannelId ?? null;
+    if (!player) return [];
+    const vcId = guild?.members.me?.voice.channelId ?? player.voiceChannelId ?? null;
     const vc = vcId ? guild?.channels.cache.get(vcId) : null;
     if (!vc || !vc.isVoiceBased()) return [];
     return vc.members

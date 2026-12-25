@@ -72,7 +72,18 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-4-11">v0.4.11 <span class="release-badge">Latest</span> <span class="release-date">2026-12-22</span></h2>
+        <h2 id="v0-4-12">v0.4.12 <span class="release-badge">Latest</span> <span class="release-date">2026-12-25</span></h2>
+        <ul>
+          <li>Fixed <strong>Empty Voice Channel Auto-Pause Race Conditions &amp; Stale State Bugs</strong> (<code>server/music.ts</code>, <code>server/bot.ts</code>, <code>tests/music-engine.test.ts</code>):</li>
+          <li>Passed <code>overrideVcId</code> through <code>handleVoiceChannelEmpty()</code> into <code>pauseForEmptyVoice()</code> and prioritized Discord's live <code>guild.members.me?.voice.channelId</code> over <code>lavalink-client</code>'s asynchronously updated <code>player.voiceChannelId</code> so moving the bot into an empty voice channel no longer aborts auto-pause silently.</li>
+          <li>Rolled back <code>lavalink-client</code>'s optimistic <code>player.paused</code> / <code>player.playing</code> mutations when <code>player.pause()</code> or <code>player.resume()</code> rejects, preventing local state from getting stuck out of sync with Lavalink and blocking future auto-pause/auto-resume triggers.</li>
+          <li>Guarded <code>pauseForEmptyVoice()</code> after <code>await player.pause()</code> against a listener rejoining or manual playback changes mid-flight so stale pause toasts, embeds, and disconnect timers are suppressed.</li>
+          <li>Added concise <code>[Music]</code> auto-pause and auto-resume log entries for easier diagnosis in System Debug Logs.</li>
+          <li>Added regression tests covering bot moves with stale <code>player.voiceChannelId</code>, failed <code>player.pause()</code> rollback + retry, and mid-flight rejoin races.</li>
+          <li>Bumped version to <code>0.4.12</code> across <code>package.json</code>, <code>desktop/src-tauri/tauri.conf.json</code>, <code>desktop/src-tauri/Cargo.toml</code>, <code>desktop/splash/index.html</code>, and <code>windows/manager-ui.ts</code>.</li>
+        </ul>
+
+        <h2 id="v0-4-11">v0.4.11 <span class="release-date">2026-12-22</span></h2>
         <ul>
           <li>Fixed <strong>Empty / Deafened Voice Channel Auto-Pause Consistency</strong> (<code>server/music.ts</code>, <code>SettingsView.tsx</code>, <code>tests/music-engine.test.ts</code>):</li>
           <li><code>getHumanListenerCount()</code> and <code>getActiveListeners()</code> now consistently check all three Discord deaf flags (<code>voice.deaf</code>, <code>voice.selfDeaf</code>, and <code>voice.serverDeaf</code>).</li>

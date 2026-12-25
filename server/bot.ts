@@ -1681,8 +1681,8 @@ export class CadenceBot {
       if (player) {
         const botVcId =
           (newState.id === this.client.user?.id ? newState.channelId : null) ??
-          player.voiceChannelId ??
           newState.guild.members.me?.voice.channelId ??
+          player.voiceChannelId ??
           null;
         if (
           botVcId &&

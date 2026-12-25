@@ -1095,4 +1095,180 @@ describe("MusicService engine invariants", () => {
     db.updateGuildSettings(guildId, { ignoreDeafenedListeners: false });
     expect(svc.getHumanListenerCount(guildId, "vc-1")).toBe(3);
   });
+
+  test("handleVoiceChannelEmpty preserves overrideVcId and prefers guild.members.me VC when player.voiceChannelId is stale", async () => {
+    const guildId = "g-stale-vc-move";
+    db.updateGuildSettings(guildId, { pauseOnEmpty: true, pauseOnEmptySeconds: 0 });
+
+    const channelMembers = new Map<string, MockVcMember[]>([
+      ["vc-old", [makeMember("u-1")]],
+      ["vc-new", []],
+    ]);
+    const meVoice = { channelId: "vc-new" as string | null };
+    const multiVcClient = {
+      user: {
+        id: "bot-1",
+        username: "Cadence",
+        globalName: "Cadence",
+        displayAvatarURL: () => "https://example.com/bot.png",
+      },
+      guilds: {
+        cache: {
+          get: (id: string) => {
+            if (id !== guildId) return undefined;
+            return {
+              id: guildId,
+              name: "Multi VC Guild",
+              ownerId: "guild-owner",
+              members: {
+                cache: { get: () => undefined },
+                me: { voice: meVoice },
+              },
+              channels: {
+                cache: {
+                  get: (vcId: string) => {
+                    const list = channelMembers.get(vcId);
+                    if (!list) return undefined;
+                    return {
+                      id: vcId,
+                      name: vcId,
+                      isVoiceBased: () => true,
+                      members: {
+                        values: () => list.values(),
+                        filter: (pred: (m: MockVcMember) => boolean) => {
+                          const filtered = list.filter(pred);
+                          return {
+                            size: filtered.length,
+                            has: (mid: string) => filtered.some((m) => m.id === mid),
+                            map: <R>(fn: (m: MockVcMember) => R) => filtered.map(fn),
+                          };
+                        },
+                      },
+                    };
+                  },
+                },
+              },
+              shard: { send: () => {} },
+            };
+          },
+        },
+      },
+    } as unknown as Client;
+
+    const svc = new MusicService(multiVcClient, db);
+    const { player, state } = makeMockPlayer(guildId);
+    // Simulate lavalink-client still pointing to the previously occupied VC
+    player.voiceChannelId = "vc-old";
+    player.queue.current = makeLavalinkTrack("t-move");
+    (svc.manager as unknown as { players: Map<string, Player> }).players.set(guildId, player);
+
+    svc.handleVoiceChannelEmpty(guildId, "vc-new");
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(state.pauseCalls).toBe(1);
+    expect(player.paused).toBe(true);
+    expect(svc.serializePlayer(guildId).autoPausedEmptyVc).toBe(true);
+
+    await svc.destroy();
+  });
+
+  test("pauseForEmptyVoice rolls back optimistic player.paused/playing state when player.pause() fails", async () => {
+    const guildId = "g-pause-fail-rollback";
+    db.updateGuildSettings(guildId, { pauseOnEmpty: true, pauseOnEmptySeconds: 0 });
+    const membersMap = new Map<string, MockVcMember[]>([[guildId, []]]);
+    const svc = createMusic(membersMap);
+    const { player } = makeMockPlayer(guildId);
+    player.queue.current = makeLavalinkTrack("t-fail");
+    player.playing = true;
+    player.paused = false;
+
+    let attempts = 0;
+    (player as unknown as { pause: () => Promise<Player> }).pause = async () => {
+      attempts += 1;
+      // Match lavalink-client's optimistic mutation before awaiting updatePlayer
+      player.paused = true;
+      player.playing = false;
+      if (attempts === 1) {
+        throw new Error("Transient Lavalink REST error");
+      }
+      return player;
+    };
+    (svc.manager as unknown as { players: Map<string, Player> }).players.set(guildId, player);
+
+    svc.handleVoiceChannelEmpty(guildId, "vc-1");
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Local flags must be rolled back so future checks can still pause
+    expect(attempts).toBe(1);
+    expect(player.paused).toBe(false);
+    expect(player.playing).toBe(true);
+    expect(svc.serializePlayer(guildId).autoPausedEmptyVc).toBe(false);
+
+    // Next empty-VC trigger succeeds
+    svc.handleVoiceChannelEmpty(guildId, "vc-1");
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(attempts).toBe(2);
+    expect(player.paused).toBe(true);
+    expect(svc.serializePlayer(guildId).autoPausedEmptyVc).toBe(true);
+
+    await svc.destroy();
+  });
+
+  test("pauseForEmptyVoice ignores stale pause completion when a listener rejoins mid-flight", async () => {
+    const guildId = "g-rejoin-race";
+    db.updateGuildSettings(guildId, {
+      pauseOnEmpty: true,
+      pauseOnEmptySeconds: 0,
+      stay247: false,
+      emptyVcDisconnectMinutes: 30,
+    });
+    const membersMap = new Map<string, MockVcMember[]>([[guildId, []]]);
+    const toasts: string[] = [];
+    const statuses: string[] = [];
+    const svc = new MusicService(
+      makeMockClient(membersMap),
+      db,
+      undefined,
+      (_g, _lvl, msg) => toasts.push(msg)
+    );
+    svc.setVoiceStatusHandler((_g, msg) => statuses.push(msg));
+
+    const { player, state } = makeMockPlayer(guildId);
+    player.queue.current = makeLavalinkTrack("t-race");
+    player.playing = true;
+    player.paused = false;
+
+    let resolvePause!: () => void;
+    (player as unknown as { pause: () => Promise<Player> }).pause = () => {
+      state.pauseCalls += 1;
+      player.paused = true;
+      player.playing = false;
+      return new Promise<Player>((resolve) => {
+        resolvePause = () => resolve(player);
+      });
+    };
+    (svc.manager as unknown as { players: Map<string, Player> }).players.set(guildId, player);
+
+    // 1. VC empties -> pause request in flight
+    svc.handleVoiceChannelEmpty(guildId, "vc-1");
+    expect(state.pauseCalls).toBe(1);
+
+    // 2. Listener rejoins before pause() resolves
+    membersMap.set(guildId, [makeMember("u-rejoin")]);
+    svc.handleVoiceChannelOccupied(guildId);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(state.resumeCalls).toBe(1);
+    expect(player.paused).toBe(false);
+
+    // 3. Original pause() resolves late -> must NOT schedule disconnect or post paused toast/status
+    resolvePause();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(toasts.some((m) => /Paused playback/i.test(m))).toBe(false);
+    expect(statuses.some((m) => /playback paused/i.test(m))).toBe(false);
+    expect(svc.serializePlayer(guildId).autoPausedEmptyVc).toBe(false);
+
+    await svc.destroy();
+  });
 });

@@ -3,6 +3,16 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.4.12] - 2026-12-25
+
+- Fixed **Empty Voice Channel Auto-Pause Race Conditions & Stale State Bugs** (`server/music.ts`, `server/bot.ts`, `tests/music-engine.test.ts`):
+  - Passed `overrideVcId` through `handleVoiceChannelEmpty()` into `pauseForEmptyVoice()` and prioritized Discord's live `guild.members.me?.voice.channelId` over `lavalink-client`'s asynchronously updated `player.voiceChannelId` so moving the bot into an empty voice channel no longer aborts auto-pause silently.
+  - Rolled back `lavalink-client`'s optimistic `player.paused` / `player.playing` mutations when `player.pause()` or `player.resume()` rejects, preventing local state from getting stuck out of sync with Lavalink and blocking future auto-pause/auto-resume triggers.
+  - Guarded `pauseForEmptyVoice()` after `await player.pause()` against a listener rejoining or manual playback changes mid-flight so stale pause toasts, embeds, and disconnect timers are suppressed.
+  - Added concise `[Music]` auto-pause and auto-resume log entries for easier diagnosis in System Debug Logs.
+  - Added regression tests covering bot moves with stale `player.voiceChannelId`, failed `player.pause()` rollback + retry, and mid-flight rejoin races.
+- Bumped version to `0.4.12` across `package.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/splash/index.html`, and `windows/manager-ui.ts`.
+
 ## [0.4.11] - 2026-12-22
 
 - Fixed **Empty / Deafened Voice Channel Auto-Pause Consistency** (`server/music.ts`, `SettingsView.tsx`, `tests/music-engine.test.ts`):
