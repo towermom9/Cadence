@@ -57,22 +57,31 @@ export function resolveTimelineDropTarget(
     return { target: last.item, position: "below" };
   }
 
-  let best = compatible[0];
+  let bestIdx = 0;
   let bestDist = Infinity;
-  let bestCenter = (best.top + best.bottom) / 2;
+  let bestCenter = (compatible[0].top + compatible[0].bottom) / 2;
 
-  for (const candidate of compatible) {
+  for (let i = 0; i < compatible.length; i += 1) {
+    const candidate = compatible[i];
     const center = (candidate.top + candidate.bottom) / 2;
     const dist = Math.abs(clientY - center);
     if (dist < bestDist) {
       bestDist = dist;
-      best = candidate;
+      bestIdx = i;
       bestCenter = center;
     }
   }
 
+  let targetIdx = bestIdx;
+  let position: "above" | "below" = clientY >= bestCenter ? "below" : "above";
+  // Canonicalize internal gaps to one single edge (top of the lower row) so moving across a gap never jumps or double-triggers
+  if (position === "below" && targetIdx < compatible.length - 1) {
+    targetIdx += 1;
+    position = "above";
+  }
+
   return {
-    target: best.item,
-    position: clientY >= bestCenter ? "below" : "above",
+    target: compatible[targetIdx].item,
+    position,
   };
 }

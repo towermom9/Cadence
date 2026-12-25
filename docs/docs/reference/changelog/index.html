@@ -72,7 +72,19 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-4-15">v0.4.15 <span class="release-badge">Latest</span> <span class="release-date">2026-12-25</span></h2>
+        <h2 id="v0-4-16">v0.4.16 <span class="release-badge">Latest</span> <span class="release-date">2026-12-25</span></h2>
+        <ul>
+          <li>Fixed <strong>Queue Drag Drop-Line Jumping &amp; Duplicate Haptics</strong> (<code>web/src/utils/queueDrag.ts</code>, <code>web/src/components/NowPlayingView.tsx</code>, <code>tests/queueDrag.test.ts</code>):</li>
+          <li>Canonicalized internal timeline drop gaps across <code>previous</code>, <code>current</code>, <code>manual</code>, and <code>autoplay</code> rows in both mobile touch hit-testing (<code>resolveTimelineDropTarget</code>) and desktop HTML5 <code>onDragOver</code> so crossing from the lower half of row <code>i</code> into the upper half of row <code>i + 1</code> always resolves to one single <code>{ target: lowerRow, position: &quot;above&quot; }</code> slot instead of jumping between two indicator lines or firing a duplicate haptic tick (keeping <code>&quot;below&quot;</code> strictly for the last compatible row).</li>
+          <li>Added the missing <code>!isDraggingCurrent</code> guard on the <code>current</code> row's drop-line indicators so dragging the active track over itself never renders an accent drop line.</li>
+          <li>Moved <code>opacity-65</code> onto the inner content wrapper of <code>previous</code> queue rows so the <code>3px</code> <code>--cadence-accent</code> drop indicator stays at full brightness across all four timeline sections.</li>
+          <li>Added regression tests in <code>tests/queueDrag.test.ts</code> covering gap canonicalization across <code>previous -&gt; current</code>, <code>current -&gt; manual</code>, <code>manual -&gt; manual</code>, and <code>autoplay -&gt; autoplay</code> boundaries.</li>
+          <li>Fixed <strong>Stale <code>index.html</code> Caching on Reload</strong> (<code>server/web.ts</code>):</li>
+          <li>Set <code>Cache-Control: no-cache</code> on static <code>/</code> and <code>/index.html</code> responses before <code>serveStatic</code> so browsers always load fresh hashed Vite JS bundles after updates.</li>
+          <li>Bumped version to <code>0.4.16</code> across <code>package.json</code>, <code>desktop/src-tauri/tauri.conf.json</code>, <code>desktop/src-tauri/Cargo.toml</code>, <code>desktop/splash/index.html</code>, and <code>windows/manager-ui.ts</code>.</li>
+        </ul>
+
+        <h2 id="v0-4-15">v0.4.15 <span class="release-date">2026-12-25</span></h2>
         <ul>
           <li>Polished <strong>Web &amp; Mobile Dashboard UX, Motion, and Accessibility</strong> (<code>web/src/</code>):</li>
           <li>Fixed duplicate <code>--cadence-accent</code> drop-line highlight when dragging a queue track below the last manual track in <code>NowPlayingView.tsx</code> (kept the Autoplay divider drop zone intact).</li>

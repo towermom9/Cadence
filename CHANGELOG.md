@@ -3,6 +3,17 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.4.16] - 2026-12-25
+
+- Fixed **Queue Drag Drop-Line Jumping & Duplicate Haptics** (`web/src/utils/queueDrag.ts`, `web/src/components/NowPlayingView.tsx`, `tests/queueDrag.test.ts`):
+  - Canonicalized internal timeline drop gaps across `previous`, `current`, `manual`, and `autoplay` rows in both mobile touch hit-testing (`resolveTimelineDropTarget`) and desktop HTML5 `onDragOver` so crossing from the lower half of row `i` into the upper half of row `i + 1` always resolves to one single `{ target: lowerRow, position: "above" }` slot instead of jumping between two indicator lines or firing a duplicate haptic tick (keeping `"below"` strictly for the last compatible row).
+  - Added the missing `!isDraggingCurrent` guard on the `current` row's drop-line indicators so dragging the active track over itself never renders an accent drop line.
+  - Moved `opacity-65` onto the inner content wrapper of `previous` queue rows so the `3px` `--cadence-accent` drop indicator stays at full brightness across all four timeline sections.
+  - Added regression tests in `tests/queueDrag.test.ts` covering gap canonicalization across `previous -> current`, `current -> manual`, `manual -> manual`, and `autoplay -> autoplay` boundaries.
+- Fixed **Stale `index.html` Caching on Reload** (`server/web.ts`):
+  - Set `Cache-Control: no-cache` on static `/` and `/index.html` responses before `serveStatic` so browsers always load fresh hashed Vite JS bundles after updates.
+- Bumped version to `0.4.16` across `package.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/splash/index.html`, and `windows/manager-ui.ts`.
+
 ## [0.4.15] - 2026-12-25
 
 - Polished **Web & Mobile Dashboard UX, Motion, and Accessibility** (`web/src/`):

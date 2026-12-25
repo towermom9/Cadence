@@ -1314,6 +1314,83 @@ export function NowPlayingView({
     return { manualEntries: manual, autoplayEntries: auto };
   }, [queue]);
 
+  // Canonicalize desktop HTML5 drag-over slots so every internal gap maps to one edge (above the lower row)
+  const canonicalizeTimelineDrop = useCallback(
+    (
+      target: DragTimelineItem,
+      pos: "above" | "below"
+    ): { target: DragTimelineItem; position: "above" | "below" } => {
+      if (pos !== "below") return { target, position: pos };
+
+      if (target.section === "previous") {
+        const nextPrev = previousEntries[target.displayIdx + 1];
+        if (nextPrev) {
+          return {
+            target: {
+              section: "previous",
+              prevIndex: nextPrev.prevIndex,
+              displayIdx: target.displayIdx + 1,
+            },
+            position: "above",
+          };
+        }
+        if (current) {
+          return { target: { section: "current" }, position: "above" };
+        }
+        const firstManual = manualEntries[0];
+        if (firstManual) {
+          return {
+            target: { section: "manual", queueIndex: firstManual.queueIndex },
+            position: "above",
+          };
+        }
+        return { target, position: "below" };
+      }
+
+      if (target.section === "current") {
+        const firstManual = manualEntries[0];
+        if (firstManual) {
+          return {
+            target: { section: "manual", queueIndex: firstManual.queueIndex },
+            position: "above",
+          };
+        }
+        return { target, position: "below" };
+      }
+
+      if (target.section === "manual") {
+        const curManualPos = manualEntries.findIndex(
+          (entry) => entry.queueIndex === target.queueIndex
+        );
+        const nextManual = curManualPos >= 0 ? manualEntries[curManualPos + 1] : undefined;
+        if (nextManual) {
+          return {
+            target: { section: "manual", queueIndex: nextManual.queueIndex },
+            position: "above",
+          };
+        }
+        return { target, position: "below" };
+      }
+
+      if (target.section === "autoplay") {
+        const curAutoPos = autoplayEntries.findIndex(
+          (entry) => entry.queueIndex === target.queueIndex
+        );
+        const nextAuto = curAutoPos >= 0 ? autoplayEntries[curAutoPos + 1] : undefined;
+        if (nextAuto) {
+          return {
+            target: { section: "autoplay", queueIndex: nextAuto.queueIndex },
+            position: "above",
+          };
+        }
+        return { target, position: "below" };
+      }
+
+      return { target, position: pos };
+    },
+    [autoplayEntries, current, manualEntries, previousEntries]
+  );
+
   const activeLyricsTrack = lyricsSubjectTrack ?? current;
   const canSeekLyrics = Boolean(
     current &&
@@ -3044,19 +3121,25 @@ export function NowPlayingView({
                       e.preventDefault();
                       e.dataTransfer.dropEffect = "move";
                       const rect = e.currentTarget.getBoundingClientRect();
-                      const pos = e.clientY >= rect.top + rect.height / 2 ? "below" : "above";
+                      const rawPos = e.clientY >= rect.top + rect.height / 2 ? "below" : "above";
+                      const canonical = canonicalizeTimelineDrop(targetItem, rawPos);
                       if (
-                        dragTarget?.section !== "previous" ||
-                        dragTarget.prevIndex !== prevIndex ||
-                        dragOverPosition !== pos
+                        !isSameDragTimelineItem(dragTarget, canonical.target) ||
+                        dragOverPosition !== canonical.position
                       ) {
-                        setDragTarget(targetItem);
-                        setDragOverPosition(pos);
+                        setDragTarget(canonical.target);
+                        setDragOverPosition(canonical.position);
                       }
                     }}
                     onDrop={(e) => {
                       e.preventDefault();
-                      handleTimelineDrop({ section: "previous", prevIndex, displayIdx });
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const rawPos = e.clientY >= rect.top + rect.height / 2 ? "below" : "above";
+                      const canonical = canonicalizeTimelineDrop(
+                        { section: "previous", prevIndex, displayIdx },
+                        rawPos
+                      );
+                      handleTimelineDrop(canonical.target, dragSource, canonical.position);
                     }}
                     onDragEnd={resetDragState}
                     onClick={() => {
@@ -3066,8 +3149,8 @@ export function NowPlayingView({
                     onContextMenu={(e) =>
                       onTrackContextMenu(e, track, { previousIndex: prevIndex })
                     }
-                    className={`group relative flex cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 opacity-65 transition hover:bg-white/[0.06] hover:opacity-100 ${
-                      isDragging ? "bg-white/[0.12] ring-1 ring-white/25 opacity-75" : ""
+                    className={`group relative rounded-lg transition hover:bg-white/[0.06] ${
+                      isDragging ? "bg-white/[0.12] ring-1 ring-white/25" : ""
                     }`}
                   >
                     {isOver && dragOverPosition === "above" && (
@@ -3082,6 +3165,11 @@ export function NowPlayingView({
                         className="pointer-events-none absolute inset-x-2 bottom-0 z-20 h-[3px] rounded-full"
                       />
                     )}
+                    <div
+                      className={`flex cursor-pointer items-center gap-3 px-2.5 py-2 transition-opacity ${
+                        isDragging ? "opacity-75" : "opacity-65 group-hover:opacity-100"
+                      }`}
+                    >
                     {privileged && (
                       <button
                         type="button"
@@ -3212,6 +3300,7 @@ export function NowPlayingView({
                         <Equal className="h-4 w-4" />
                       </button>
                     )}
+                    </div>
                   </div>
                   </SwipeableQueueRow>
                 );
@@ -3246,10 +3335,14 @@ export function NowPlayingView({
                       e.preventDefault();
                       e.dataTransfer.dropEffect = "move";
                       const rect = e.currentTarget.getBoundingClientRect();
-                      const pos = e.clientY >= rect.top + rect.height / 2 ? "below" : "above";
-                      if (dragTarget?.section !== "current" || dragOverPosition !== pos) {
-                        setDragTarget({ section: "current" });
-                        setDragOverPosition(pos);
+                      const rawPos = e.clientY >= rect.top + rect.height / 2 ? "below" : "above";
+                      const canonical = canonicalizeTimelineDrop({ section: "current" }, rawPos);
+                      if (
+                        !isSameDragTimelineItem(dragTarget, canonical.target) ||
+                        dragOverPosition !== canonical.position
+                      ) {
+                        setDragTarget(canonical.target);
+                        setDragOverPosition(canonical.position);
                       }
                     }}
                     onDrop={(e) => {
@@ -3259,30 +3352,9 @@ export function NowPlayingView({
                       }
                       e.preventDefault();
                       const rect = e.currentTarget.getBoundingClientRect();
-                      const pos = e.clientY >= rect.top + rect.height / 2 ? "below" : "above";
-                      if (dragSource.section === "manual") {
-                        markJustDragged();
-                        const from = dragSource.queueIndex;
-                        resetDragState();
-                        if (pos === "above") {
-                          onMoveQueueToPrevious(from, 0);
-                        } else if (from !== 0) {
-                          onMoveTrack(from, 0);
-                        }
-                      } else if (dragSource.section === "previous") {
-                        markJustDragged();
-                        const fromPrev = dragSource.prevIndex;
-                        resetDragState();
-                        if (pos === "above") {
-                          if (fromPrev !== 0) {
-                            onMovePreviousTrack(fromPrev, 0);
-                          }
-                        } else {
-                          onMovePreviousToQueue(fromPrev, 0);
-                        }
-                      } else {
-                        resetDragState();
-                      }
+                      const rawPos = e.clientY >= rect.top + rect.height / 2 ? "below" : "above";
+                      const canonical = canonicalizeTimelineDrop({ section: "current" }, rawPos);
+                      handleTimelineDrop(canonical.target, dragSource, canonical.position);
                     }}
                     onDragEnd={resetDragState}
                     onContextMenu={(e) => onTrackContextMenu(e, current, { isCurrent: true })}
@@ -3290,18 +3362,22 @@ export function NowPlayingView({
                       isDraggingCurrent ? "bg-white/[0.12] ring-1 ring-white/25 opacity-75" : ""
                     }`}
                   >
-                    {dragTarget?.section === "current" && dragOverPosition === "above" && (
-                      <div
-                        style={{ backgroundColor: "var(--cadence-accent)" }}
-                        className="pointer-events-none absolute inset-x-2 top-0 z-20 h-[3px] rounded-full"
-                      />
-                    )}
-                    {dragTarget?.section === "current" && dragOverPosition === "below" && (
-                      <div
-                        style={{ backgroundColor: "var(--cadence-accent)" }}
-                        className="pointer-events-none absolute inset-x-2 bottom-0 z-20 h-[3px] rounded-full"
-                      />
-                    )}
+                    {dragTarget?.section === "current" &&
+                      !isDraggingCurrent &&
+                      dragOverPosition === "above" && (
+                        <div
+                          style={{ backgroundColor: "var(--cadence-accent)" }}
+                          className="pointer-events-none absolute inset-x-2 top-0 z-20 h-[3px] rounded-full"
+                        />
+                      )}
+                    {dragTarget?.section === "current" &&
+                      !isDraggingCurrent &&
+                      dragOverPosition === "below" && (
+                        <div
+                          style={{ backgroundColor: "var(--cadence-accent)" }}
+                          className="pointer-events-none absolute inset-x-2 bottom-0 z-20 h-[3px] rounded-full"
+                        />
+                      )}
                     {privileged && (
                       <button
                         type="button"
@@ -3475,19 +3551,25 @@ export function NowPlayingView({
                       e.preventDefault();
                       e.dataTransfer.dropEffect = "move";
                       const rect = e.currentTarget.getBoundingClientRect();
-                      const pos = e.clientY >= rect.top + rect.height / 2 ? "below" : "above";
+                      const rawPos = e.clientY >= rect.top + rect.height / 2 ? "below" : "above";
+                      const canonical = canonicalizeTimelineDrop(targetItem, rawPos);
                       if (
-                        dragTarget?.section !== "manual" ||
-                        dragTarget.queueIndex !== queueIndex ||
-                        dragOverPosition !== pos
+                        !isSameDragTimelineItem(dragTarget, canonical.target) ||
+                        dragOverPosition !== canonical.position
                       ) {
-                        setDragTarget(targetItem);
-                        setDragOverPosition(pos);
+                        setDragTarget(canonical.target);
+                        setDragOverPosition(canonical.position);
                       }
                     }}
                     onDrop={(e) => {
                       e.preventDefault();
-                      handleTimelineDrop({ section: "manual", queueIndex });
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const rawPos = e.clientY >= rect.top + rect.height / 2 ? "below" : "above";
+                      const canonical = canonicalizeTimelineDrop(
+                        { section: "manual", queueIndex },
+                        rawPos
+                      );
+                      handleTimelineDrop(canonical.target, dragSource, canonical.position);
                     }}
                     onDragEnd={resetDragState}
                     onClick={() => {
@@ -3685,7 +3767,11 @@ export function NowPlayingView({
                   }
                   e.preventDefault();
                   const lastManual = manualEntries[manualEntries.length - 1];
-                  handleTimelineDrop({ section: "manual", queueIndex: lastManual.queueIndex });
+                  handleTimelineDrop(
+                    { section: "manual", queueIndex: lastManual.queueIndex },
+                    dragSource,
+                    "below"
+                  );
                 }}
                 className="relative mt-4 border-t border-white/10 px-2.5 pb-2 pt-3.5"
               >
@@ -3800,19 +3886,25 @@ export function NowPlayingView({
                           e.preventDefault();
                           e.dataTransfer.dropEffect = "move";
                           const rect = e.currentTarget.getBoundingClientRect();
-                          const pos = e.clientY >= rect.top + rect.height / 2 ? "below" : "above";
+                          const rawPos = e.clientY >= rect.top + rect.height / 2 ? "below" : "above";
+                          const canonical = canonicalizeTimelineDrop(targetItem, rawPos);
                           if (
-                            dragTarget?.section !== "autoplay" ||
-                            dragTarget.queueIndex !== queueIndex ||
-                            dragOverPosition !== pos
+                            !isSameDragTimelineItem(dragTarget, canonical.target) ||
+                            dragOverPosition !== canonical.position
                           ) {
-                            setDragTarget(targetItem);
-                            setDragOverPosition(pos);
+                            setDragTarget(canonical.target);
+                            setDragOverPosition(canonical.position);
                           }
                         }}
                         onDrop={(e) => {
                           e.preventDefault();
-                          handleTimelineDrop({ section: "autoplay", queueIndex });
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const rawPos = e.clientY >= rect.top + rect.height / 2 ? "below" : "above";
+                          const canonical = canonicalizeTimelineDrop(
+                            { section: "autoplay", queueIndex },
+                            rawPos
+                          );
+                          handleTimelineDrop(canonical.target, dragSource, canonical.position);
                         }}
                         onDragEnd={resetDragState}
                         onClick={() => {

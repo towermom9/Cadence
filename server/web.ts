@@ -1726,6 +1726,14 @@ export function createWebApp(
         c.header("Cache-Control", "public, max-age=31536000, immutable");
       }
     });
+    for (const entryPath of ["/", "/index.html"]) {
+      app.use(entryPath, async (c, next) => {
+        await next();
+        if (c.res.status === 200) {
+          c.header("Cache-Control", "no-cache");
+        }
+      });
+    }
     app.use("/*", serveStatic({ root: "./web/dist" }));
   }
 
