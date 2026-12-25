@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import {
+  Activity,
   AlertTriangle,
   Ban,
   BarChart3,
@@ -18,17 +19,20 @@ import {
   MessageSquare,
   Mic2,
   Palette,
+  Pause,
   Play,
   Plus,
   Radio,
   RefreshCw,
   RotateCcw,
   Scissors,
+  Search,
   Server,
   ShieldCheck,
   SkipForward,
   Sparkles,
   Terminal,
+  Trash2,
   Upload,
   Users,
   Volume2,
@@ -486,6 +490,16 @@ export function SettingsView({
   const [sysText, setSysText] = useState("");
   const [sysLoading, setSysLoading] = useState(false);
   const [sysError, setSysError] = useState<string | null>(null);
+  const [logLevelFilter, setLogLevelFilter] = useState<"all" | "error" | "warn" | "info">("all");
+  const [logCategoryFilter, setLogCategoryFilter] = useState<
+    "all" | "Music" | "Voice" | "Lavalink" | "Bot" | "WS"
+  >("all");
+  const [logSearch, setLogSearch] = useState("");
+  const [logLivePolling, setLogLivePolling] = useState(false);
+  const [logNewestFirst, setLogNewestFirst] = useState(true);
+  const [logWrapLines, setLogWrapLines] = useState(true);
+  const [copiedFilteredLogs, setCopiedFilteredLogs] = useState(false);
+  const [clearingLogs, setClearingLogs] = useState(false);
   const [updateChecking, setUpdateChecking] = useState(false);
   const [copiedLogs, setCopiedLogs] = useState(false);
   const [domainInput, setDomainInput] = useState("");
@@ -514,11 +528,14 @@ export function SettingsView({
     }
   }, [canAccessServerSettings, canAccessSystemSettings, tab]);
 
-  const loadSystemLogs = useCallback(async () => {
-    setSysLoading(true);
-    setSysError(null);
+  const loadSystemLogs = useCallback(async (opts?: { silent?: boolean }) => {
+    const silent = Boolean(opts?.silent);
+    if (!silent) {
+      setSysLoading(true);
+      setSysError(null);
+    }
     try {
-      const res = await fetch(resolveApiUrl("/api/system/logs"), {
+      const res = await fetch(resolveApiUrl("/api/system/logs?limit=500"), {
         headers: getActivityHeaders(),
       });
       if (!res.ok) {
@@ -531,25 +548,59 @@ export function SettingsView({
       };
       if (data.info) {
         setSysInfo(data.info);
-        if (data.info.domain?.dashboardUrl) {
-          setDomainInput(data.info.domain.dashboardUrl);
-        }
-        if (typeof data.info.trackStuckTimeoutMs === "number") {
-          setStuckTimeoutSec(Math.max(5, Math.min(60, Math.round(data.info.trackStuckTimeoutMs / 1000))));
-        }
-        if (data.info.timezone) {
-          setSystemTimezone(normalizeTimeZone(data.info.timezone, "UTC"));
-        }
-        if (typeof data.info.ownerOnlyInvites === "boolean") {
-          setOwnerOnlyInvites(data.info.ownerOnlyInvites);
+        if (!silent) {
+          if (data.info.domain?.dashboardUrl) {
+            setDomainInput(data.info.domain.dashboardUrl);
+          }
+          if (typeof data.info.trackStuckTimeoutMs === "number") {
+            setStuckTimeoutSec(
+              Math.max(5, Math.min(60, Math.round(data.info.trackStuckTimeoutMs / 1000)))
+            );
+          }
+          if (data.info.timezone) {
+            setSystemTimezone(normalizeTimeZone(data.info.timezone, "UTC"));
+          }
+          if (typeof data.info.ownerOnlyInvites === "boolean") {
+            setOwnerOnlyInvites(data.info.ownerOnlyInvites);
+          }
         }
       }
       setSysLogs(data.logs ?? []);
       setSysText(data.text ?? "");
     } catch (error) {
-      setSysError(error instanceof Error ? error.message : "Failed to load system diagnostics.");
+      if (!silent) {
+        setSysError(error instanceof Error ? error.message : "Failed to load system diagnostics.");
+      }
     } finally {
-      setSysLoading(false);
+      if (!silent) {
+        setSysLoading(false);
+      }
+    }
+  }, []);
+
+  const handleClearSystemLogs = useCallback(async () => {
+    setClearingLogs(true);
+    setSysError(null);
+    try {
+      const res = await fetch(resolveApiUrl("/api/system/logs/clear"), {
+        method: "POST",
+        headers: getActivityHeaders(),
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const data = (await res.json()) as {
+        info?: SystemInfoDTO;
+        logs?: DebugLogEntryDTO[];
+        text?: string;
+      };
+      if (data.info) setSysInfo(data.info);
+      setSysLogs(data.logs ?? []);
+      setSysText(data.text ?? "");
+    } catch (error) {
+      setSysError(error instanceof Error ? error.message : "Failed to clear logs.");
+    } finally {
+      setClearingLogs(false);
     }
   }, []);
 
@@ -558,6 +609,45 @@ export function SettingsView({
       void loadSystemLogs();
     }
   }, [canAccessSystemSettings, loadSystemLogs, tab]);
+
+  useEffect(() => {
+    if (tab !== "system" || !canAccessSystemSettings || !logLivePolling) return;
+    const id = window.setInterval(() => {
+      void loadSystemLogs({ silent: true });
+    }, 3000);
+    return () => window.clearInterval(id);
+  }, [canAccessSystemSettings, loadSystemLogs, logLivePolling, tab]);
+
+  const logCounts = useMemo(() => {
+    let error = 0;
+    let warn = 0;
+    let info = 0;
+    for (const entry of sysLogs) {
+      if (entry.level === "error") error += 1;
+      else if (entry.level === "warn") warn += 1;
+      else info += 1;
+    }
+    return { total: sysLogs.length, error, warn, info };
+  }, [sysLogs]);
+
+  const filteredSysLogs = useMemo(() => {
+    const query = logSearch.trim().toLowerCase();
+    const matched = sysLogs.filter((entry) => {
+      if (logLevelFilter === "error" && entry.level !== "error") return false;
+      if (logLevelFilter === "warn" && entry.level !== "warn") return false;
+      if (logLevelFilter === "info" && entry.level !== "info" && entry.level !== "log") {
+        return false;
+      }
+      if (logCategoryFilter !== "all") {
+        const tagMatch = entry.message.match(/^\[([A-Za-z0-9_-]+)\]/);
+        const tag = tagMatch ? tagMatch[1] : "";
+        if (tag.toLowerCase() !== logCategoryFilter.toLowerCase()) return false;
+      }
+      if (query && !entry.message.toLowerCase().includes(query)) return false;
+      return true;
+    });
+    return logNewestFirst ? matched.toReversed() : matched;
+  }, [logCategoryFilter, logLevelFilter, logNewestFirst, logSearch, sysLogs]);
 
   const handleSaveDomain = useCallback(async () => {
     const clean = domainInput.trim().replace(/\/+$/, "");
@@ -3588,13 +3678,26 @@ export function SettingsView({
                   type="button"
                   disabled={!sysInfo && !sysText}
                   onClick={async () => {
+                    const summary = sysInfo?.logSummary;
+                    const summaryLine = summary
+                      ? `(${summary.total} buffered: ${summary.error} error, ${summary.warn} warn, ${summary.info} info, ${summary.log} log)`
+                      : `(${sysLogs.length} captured)`;
                     const bundle = [
                       `# Cadence Debug Report`,
+                      `# Generated: ${new Date().toISOString()}`,
+                      ``,
+                      `## System Info`,
                       sysInfo ? JSON.stringify(sysInfo, null, 2) : "",
-                      "",
+                      ``,
+                      `## Active Players (${sysInfo?.activePlayers?.length ?? 0})`,
+                      sysInfo?.activePlayers && sysInfo.activePlayers.length > 0
+                        ? JSON.stringify(sysInfo.activePlayers, null, 2)
+                        : "[] (no active voice players)",
+                      ``,
+                      `## Recent Server Logs ${summaryLine}`,
                       sysText || "(no logs captured yet)",
                     ]
-                      .filter(Boolean)
+                      .filter((line) => line !== undefined)
                       .join("\n");
                     try {
                       await navigator.clipboard.writeText(bundle);
@@ -4411,38 +4514,412 @@ export function SettingsView({
                     </details>
                   </section>
 
+                  {/* Live Voice & Player Diagnostics */}
                   <section className="space-y-3 rounded-2xl border border-white/10 bg-[#121212] p-5">
-                    <div className="flex items-center justify-between">
-                      <h4 className="text-sm font-semibold text-white">
-                        Recent Server Logs ({sysLogs.length} / {sysInfo.logCount} buffered)
-                      </h4>
-                      <span className="text-[11px] text-zinc-500">Secrets redacted automatically</span>
-                    </div>
-                    <div className="max-h-80 overflow-y-auto rounded-xl border border-white/10 bg-[#080808] p-3 font-mono text-[11px] leading-relaxed">
-                      {sysLogs.length === 0 ? (
-                        <p className="text-zinc-500">No log lines captured yet.</p>
-                      ) : (
-                        sysLogs.map((entry, idx) => (
-                          <div key={`${entry.ts}-${idx}`} className="flex gap-2 border-b border-white/[0.03] py-0.5 last:border-b-0">
-                            <span className="shrink-0 text-zinc-600">
-                              {new Date(entry.ts).toISOString().slice(11, 19)}
-                            </span>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Activity className="h-4 w-4 text-zinc-400" />
+                        <h4 className="text-sm font-semibold text-white">
+                          Live Voice &amp; Player Diagnostics ({sysInfo.activePlayers?.length ?? 0} active)
+                        </h4>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        {sysInfo.bot && (
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-zinc-300 tabular-nums">
                             <span
-                              className={`w-12 shrink-0 uppercase ${
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                sysInfo.bot.ready ? "bg-emerald-400" : "bg-rose-400"
+                              }`}
+                            />
+                            Gateway: {sysInfo.bot.ready ? "Ready" : "Offline"}
+                            {sysInfo.bot.wsPingMs !== null ? ` (${sysInfo.bot.wsPingMs}ms)` : ""}
+                            {" · "}
+                            {sysInfo.bot.guildCount} {sysInfo.bot.guildCount === 1 ? "server" : "servers"}
+                          </span>
+                        )}
+                        {sysInfo.lavalink.stats && (
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-zinc-300 tabular-nums">
+                            Lavalink: {sysInfo.lavalink.stats.playingPlayers}/
+                            {sysInfo.lavalink.stats.players} playing ·{" "}
+                            {Math.round(sysInfo.lavalink.stats.cpuLoad * 100)}% CPU ·{" "}
+                            {sysInfo.lavalink.stats.memoryUsedMb}/
+                            {sysInfo.lavalink.stats.memoryReservableMb} MB
+                            {typeof sysInfo.lavalink.stats.frameDeficit === "number" &&
+                            sysInfo.lavalink.stats.frameDeficit > 0
+                              ? ` · ${sysInfo.lavalink.stats.frameDeficit} deficit`
+                              : ""}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {!sysInfo.activePlayers || sysInfo.activePlayers.length === 0 ? (
+                      <p className="rounded-xl border border-white/8 bg-[#0b0b0b] px-3.5 py-3 text-xs text-zinc-400">
+                        No active voice players right now. Start playback in a voice channel to inspect live player state, listener counts, and empty-VC auto-pause status.
+                      </p>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {sysInfo.activePlayers.map((p) => {
+                          const vcMismatch =
+                            p.playerVoiceChannelId &&
+                            p.botMemberVoiceChannelId &&
+                            p.playerVoiceChannelId !== p.botMemberVoiceChannelId;
+                          const formatPos = (ms: number) => {
+                            const totalSec = Math.max(0, Math.floor(ms / 1000));
+                            const mins = Math.floor(totalSec / 60);
+                            const secs = totalSec % 60;
+                            return `${mins}:${String(secs).padStart(2, "0")}`;
+                          };
+                          return (
+                            <div
+                              key={p.guildId}
+                              className="space-y-2 rounded-xl border border-white/10 bg-[#0b0b0b] p-3.5 text-xs"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <span className="font-semibold text-white">{p.guildName}</span>
+                                  <span className="ml-2 font-mono text-[11px] text-zinc-500">
+                                    {p.voiceChannelName ? `#${p.voiceChannelName}` : p.botMemberVoiceChannelId ?? p.playerVoiceChannelId ?? "No VC"}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                  {p.autoPausedEmptyVc ? (
+                                    <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 font-medium text-amber-200">
+                                      <Pause className="h-3 w-3" />
+                                      Auto-Paused (Empty VC)
+                                    </span>
+                                  ) : p.paused ? (
+                                    <span className="inline-flex items-center gap-1 rounded-full border border-zinc-500/35 bg-white/10 px-2 py-0.5 font-medium text-zinc-200">
+                                      <Pause className="h-3 w-3" />
+                                      Paused
+                                    </span>
+                                  ) : p.playing ? (
+                                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-200">
+                                      <Play className="h-3 w-3" />
+                                      Playing
+                                    </span>
+                                  ) : (
+                                    <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-zinc-400">
+                                      Idle
+                                    </span>
+                                  )}
+                                  {p.holdingPausedTrack && (
+                                    <span className="rounded-full border border-sky-500/35 bg-sky-500/15 px-2 py-0.5 font-medium text-sky-200">
+                                      Track Held
+                                    </span>
+                                  )}
+                                  {p.hasEmptyVcTimer && (
+                                    <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-amber-300">
+                                      Pause Countdown
+                                    </span>
+                                  )}
+                                  {vcMismatch && (
+                                    <span className="rounded-full border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 font-medium text-rose-200">
+                                      VC ID Mismatch
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              {p.currentTrack && (
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-300">
+                                  <span className="min-w-0 truncate">
+                                    <span className="text-zinc-500">Track:</span>{" "}
+                                    <strong className="font-medium text-zinc-100">
+                                      {p.currentTrack.title}
+                                    </strong>{" "}
+                                    <span className="text-zinc-400">({p.currentTrack.sourceName})</span>
+                                  </span>
+                                  <span className="shrink-0 font-mono text-zinc-400 tabular-nums">
+                                    {p.currentTrack.isStream
+                                      ? "LIVE"
+                                      : `${formatPos(p.currentTrack.positionMs)} / ${formatPos(p.currentTrack.durationMs)}`}
+                                    {" · "}Q: {p.manualQueueLength}+{p.autoplayQueueLength}auto · Vol:{" "}
+                                    {p.volume}%
+                                  </span>
+                                </div>
+                              )}
+
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-white/[0.06] pt-2 text-[11px] text-zinc-400 tabular-nums">
+                                <span>
+                                  Listeners:{" "}
+                                  <strong className="text-zinc-200">
+                                    {p.listeners.eligibleHumans} eligible
+                                  </strong>{" "}
+                                  ({p.listeners.humans} humans, {p.listeners.deafenedHumans} deafened,{" "}
+                                  {p.listeners.bots} bots)
+                                </span>
+                                <span>
+                                  Empty-VC Pause:{" "}
+                                  <strong className="text-zinc-200">
+                                    {p.settings.pauseOnEmpty
+                                      ? `ON (${p.settings.pauseOnEmptySeconds}s)`
+                                      : "OFF"}
+                                  </strong>
+                                </span>
+                                <span>
+                                  Ignore Deafened:{" "}
+                                  <strong className="text-zinc-200">
+                                    {p.settings.ignoreDeafenedListeners ? "ON" : "OFF"}
+                                  </strong>
+                                </span>
+                                <span>
+                                  24/7:{" "}
+                                  <strong className="text-zinc-200">
+                                    {p.settings.stay247 ? "ON" : "OFF"}
+                                  </strong>
+                                </span>
+                                <span>
+                                  Autoplay:{" "}
+                                  <strong className="text-zinc-200">
+                                    {p.autoplay ? "ON" : "OFF"}
+                                  </strong>
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="space-y-3 rounded-2xl border border-white/10 bg-[#121212] p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-sm font-semibold text-white">
+                          Recent Server Logs ({filteredSysLogs.length} shown / {sysInfo.logCount} buffered)
+                        </h4>
+                        <p className="text-[11px] text-zinc-500">
+                          Secrets, tokens, webhooks, emails, and external IPs are redacted automatically.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setLogLivePolling((prev) => !prev)}
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                            logLivePolling
+                              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
+                              : "border-white/15 bg-white/[0.04] text-zinc-300 hover:bg-white/10"
+                          }`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              logLivePolling ? "animate-pulse bg-emerald-400" : "bg-zinc-500"
+                            }`}
+                          />
+                          Live (3s)
+                        </button>
+                        <button
+                          type="button"
+                          disabled={filteredSysLogs.length === 0}
+                          onClick={async () => {
+                            const text = filteredSysLogs
+                              .map(
+                                (entry) =>
+                                  `[${new Date(entry.ts).toISOString()}] [${entry.level.toUpperCase()}] ${entry.message}`
+                              )
+                              .join("\n");
+                            try {
+                              await navigator.clipboard.writeText(text);
+                              setCopiedFilteredLogs(true);
+                              setTimeout(() => setCopiedFilteredLogs(false), 2000);
+                            } catch {
+                              // Ignore clipboard denial
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition hover:bg-white/10 disabled:opacity-45"
+                        >
+                          {copiedFilteredLogs ? (
+                            <>
+                              <Check className="h-3 w-3 text-emerald-400" />
+                              Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" />
+                              Copy shown
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={clearingLogs || sysInfo.logCount === 0}
+                          onClick={() => void handleClearSystemLogs()}
+                          className="inline-flex items-center gap-1 rounded-full border border-rose-500/25 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-200 transition hover:bg-rose-500/20 disabled:opacity-45"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          {clearingLogs ? "Clearing..." : "Clear"}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Filter controls */}
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="no-scrollbar flex max-w-full items-center gap-1.5 overflow-x-auto pb-0.5">
+                          {(
+                            [
+                              { id: "all", label: `All (${logCounts.total})` },
+                              { id: "error", label: `Errors (${logCounts.error})` },
+                              { id: "warn", label: `Warnings (${logCounts.warn})` },
+                              { id: "info", label: `Info (${logCounts.info})` },
+                            ] as const
+                          ).map((item) => {
+                            const active = logLevelFilter === item.id;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => setLogLevelFilter(item.id)}
+                                style={
+                                  active
+                                    ? {
+                                        backgroundColor: "var(--cadence-accent)",
+                                        color: "var(--cadence-accent-fg)",
+                                      }
+                                    : undefined
+                                }
+                                className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium transition tabular-nums ${
+                                  active
+                                    ? "shadow-sm"
+                                    : "border border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/10"
+                                }`}
+                              >
+                                {item.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="no-scrollbar flex max-w-full items-center gap-1.5 overflow-x-auto pb-0.5">
+                          {(["all", "Music", "Voice", "Lavalink", "Bot", "WS"] as const).map(
+                            (cat) => {
+                              const active = logCategoryFilter === cat;
+                              return (
+                                <button
+                                  key={cat}
+                                  type="button"
+                                  onClick={() => setLogCategoryFilter(cat)}
+                                  className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                                    active
+                                      ? "border-white/30 bg-white/15 text-white"
+                                      : "border-white/10 bg-[#0b0b0b] text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200"
+                                  }`}
+                                >
+                                  {cat === "all" ? "All sources" : `[${cat}]`}
+                                </button>
+                              );
+                            }
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="relative flex min-w-0 flex-1 items-center">
+                          <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-zinc-500" />
+                          <input
+                            type="text"
+                            value={logSearch}
+                            onChange={(e) => setLogSearch(e.target.value)}
+                            placeholder="Filter logs by keyword, guild ID, or track..."
+                            className="w-full min-w-0 rounded-xl border border-white/10 bg-[#0b0b0b] py-1.5 pl-8 pr-8 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-white/25 focus:outline-none"
+                          />
+                          {logSearch && (
+                            <button
+                              type="button"
+                              onClick={() => setLogSearch("")}
+                              aria-label="Clear log filter"
+                              className="absolute right-2 rounded-full p-0.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setLogNewestFirst((prev) => !prev)}
+                          className="shrink-0 rounded-xl border border-white/10 bg-[#0b0b0b] px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 transition hover:bg-white/[0.06]"
+                        >
+                          {logNewestFirst ? "Newest first" : "Oldest first"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setLogWrapLines((prev) => !prev)}
+                          className="shrink-0 rounded-xl border border-white/10 bg-[#0b0b0b] px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 transition hover:bg-white/[0.06]"
+                        >
+                          {logWrapLines ? "Wrap: On" : "Wrap: Off"}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="max-h-[28rem] overflow-auto rounded-xl border border-white/10 bg-[#080808] p-3 font-mono text-[11px] leading-relaxed">
+                      {filteredSysLogs.length === 0 ? (
+                        <p className="py-4 text-center text-zinc-500">
+                          {sysLogs.length === 0
+                            ? "No log lines captured yet."
+                            : "No logs match the current filters."}
+                        </p>
+                      ) : (
+                        filteredSysLogs.map((entry, idx) => {
+                          const dt = new Date(entry.ts);
+                          const timeStr = `${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}:${String(dt.getSeconds()).padStart(2, "0")}.${String(dt.getMilliseconds()).padStart(3, "0")}`;
+                          const tagMatch = entry.message.match(/^(\[[A-Za-z0-9_-]+\])\s*(.*)$/s);
+                          const tag = tagMatch ? tagMatch[1] : null;
+                          const body = tagMatch ? tagMatch[2] : entry.message;
+                          const tagClass =
+                            tag === "[Music]"
+                              ? "text-sky-300"
+                              : tag === "[Voice]"
+                                ? "text-emerald-300"
+                                : tag === "[Lavalink]"
+                                  ? "text-violet-300"
+                                  : tag === "[Bot]"
+                                    ? "text-indigo-300"
+                                    : tag === "[WS]"
+                                      ? "text-amber-200"
+                                      : "text-zinc-400";
+                          return (
+                            <div
+                              key={`${entry.ts}-${idx}`}
+                              className={`flex gap-2 border-b border-white/[0.04] py-1 last:border-b-0 ${
                                 entry.level === "error"
-                                  ? "text-rose-400"
+                                  ? "bg-rose-500/[0.04]"
                                   : entry.level === "warn"
-                                    ? "text-amber-300"
-                                    : "text-zinc-400"
+                                    ? "bg-amber-500/[0.03]"
+                                    : ""
                               }`}
                             >
-                              [{entry.level}]
-                            </span>
-                            <span className="min-w-0 whitespace-pre-wrap break-words text-zinc-200">
-                              {entry.message}
-                            </span>
-                          </div>
-                        ))
+                              <span
+                                title={dt.toISOString()}
+                                className="shrink-0 text-zinc-600 tabular-nums"
+                              >
+                                {timeStr}
+                              </span>
+                              <span
+                                className={`w-12 shrink-0 uppercase ${
+                                  entry.level === "error"
+                                    ? "font-semibold text-rose-400"
+                                    : entry.level === "warn"
+                                      ? "font-semibold text-amber-300"
+                                      : "text-zinc-400"
+                                }`}
+                              >
+                                [{entry.level}]
+                              </span>
+                              <span
+                                className={`min-w-0 text-zinc-200 ${
+                                  logWrapLines
+                                    ? "whitespace-pre-wrap break-words"
+                                    : "whitespace-pre"
+                                }`}
+                              >
+                                {tag && <span className={`mr-1.5 font-semibold ${tagClass}`}>{tag}</span>}
+                                {body}
+                              </span>
+                            </div>
+                          );
+                        })
                       )}
                     </div>
                   </section>

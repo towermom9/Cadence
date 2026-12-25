@@ -1690,8 +1690,17 @@ export class CadenceBot {
             newState.channelId === botVcId ||
             newState.id === this.client.user?.id)
         ) {
-          const humans = this.music.getHumanListenerCount(guildId, botVcId);
-          if (humans === 0) {
+          const breakdown = this.music.getVoiceListenerBreakdown(guildId, botVcId);
+          const channelChanged = oldState.channelId !== newState.channelId;
+          const deafChanged =
+            Boolean(oldState.deaf || oldState.selfDeaf || oldState.serverDeaf) !==
+            Boolean(newState.deaf || newState.selfDeaf || newState.serverDeaf);
+          if (channelChanged || deafChanged) {
+            console.log(
+              `[Voice] Guild ${guildId} vc=${botVcId}: eligible=${breakdown.eligibleHumans} (humans=${breakdown.humans}, deafened=${breakdown.deafenedHumans}, bots=${breakdown.bots}) -> ${breakdown.eligibleHumans === 0 ? "empty" : "occupied"}`
+            );
+          }
+          if (breakdown.eligibleHumans === 0) {
             this.music.handleVoiceChannelEmpty(guildId, botVcId);
           } else {
             this.music.handleVoiceChannelOccupied(guildId);

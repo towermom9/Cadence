@@ -639,6 +639,75 @@ export interface DebugLogEntryDTO {
   message: string;
 }
 
+export interface LogSummaryDTO {
+  total: number;
+  error: number;
+  warn: number;
+  info: number;
+  log: number;
+}
+
+export interface LavalinkNodeStatsDTO {
+  players: number;
+  playingPlayers: number;
+  uptimeMs: number;
+  cpuLoad: number;
+  memoryUsedMb: number;
+  memoryReservableMb: number;
+  frameDeficit: number | null;
+  frameNulled: number | null;
+}
+
+export interface ActivePlayerDiagnosticDTO {
+  guildId: string;
+  guildName: string;
+  playerVoiceChannelId: string | null;
+  botMemberVoiceChannelId: string | null;
+  voiceChannelName: string | null;
+  connected: boolean;
+  playing: boolean;
+  paused: boolean;
+  autoPausedEmptyVc: boolean;
+  holdingPausedTrack: boolean;
+  emptyVcPauseAt: number | null;
+  hasEmptyVcTimer: boolean;
+  hasEmptyVcDisconnectTimer: boolean;
+  hasInactivityTimer: boolean;
+  listeners: {
+    totalInVc: number;
+    humans: number;
+    bots: number;
+    deafenedHumans: number;
+    eligibleHumans: number;
+  };
+  currentTrack: {
+    title: string;
+    author: string;
+    sourceName: string;
+    durationMs: number;
+    positionMs: number;
+    isStream: boolean;
+  } | null;
+  queueLength: number;
+  manualQueueLength: number;
+  autoplayQueueLength: number;
+  previousLength: number;
+  repeatMode: RepeatModeType;
+  autoplay: boolean;
+  volume: number;
+  lavalinkVolume: number | null;
+  settings: {
+    pauseOnEmpty: boolean;
+    pauseOnEmptySeconds: number;
+    emptyVcDisconnectMinutes: number;
+    ignoreDeafenedListeners: boolean;
+    stay247: boolean;
+    autoplay: boolean;
+    voiceChannelStatusEnabled: boolean;
+    sponsorBlockEnabled: boolean;
+  };
+}
+
 export interface SystemInfoDTO {
   appVersion: string;
   trackStuckTimeoutMs: number;
@@ -657,16 +726,25 @@ export interface SystemInfoDTO {
     uptimeSeconds: number;
     memoryRssMb: number;
   };
+  bot?: {
+    ready: boolean;
+    guildCount: number;
+    wsPingMs: number | null;
+    wsStatus: number | null;
+  };
   lavalink: {
     connected: boolean;
     version: string | null;
     lavaplayer: string | null;
     jvm: string | null;
     plugins: { name: string; version: string }[];
+    stats?: LavalinkNodeStatsDTO | null;
   };
+  activePlayers?: ActivePlayerDiagnosticDTO[];
   dependencies: Record<string, string>;
   devDependencies: Record<string, string>;
   logCount: number;
+  logSummary?: LogSummaryDTO;
   update?: UpdateStatusDTO;
   discordActivityEnabled?: boolean;
   multiBotCount?: number;

@@ -1271,4 +1271,76 @@ describe("MusicService engine invariants", () => {
 
     await svc.destroy();
   });
+
+  test("trackEnd while auto-paused in empty VC holds the track instead of skipping and restores it on rejoin", async () => {
+    const guildId = "g-hold-empty-vc";
+    db.updateGuildSettings(guildId, {
+      pauseOnEmpty: true,
+      pauseOnEmptySeconds: 0,
+      stay247: true,
+      autoplay: true,
+      ignoreDeafenedListeners: true,
+    });
+    const membersMap = new Map<string, MockVcMember[]>([[guildId, []]]);
+    const svc = createMusic(membersMap);
+    const { player, playCalls } = makeMockPlayer(guildId);
+    const track1 = makeLavalinkTrack("t-held-1");
+    const track2 = makeLavalinkTrack("t-held-2");
+    player.queue.current = track1;
+    player.queue.tracks.push(track2);
+    player.position = 42_000;
+    player.playing = true;
+    player.paused = false;
+    (svc.manager as unknown as { players: Map<string, Player> }).players.set(guildId, player);
+
+    // 1. VC empties -> auto-pauses
+    svc.handleVoiceChannelEmpty(guildId, "vc-1");
+    await new Promise((r) => setTimeout(r, 10));
+    expect(player.paused).toBe(true);
+    expect(svc.serializePlayer(guildId).autoPausedEmptyVc).toBe(true);
+
+    // 2. Simulate Lavalink TrackEnd (e.g., stream cleanup while paused): lavalink-client shifts queue first
+    player.queue.previous.unshift(track1);
+    player.queue.current = player.queue.tracks.shift()!;
+    svc.manager.emit("trackEnd", player, track1, {
+      type: "TrackEndEvent",
+      guildId,
+      reason: "cleanup",
+    } as never);
+
+    // Synchronously right after emit("trackEnd"), player.queue.current must be null so lavalink-client skips autoSkip
+    expect(player.queue.current).toBeNull();
+    expect(player.queue.tracks[0]).toBe(track2);
+    expect(player.queue.previous.length).toBe(0);
+
+    // After microtask, held track is restored as current while staying paused
+    await new Promise((r) => setTimeout(r, 10));
+    expect(player.queue.current).toBe(track1);
+    expect(player.queue.tracks[0]).toBe(track2);
+    expect(player.paused).toBe(true);
+
+    // Diagnostics snapshot reports holdingPausedTrack and empty-VC state accurately
+    const diag = svc.getDiagnosticsSnapshot().find((d) => d.guildId === guildId);
+    expect(diag).toBeDefined();
+    expect(diag?.autoPausedEmptyVc).toBe(true);
+    expect(diag?.holdingPausedTrack).toBe(true);
+    expect(diag?.listeners.eligibleHumans).toBe(0);
+    expect(diag?.settings.pauseOnEmpty).toBe(true);
+
+    // 3. Listener joins -> replays held track at saved position instead of skipping to track2
+    membersMap.set(guildId, [makeMember("u-back")]);
+    svc.handleVoiceChannelOccupied(guildId);
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(playCalls.length).toBe(1);
+    expect(playCalls[0]).toMatchObject({
+      clientTrack: track1,
+      position: 42_000,
+      paused: false,
+      noReplace: false,
+    });
+    expect(player.queue.tracks[0]).toBe(track2);
+
+    await svc.destroy();
+  });
 });

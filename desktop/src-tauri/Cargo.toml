@@ -1,6 +1,6 @@
 [package]
 name = "cadence-desktop"
-version = "0.4.12"
+version = "0.4.13"
 description = "Cadence Manager native desktop application"
 edition = "2021"
 

@@ -12,6 +12,7 @@ import { cleanArtistTag, splitArtists } from "@shared/artists";
 import { interleaveFairQueue } from "@shared/queue";
 import { uiVolumeToLavalink } from "@shared/volume";
 import type {
+  ActivePlayerDiagnosticDTO,
   ArtistProfileDTO,
   ArtistSortMode,
   AudioOutputMode,
@@ -1860,6 +1861,10 @@ export class MusicService {
   private emptyVcDisconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private emptyVcPauseAt = new Map<string, number>();
   private autoPausedByEmptyVc = new Set<string>();
+  private pausedEmptyVcTracks = new Map<
+    string,
+    { track: Track | UnresolvedTrack; position: number }
+  >();
   private lastPositionBroadcast = new Map<string, number>();
   private sleepTimers = new Map<
     string,
@@ -2442,6 +2447,7 @@ export class MusicService {
       this.clearEmptyVcTimer(player.guildId);
       this.clearEmptyVcDisconnectTimer(player.guildId);
       this.autoPausedByEmptyVc.delete(player.guildId);
+      this.pausedEmptyVcTracks.delete(player.guildId);
       this.queueLoopWrapped.delete(player.guildId);
       this.activePlaylistNames.delete(player.guildId);
       this.activeFilters.delete(player.guildId);
@@ -2492,10 +2498,18 @@ export class MusicService {
       const sleepPausedNow = this.pendingSleepPause.delete(player.guildId);
 
       this.clearInactivityTimer(player.guildId);
-      if (this.getHumanListenerCount(player.guildId) > 0) {
+      const breakdown = this.getVoiceListenerBreakdown(player.guildId);
+      const startSettings = this.db.getGuildSettings(player.guildId);
+      const startTitle = track?.info?.title || "Unknown Track";
+      const startSource = track?.info?.sourceName || "unknown";
+      console.log(
+        `[Music] Track started in guild ${player.guildId}: "${startTitle}" (${startSource}) | eligible=${breakdown.eligibleHumans} (humans=${breakdown.humans}, deafened=${breakdown.deafenedHumans}) paused=${Boolean(player.paused)} pauseOnEmpty=${startSettings.pauseOnEmpty}`
+      );
+      if (breakdown.eligibleHumans > 0) {
         this.clearEmptyVcTimer(player.guildId);
         this.clearEmptyVcDisconnectTimer(player.guildId);
         this.autoPausedByEmptyVc.delete(player.guildId);
+        this.pausedEmptyVcTracks.delete(player.guildId);
       } else if (!sleepPausedNow && !this.emptyVcPauseTimers.has(player.guildId)) {
         this.handleVoiceChannelEmpty(player.guildId);
       }
@@ -2586,6 +2600,14 @@ export class MusicService {
     });
 
     this.manager.on("trackEnd", (player, endedTrack, payload) => {
+      const endedTitle = endedTrack?.info?.title || "Unknown Track";
+      const endedReason =
+        payload && "reason" in payload && typeof payload.reason === "string"
+          ? payload.reason
+          : "unknown";
+      console.log(
+        `[Music] Track ended in guild ${player.guildId}: "${endedTitle}" reason=${endedReason} | paused=${Boolean(player.paused)} autoPaused=${this.autoPausedByEmptyVc.has(player.guildId)} remaining=${player.queue.tracks.length}`
+      );
       if (isSpecialTrackFlag(endedTrack, "isTts") && player.queue.previous.length > 0) {
         for (let i = player.queue.previous.length - 1; i >= 0; i--) {
           if (isSpecialTrackFlag(player.queue.previous[i], "isTts")) {
@@ -2607,6 +2629,50 @@ export class MusicService {
       const pendingRecovery = this.stuckRecoveries.get(player.guildId);
       if (pendingRecovery?.recovering && pendingRecovery.execute) {
         void pendingRecovery.execute();
+        return;
+      }
+
+      if (
+        this.autoPausedByEmptyVc.has(player.guildId) &&
+        endedReason !== "replaced" &&
+        endedReason !== "stopped" &&
+        endedTrack
+      ) {
+        const duration = endedTrack.info?.duration ?? 0;
+        const rawPos = Math.max(0, player.position || 0);
+        const savedPos = duration > 0 ? Math.min(rawPos, Math.max(0, duration - 1000)) : rawPos;
+        const displaced = player.queue.current;
+        if (displaced && displaced !== endedTrack) {
+          player.queue.tracks.unshift(displaced);
+        }
+        if (player.queue.previous[0] === endedTrack) {
+          player.queue.previous.shift();
+        }
+        // Clear player.queue.current synchronously so lavalink-client's immediate post-event
+        // autoSkip check skips calling player.play({ noReplace: true }), then restore the held track.
+        player.queue.current = null;
+        player.paused = true;
+        player.playing = false;
+        this.pausedEmptyVcTracks.set(player.guildId, {
+          track: endedTrack,
+          position: savedPos,
+        });
+        console.log(
+          `[Music] Held track "${endedTitle}" in guild ${player.guildId} after TrackEnd (${endedReason}) while auto-paused for empty VC (savedPos=${savedPos}ms).`
+        );
+        queueMicrotask(() => {
+          if (
+            this.getPlayer(player.guildId) === player &&
+            this.autoPausedByEmptyVc.has(player.guildId) &&
+            this.pausedEmptyVcTracks.has(player.guildId)
+          ) {
+            player.queue.current = endedTrack as Track;
+            player.paused = true;
+            player.playing = false;
+            void player.queue.utils.save().catch(() => {});
+            this.emitStateChange(player.guildId);
+          }
+        });
         return;
       }
 
@@ -2724,6 +2790,13 @@ export class MusicService {
     });
 
     this.manager.on("queueEnd", (player, track, payload) => {
+      const queueEndReason =
+        payload && "reason" in payload && typeof payload.reason === "string"
+          ? payload.reason
+          : "unknown";
+      console.log(
+        `[Music] Queue ended in guild ${player.guildId} (reason=${queueEndReason}, repeat=${this.getRepeatMode(player.guildId)}, autoPaused=${this.autoPausedByEmptyVc.has(player.guildId)})`
+      );
       if (isSpecialTrackFlag(track, "isTts") && player.queue.previous.length > 0) {
         for (let i = player.queue.previous.length - 1; i >= 0; i--) {
           if (isSpecialTrackFlag(player.queue.previous[i], "isTts")) {
@@ -2746,6 +2819,7 @@ export class MusicService {
         this.clearEmptyVcTimer(player.guildId);
         this.clearEmptyVcDisconnectTimer(player.guildId);
         this.autoPausedByEmptyVc.delete(player.guildId);
+        this.pausedEmptyVcTracks.delete(player.guildId);
         this.scheduleInactivityCheck(player.guildId);
         this.onStateChange(player.guildId);
         this.onControllerEvent("queueEnd", player.guildId);
@@ -2755,6 +2829,33 @@ export class MusicService {
       const stuckRecovery = this.stuckRecoveries.get(player.guildId);
       if (stuckRecovery?.recovering && stuckRecovery.execute) {
         void stuckRecovery.execute();
+        return;
+      }
+
+      if (
+        this.autoPausedByEmptyVc.has(player.guildId) &&
+        queueEndReason !== "replaced" &&
+        queueEndReason !== "stopped" &&
+        track
+      ) {
+        const duration = track.info?.duration ?? 0;
+        const rawPos = Math.max(0, player.position || 0);
+        const savedPos = duration > 0 ? Math.min(rawPos, Math.max(0, duration - 1000)) : rawPos;
+        if (player.queue.previous[0] === track) {
+          player.queue.previous.shift();
+        }
+        player.queue.current = track as Track;
+        player.paused = true;
+        player.playing = false;
+        this.pausedEmptyVcTracks.set(player.guildId, {
+          track,
+          position: savedPos,
+        });
+        console.log(
+          `[Music] Held track "${track.info?.title || "Unknown Track"}" in guild ${player.guildId} after QueueEnd (${queueEndReason}) while auto-paused for empty VC (savedPos=${savedPos}ms).`
+        );
+        void player.queue.utils.save().catch(() => {});
+        this.emitStateChange(player.guildId);
         return;
       }
 
@@ -2824,9 +2925,16 @@ export class MusicService {
       this.clearEmptyVcTimer(player.guildId);
       this.clearEmptyVcDisconnectTimer(player.guildId);
       this.autoPausedByEmptyVc.delete(player.guildId);
+      this.pausedEmptyVcTracks.delete(player.guildId);
       this.scheduleInactivityCheck(player.guildId);
       this.onStateChange(player.guildId);
       this.onControllerEvent("queueEnd", player.guildId);
+    });
+
+    this.manager.on("playerSocketClosed", (player, payload) => {
+      console.warn(
+        `[Lavalink] Voice WebSocket closed in guild ${player.guildId} (code=${payload.code}, byRemote=${payload.byRemote}, reason=${payload.reason || "none"})`
+      );
     });
 
     this.manager.on("playerPaused", (player) => {
@@ -3555,6 +3663,7 @@ export class MusicService {
     this.clearEmptyVcTimer(guildId);
     this.clearEmptyVcDisconnectTimer(guildId);
     this.autoPausedByEmptyVc.delete(guildId);
+    this.pausedEmptyVcTracks.delete(guildId);
     this.queueLoopWrapped.delete(guildId);
     const wasIdle = !player.playing && !player.paused && !player.queue.current;
 
@@ -3850,6 +3959,7 @@ export class MusicService {
     this.clearEmptyVcTimer(guildId);
     this.clearEmptyVcDisconnectTimer(guildId);
     this.autoPausedByEmptyVc.delete(guildId);
+    this.pausedEmptyVcTracks.delete(guildId);
     this.queueLoopWrapped.delete(guildId);
 
     if (this.isAutoplayEnabled(guildId)) {
@@ -3891,6 +4001,7 @@ export class MusicService {
     this.clearEmptyVcTimer(guildId);
     this.clearEmptyVcDisconnectTimer(guildId);
     this.autoPausedByEmptyVc.delete(guildId);
+    this.pausedEmptyVcTracks.delete(guildId);
     this.queueLoopWrapped.delete(guildId);
     this.emitStateChange(guildId);
   }
@@ -3899,12 +4010,28 @@ export class MusicService {
     const player = this.getPlayer(guildId);
     if (!player) throw new Error("No active player in this server.");
 
+    const heldTrack = this.pausedEmptyVcTracks.get(guildId);
     this.clearEmptyVcTimer(guildId);
     this.clearEmptyVcDisconnectTimer(guildId);
     this.autoPausedByEmptyVc.delete(guildId);
+    this.pausedEmptyVcTracks.delete(guildId);
 
     if (player.paused) {
-      await player.resume();
+      if (heldTrack) {
+        await player.play({
+          clientTrack: heldTrack.track,
+          position:
+            heldTrack.position > 0 &&
+            heldTrack.track.info?.isSeekable &&
+            !heldTrack.track.info?.isStream
+              ? heldTrack.position
+              : undefined,
+          paused: false,
+          noReplace: false,
+        });
+      } else {
+        await player.resume();
+      }
     } else {
       await player.pause();
     }
@@ -3916,14 +4043,30 @@ export class MusicService {
     const player = this.getPlayer(guildId);
     if (!player) throw new Error("No active player in this server.");
 
+    const heldTrack = this.pausedEmptyVcTracks.get(guildId);
     this.clearEmptyVcTimer(guildId);
     this.clearEmptyVcDisconnectTimer(guildId);
     this.autoPausedByEmptyVc.delete(guildId);
+    this.pausedEmptyVcTracks.delete(guildId);
 
     if (paused && !player.paused) {
       await player.pause();
     } else if (!paused && player.paused) {
-      await player.resume();
+      if (heldTrack) {
+        await player.play({
+          clientTrack: heldTrack.track,
+          position:
+            heldTrack.position > 0 &&
+            heldTrack.track.info?.isSeekable &&
+            !heldTrack.track.info?.isStream
+              ? heldTrack.position
+              : undefined,
+          paused: false,
+          noReplace: false,
+        });
+      } else {
+        await player.resume();
+      }
     }
     this.emitStateChange(guildId);
   }
@@ -3931,6 +4074,9 @@ export class MusicService {
   async skip(guildId: string, amount = 1): Promise<void> {
     const player = this.getPlayer(guildId);
     if (!player) throw new Error("No active player in this server.");
+
+    this.autoPausedByEmptyVc.delete(guildId);
+    this.pausedEmptyVcTracks.delete(guildId);
 
     const firstAutoIdx = player.queue.tracks.findIndex((t) => this.isAutoplayTrack(t));
     const manualLen = firstAutoIdx === -1 ? player.queue.tracks.length : firstAutoIdx;
@@ -4501,6 +4647,7 @@ export class MusicService {
     this.clearEmptyVcTimer(guildId);
     this.clearEmptyVcDisconnectTimer(guildId);
     this.autoPausedByEmptyVc.delete(guildId);
+    this.pausedEmptyVcTracks.delete(guildId);
     this.queueLoopWrapped.delete(guildId);
     this.activePlaylistNames.delete(guildId);
     this.queueNames.set(guildId, cleanTitle);
@@ -4602,6 +4749,7 @@ export class MusicService {
     this.clearEmptyVcTimer(guildId);
     this.clearEmptyVcDisconnectTimer(guildId);
     this.autoPausedByEmptyVc.delete(guildId);
+    this.pausedEmptyVcTracks.delete(guildId);
     this.scheduleInactivityCheck(guildId);
     this.emitStateChange(guildId);
   }
@@ -4616,6 +4764,7 @@ export class MusicService {
     this.activePlaylistNames.delete(guildId);
     this.queueLoopWrapped.delete(guildId);
     this.autoPausedByEmptyVc.delete(guildId);
+    this.pausedEmptyVcTracks.delete(guildId);
     this.clearAllVoteActions(guildId);
     await player.destroy("Stopped by user");
     this.onStateChange(guildId);
@@ -5531,6 +5680,7 @@ export class MusicService {
     if (!this.isAutoplayEnabled(player.guildId)) return;
     if (this.getRepeatMode(player.guildId) === "queue") return;
     if (this.stuckRecoveries.get(player.guildId)?.recovering) return;
+    if (this.autoPausedByEmptyVc.has(player.guildId)) return;
     if (!lastPlayedTrack?.info?.title) return;
     if (
       lastPlayedTrack.info.isStream ||
@@ -5570,24 +5720,56 @@ export class MusicService {
     }
   }
 
-  getHumanListenerCount(guildId: string, overrideVcId?: string | null): number {
+  getVoiceListenerBreakdown(
+    guildId: string,
+    overrideVcId?: string | null
+  ): {
+    vcId: string | null;
+    totalInVc: number;
+    humans: number;
+    bots: number;
+    deafenedHumans: number;
+    eligibleHumans: number;
+  } {
     const guild = this.client.guilds.cache.get(guildId);
-    if (!guild) return 0;
+    if (!guild) {
+      return { vcId: null, totalInVc: 0, humans: 0, bots: 0, deafenedHumans: 0, eligibleHumans: 0 };
+    }
     const player = this.getPlayer(guildId);
     const vcId =
       overrideVcId ?? guild.members.me?.voice.channelId ?? player?.voiceChannelId ?? null;
-    if (!vcId) return 0;
+    if (!vcId) {
+      return { vcId: null, totalInVc: 0, humans: 0, bots: 0, deafenedHumans: 0, eligibleHumans: 0 };
+    }
     const vc = guild.channels.cache.get(vcId);
-    if (!vc || !vc.isVoiceBased()) return 0;
+    if (!vc || !vc.isVoiceBased()) {
+      return { vcId, totalInVc: 0, humans: 0, bots: 0, deafenedHumans: 0, eligibleHumans: 0 };
+    }
     const settings = this.db.getGuildSettings(guildId);
-    return vc.members.filter(
-      (m) =>
-        !m.user.bot &&
-        !(
-          settings.ignoreDeafenedListeners &&
-          (m.voice.deaf || m.voice.selfDeaf || m.voice.serverDeaf)
-        )
-    ).size;
+    let totalInVc = 0;
+    let humans = 0;
+    let bots = 0;
+    let deafenedHumans = 0;
+    let eligibleHumans = 0;
+    for (const m of vc.members.values()) {
+      totalInVc += 1;
+      if (m.user.bot) {
+        bots += 1;
+        continue;
+      }
+      humans += 1;
+      const isDeaf = Boolean(m.voice.deaf || m.voice.selfDeaf || m.voice.serverDeaf);
+      if (isDeaf) {
+        deafenedHumans += 1;
+        if (settings.ignoreDeafenedListeners) continue;
+      }
+      eligibleHumans += 1;
+    }
+    return { vcId, totalInVc, humans, bots, deafenedHumans, eligibleHumans };
+  }
+
+  getHumanListenerCount(guildId: string, overrideVcId?: string | null): number {
+    return this.getVoiceListenerBreakdown(guildId, overrideVcId).eligibleHumans;
   }
 
   clearEmptyVcTimer(guildId: string): void {
@@ -5700,6 +5882,9 @@ export class MusicService {
             );
           });
         }
+        console.log(
+          `[Music] Aborted empty-VC pause in guild ${guildId} (state changed while pause was in flight).`
+        );
         return;
       }
 
@@ -5792,13 +5977,29 @@ export class MusicService {
     if (!player) return;
 
     const wasAutoPaused = this.autoPausedByEmptyVc.has(guildId);
+    const heldTrack = this.pausedEmptyVcTracks.get(guildId);
     this.autoPausedByEmptyVc.delete(guildId);
+    this.pausedEmptyVcTracks.delete(guildId);
 
-    if (wasAutoPaused && player.paused && player.queue.current) {
-      void player
-        .resume()
+    if (wasAutoPaused && player.paused && (player.queue.current || heldTrack)) {
+      const resumeOp = heldTrack
+        ? player.play({
+            clientTrack: heldTrack.track,
+            position:
+              heldTrack.position > 0 &&
+              heldTrack.track.info?.isSeekable &&
+              !heldTrack.track.info?.isStream
+                ? heldTrack.position
+                : undefined,
+            paused: false,
+            noReplace: false,
+          })
+        : player.resume();
+      void resumeOp
         .then(() => {
-          console.log(`[Music] Auto-resumed playback in guild ${guildId} (listener joined VC).`);
+          console.log(
+            `[Music] Auto-resumed playback in guild ${guildId} (listener joined VC${heldTrack ? `, restored held track at ${heldTrack.position}ms` : ""}).`
+          );
           this.onGuildToast(
             guildId,
             "info",
@@ -5810,18 +6011,24 @@ export class MusicService {
           );
           this.emitStateChange(guildId);
         })
-        .catch((err) => {
+        .catch((err: unknown) => {
           // lavalink-client sets player.paused = false optimistically before awaiting updatePlayer;
           // restore paused state and flag if resume fails so playback state stays consistent.
           player.paused = true;
           player.playing = false;
           this.autoPausedByEmptyVc.add(guildId);
+          if (heldTrack) {
+            this.pausedEmptyVcTracks.set(guildId, heldTrack);
+          }
           console.warn(`[Music] Failed to auto-resume occupied VC in guild ${guildId}:`, err);
           this.emitStateChange(guildId);
         });
       return;
     }
 
+    if (hadCountdown) {
+      console.log(`[Music] Cancelled empty-VC pause countdown in guild ${guildId} (listener joined VC).`);
+    }
     if (hadCountdown || wasAutoPaused) {
       this.emitStateChange(guildId);
     }
@@ -5855,6 +6062,7 @@ export class MusicService {
         this.clearEmptyVcTimer(guildId);
         this.clearEmptyVcDisconnectTimer(guildId);
         this.autoPausedByEmptyVc.delete(guildId);
+        this.pausedEmptyVcTracks.delete(guildId);
         this.scheduleInactivityCheck(guildId);
       }
     } else {
@@ -6219,6 +6427,82 @@ export class MusicService {
     };
   }
 
+  getDiagnosticsSnapshot(): ActivePlayerDiagnosticDTO[] {
+    const results: ActivePlayerDiagnosticDTO[] = [];
+    for (const player of this.manager.players.values()) {
+      const guildId = player.guildId;
+      const guild = this.client.guilds.cache.get(guildId);
+      const settings = this.db.getGuildSettings(guildId);
+      const botMemberVoiceChannelId = guild?.members.me?.voice.channelId ?? null;
+      const playerVoiceChannelId = player.voiceChannelId ?? null;
+      const effectiveVcId = botMemberVoiceChannelId ?? playerVoiceChannelId ?? null;
+      const vc = effectiveVcId ? guild?.channels.cache.get(effectiveVcId) : null;
+      const breakdown = this.getVoiceListenerBreakdown(guildId, effectiveVcId);
+      const current = player.queue.current;
+      let autoplayQueueLength = 0;
+      for (const item of player.queue.tracks) {
+        if (this.isAutoplayTrack(item)) autoplayQueueLength += 1;
+      }
+      results.push({
+        guildId,
+        guildName: guild?.name || "Unknown Server",
+        playerVoiceChannelId,
+        botMemberVoiceChannelId,
+        voiceChannelName: vc?.name ?? null,
+        connected: Boolean(
+          player.connected || player.voiceChannelId || player.playing || player.queue.current
+        ),
+        playing: Boolean(player.playing),
+        paused: Boolean(player.paused),
+        autoPausedEmptyVc: Boolean(player.paused && this.autoPausedByEmptyVc.has(guildId)),
+        holdingPausedTrack: this.pausedEmptyVcTracks.has(guildId),
+        emptyVcPauseAt: this.emptyVcPauseAt.get(guildId) ?? null,
+        hasEmptyVcTimer: this.emptyVcPauseTimers.has(guildId),
+        hasEmptyVcDisconnectTimer: this.emptyVcDisconnectTimers.has(guildId),
+        hasInactivityTimer: this.inactivityTimers.has(guildId),
+        listeners: {
+          totalInVc: breakdown.totalInVc,
+          humans: breakdown.humans,
+          bots: breakdown.bots,
+          deafenedHumans: breakdown.deafenedHumans,
+          eligibleHumans: breakdown.eligibleHumans,
+        },
+        currentTrack: current
+          ? {
+              title: current.info?.title || "Unknown Track",
+              author: current.info?.author || "Unknown Artist",
+              sourceName: current.info?.sourceName || "unknown",
+              durationMs: current.info?.duration ?? 0,
+              positionMs: this.getEffectivePosition(guildId, player),
+              isStream: Boolean(current.info?.isStream),
+            }
+          : null,
+        queueLength: player.queue.tracks.length,
+        manualQueueLength: player.queue.tracks.length - autoplayQueueLength,
+        autoplayQueueLength,
+        previousLength: player.queue.previous.length,
+        repeatMode: this.getRepeatMode(guildId),
+        autoplay: this.isAutoplayEnabled(guildId),
+        volume: this.getUiVolume(guildId),
+        lavalinkVolume:
+          typeof (player as unknown as { lavalinkVolume?: number }).lavalinkVolume === "number"
+            ? (player as unknown as { lavalinkVolume: number }).lavalinkVolume
+            : null,
+        settings: {
+          pauseOnEmpty: settings.pauseOnEmpty,
+          pauseOnEmptySeconds: settings.pauseOnEmptySeconds,
+          emptyVcDisconnectMinutes: settings.emptyVcDisconnectMinutes,
+          ignoreDeafenedListeners: settings.ignoreDeafenedListeners,
+          stay247: settings.stay247,
+          autoplay: settings.autoplay,
+          voiceChannelStatusEnabled: settings.voiceChannelStatusEnabled,
+          sponsorBlockEnabled: settings.sponsorBlockEnabled,
+        },
+      });
+    }
+    return results;
+  }
+
   async destroy(): Promise<void> {
     for (const guildId of [...this.inactivityTimers.keys()]) {
       this.clearInactivityTimer(guildId);
@@ -6257,6 +6541,7 @@ export class MusicService {
     this.guildCurrentChapter.clear();
     this.sponsorBlockSynced.clear();
     this.autoPausedByEmptyVc.clear();
+    this.pausedEmptyVcTracks.clear();
     this.queueLoopWrapped.clear();
     this.activePlaylistNames.clear();
     for (const player of this.manager.players.values()) {

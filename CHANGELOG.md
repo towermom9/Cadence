@@ -3,6 +3,17 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.4.13] - 2026-12-25
+
+- Fixed **Auto-Skip While Auto-Paused in Empty Voice Channel** (`server/music.ts`, `tests/music-engine.test.ts`):
+  - Guarded `trackEnd`, `queueEnd`, and `handleAutoplay` when a guild is auto-paused for an empty voice channel so Lavalink stream expirations or `cleanup`/`finished` end events hold the paused track and its timestamp instead of letting `lavalink-client` auto-skip through the queue.
+  - Restores and replays the held track at its saved position seamlessly when a listener rejoins or when playback is manually resumed.
+- Upgraded **System Diagnostics, Debug Report & Server Logs Page** (`shared/types.ts`, `server/logger.ts`, `server/music.ts`, `server/bot.ts`, `server/web.ts`, `web/src/components/SettingsView.tsx`):
+  - Enriched `GET /api/system/info`, `GET /api/system/logs`, Copy Debug Report, and `.txt` downloads with live Discord Gateway health, Lavalink node stats (players, CPU, memory, frame stats), per-guild **Active Players & Voice Diagnostics** (VC channel ID sync check, listener/deafened/bot counts, track position, queue split, and effective empty-VC settings), and log level counts.
+  - Added structured `[Music]`, `[Voice]`, and `[Lavalink]` lifecycle logs (`trackStart`, `trackEnd` reasons, `queueEnd`, `playerSocketClosed`, and VC join/leave/deafen state transitions) plus `POST /api/system/logs/clear`.
+  - Upgraded the System Logs UI with live player diagnostics cards, level & source filter pills (`All`, `Errors`, `Warnings`, `Info`, `[Music]`, `[Voice]`, `[Lavalink]`, `[Bot]`, `[WS]`), keyword search, `Live (3s)` auto-refresh toggle, newest/oldest & line-wrap toggles, copy filtered logs, and clear logs.
+- Bumped version to `0.4.13` across `package.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/splash/index.html`, and `windows/manager-ui.ts`.
+
 ## [0.4.12] - 2026-12-25
 
 - Fixed **Empty Voice Channel Auto-Pause Race Conditions & Stale State Bugs** (`server/music.ts`, `server/bot.ts`, `tests/music-engine.test.ts`):

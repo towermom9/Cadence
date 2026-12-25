@@ -72,7 +72,19 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-4-12">v0.4.12 <span class="release-badge">Latest</span> <span class="release-date">2026-12-25</span></h2>
+        <h2 id="v0-4-13">v0.4.13 <span class="release-badge">Latest</span> <span class="release-date">2026-12-25</span></h2>
+        <ul>
+          <li>Fixed <strong>Auto-Skip While Auto-Paused in Empty Voice Channel</strong> (<code>server/music.ts</code>, <code>tests/music-engine.test.ts</code>):</li>
+          <li>Guarded <code>trackEnd</code>, <code>queueEnd</code>, and <code>handleAutoplay</code> when a guild is auto-paused for an empty voice channel so Lavalink stream expirations or <code>cleanup</code>/<code>finished</code> end events hold the paused track and its timestamp instead of letting <code>lavalink-client</code> auto-skip through the queue.</li>
+          <li>Restores and replays the held track at its saved position seamlessly when a listener rejoins or when playback is manually resumed.</li>
+          <li>Upgraded <strong>System Diagnostics, Debug Report &amp; Server Logs Page</strong> (<code>shared/types.ts</code>, <code>server/logger.ts</code>, <code>server/music.ts</code>, <code>server/bot.ts</code>, <code>server/web.ts</code>, <code>web/src/components/SettingsView.tsx</code>):</li>
+          <li>Enriched <code>GET /api/system/info</code>, <code>GET /api/system/logs</code>, Copy Debug Report, and <code>.txt</code> downloads with live Discord Gateway health, Lavalink node stats (players, CPU, memory, frame stats), per-guild <strong>Active Players &amp; Voice Diagnostics</strong> (VC channel ID sync check, listener/deafened/bot counts, track position, queue split, and effective empty-VC settings), and log level counts.</li>
+          <li>Added structured <code>[Music]</code>, <code>[Voice]</code>, and <code>[Lavalink]</code> lifecycle logs (<code>trackStart</code>, <code>trackEnd</code> reasons, <code>queueEnd</code>, <code>playerSocketClosed</code>, and VC join/leave/deafen state transitions) plus <code>POST /api/system/logs/clear</code>.</li>
+          <li>Upgraded the System Logs UI with live player diagnostics cards, level &amp; source filter pills (<code>All</code>, <code>Errors</code>, <code>Warnings</code>, <code>Info</code>, <code>[Music]</code>, <code>[Voice]</code>, <code>[Lavalink]</code>, <code>[Bot]</code>, <code>[WS]</code>), keyword search, <code>Live (3s)</code> auto-refresh toggle, newest/oldest &amp; line-wrap toggles, copy filtered logs, and clear logs.</li>
+          <li>Bumped version to <code>0.4.13</code> across <code>package.json</code>, <code>desktop/src-tauri/tauri.conf.json</code>, <code>desktop/src-tauri/Cargo.toml</code>, <code>desktop/splash/index.html</code>, and <code>windows/manager-ui.ts</code>.</li>
+        </ul>
+
+        <h2 id="v0-4-12">v0.4.12 <span class="release-date">2026-12-25</span></h2>
         <ul>
           <li>Fixed <strong>Empty Voice Channel Auto-Pause Race Conditions &amp; Stale State Bugs</strong> (<code>server/music.ts</code>, <code>server/bot.ts</code>, <code>tests/music-engine.test.ts</code>):</li>
           <li>Passed <code>overrideVcId</code> through <code>handleVoiceChannelEmpty()</code> into <code>pauseForEmptyVoice()</code> and prioritized Discord's live <code>guild.members.me?.voice.channelId</code> over <code>lavalink-client</code>'s asynchronously updated <code>player.voiceChannelId</code> so moving the bot into an empty voice channel no longer aborts auto-pause silently.</li>

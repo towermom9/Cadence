@@ -1,5 +1,5 @@
 import { format } from "node:util";
-import type { DebugLogEntryDTO } from "@shared/types";
+import type { DebugLogEntryDTO, LogSummaryDTO } from "@shared/types";
 
 const MAX_LOGS = 1000;
 const logBuffer: DebugLogEntryDTO[] = [];
@@ -86,6 +86,24 @@ export function getRecentLogs(limit = 500): DebugLogEntryDTO[] {
 
 export function getLogCount(): number {
   return logBuffer.length;
+}
+
+export function getLogSummary(): LogSummaryDTO {
+  let error = 0;
+  let warn = 0;
+  let info = 0;
+  let log = 0;
+  for (const entry of logBuffer) {
+    if (entry.level === "error") error += 1;
+    else if (entry.level === "warn") warn += 1;
+    else if (entry.level === "info") info += 1;
+    else log += 1;
+  }
+  return { total: logBuffer.length, error, warn, info, log };
+}
+
+export function clearLogs(): void {
+  logBuffer.splice(0, logBuffer.length);
 }
 
 export function formatLogsText(limit = 500): string {

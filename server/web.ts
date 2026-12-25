@@ -41,7 +41,13 @@ import {
 import { TtlCache } from "./cache";
 import { applyStoredConfig, config, VALID_SEARCH_SOURCES } from "./config";
 import type { CadenceDatabase } from "./db";
-import { formatLogsText, getLogCount, getRecentLogs } from "./logger";
+import {
+  clearLogs,
+  formatLogsText,
+  getLogCount,
+  getLogSummary,
+  getRecentLogs,
+} from "./logger";
 import { registerSetupRoutes } from "./setup";
 import { renderWrappedCardPng } from "./wrapped";
 import type { CadenceWsHub } from "./ws";
@@ -1261,6 +1267,7 @@ export function createWebApp(
     let lavaplayer: string | null = null;
     let jvm: string | null = null;
     let plugins: { name: string; version: string }[] = [];
+    let lavalinkStats: SystemInfoDTO["lavalink"]["stats"] = null;
 
     for (const node of bot.music.manager.nodeManager.nodes.values()) {
       if (node.connected) {
@@ -1271,9 +1278,44 @@ export function createWebApp(
         plugins = Array.isArray(node.info?.plugins)
           ? node.info.plugins.map((p) => ({ name: p.name, version: p.version }))
           : [];
+        if (node.stats && typeof node.stats.players === "number") {
+          const memUsed = typeof node.stats.memory?.used === "number" ? node.stats.memory.used : 0;
+          const memRes =
+            typeof node.stats.memory?.reservable === "number" ? node.stats.memory.reservable : 0;
+          const cpuLoad =
+            typeof node.stats.cpu?.lavalinkLoad === "number"
+              ? node.stats.cpu.lavalinkLoad
+              : typeof node.stats.cpu?.systemLoad === "number"
+                ? node.stats.cpu.systemLoad
+                : 0;
+          lavalinkStats = {
+            players: node.stats.players,
+            playingPlayers: node.stats.playingPlayers ?? 0,
+            uptimeMs: node.stats.uptime ?? 0,
+            cpuLoad: Math.round(cpuLoad * 1000) / 1000,
+            memoryUsedMb: Math.round(memUsed / (1024 * 1024)),
+            memoryReservableMb: Math.round(memRes / (1024 * 1024)),
+            frameDeficit:
+              typeof node.stats.frameStats?.deficit === "number"
+                ? node.stats.frameStats.deficit
+                : null,
+            frameNulled:
+              typeof node.stats.frameStats?.nulled === "number"
+                ? node.stats.frameStats.nulled
+                : null,
+          };
+        }
         break;
       }
     }
+
+    const activePlayers =
+      typeof bot.music?.getDiagnosticsSnapshot === "function"
+        ? bot.music.getDiagnosticsSnapshot()
+        : [];
+    const wsPing = bot.client?.ws?.ping;
+    const wsStatus = bot.client?.ws?.status;
+    const logSummary = getLogSummary();
 
     return {
       appVersion: pkg.version || "1.0.0",
@@ -1293,16 +1335,25 @@ export function createWebApp(
         uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
         memoryRssMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
       },
+      bot: {
+        ready: typeof bot.isReady === "function" ? bot.isReady() : false,
+        guildCount: bot.client?.guilds?.cache?.size ?? 0,
+        wsPingMs: typeof wsPing === "number" && Number.isFinite(wsPing) && wsPing >= 0 ? Math.round(wsPing) : null,
+        wsStatus: typeof wsStatus === "number" ? wsStatus : null,
+      },
       lavalink: {
         connected: lavalinkConnected,
         version: lavalinkVersion,
         lavaplayer,
         jvm,
         plugins,
+        stats: lavalinkStats,
       },
+      activePlayers,
       dependencies: { ...pkg.dependencies },
       devDependencies: { ...pkg.devDependencies },
       logCount: getLogCount(),
+      logSummary,
       update: { ...cachedUpdateStatus },
       discordActivityEnabled: config.discordActivityEnabled,
       multiBotCount: getMultiBotCount(),
@@ -1603,9 +1654,16 @@ export function createWebApp(
     if (!bot.isBotOwner(session.user.id) && !bot.isAnyGuildOwner(session.user.id)) {
       return c.json({ error: "Server owner or bot owner access required." }, 403);
     }
+    const rawLimit = Number(c.req.query("limit") || 500);
+    const limit = Number.isFinite(rawLimit) ? Math.max(50, Math.min(1000, Math.floor(rawLimit))) : 500;
     const info = buildSystemInfo();
+    const summary = getLogSummary();
     if (c.req.query("download") === "1") {
       const dateStamp = new Date().toISOString().slice(0, 10);
+      const playersSection =
+        info.activePlayers && info.activePlayers.length > 0
+          ? JSON.stringify(info.activePlayers, null, 2)
+          : "[] (no active voice players)";
       const header = [
         `# Cadence Debug Report`,
         `# Generated: ${new Date().toISOString()}`,
@@ -1613,8 +1671,11 @@ export function createWebApp(
         `## System Info`,
         JSON.stringify(info, null, 2),
         ``,
-        `## Recent Server Logs (${getLogCount()} captured)`,
-        formatLogsText(500) || "(no logs captured yet)",
+        `## Active Players (${info.activePlayers?.length ?? 0})`,
+        playersSection,
+        ``,
+        `## Recent Server Logs (${summary.total} buffered: ${summary.error} error, ${summary.warn} warn, ${summary.info} info, ${summary.log} log)`,
+        formatLogsText(1000) || "(no logs captured yet)",
         ``,
       ].join("\n");
       return new Response(header, {
@@ -1628,8 +1689,30 @@ export function createWebApp(
 
     return c.json({
       info,
-      logs: getRecentLogs(300),
-      text: formatLogsText(300),
+      summary,
+      logs: getRecentLogs(limit),
+      text: formatLogsText(limit),
+    });
+  });
+
+  app.post("/api/system/logs/clear", (c) => {
+    const session = getSessionFromContext(c, db);
+    if (!session) {
+      return c.json({ error: "Unauthorized" }, 401);
+    }
+    if (!bot.isBotOwner(session.user.id) && !bot.isAnyGuildOwner(session.user.id)) {
+      return c.json({ error: "Server owner or bot owner access required." }, 403);
+    }
+    clearLogs();
+    console.log("[Cadence] Debug log buffer cleared by system owner.");
+    const info = buildSystemInfo();
+    const summary = getLogSummary();
+    return c.json({
+      ok: true,
+      info,
+      summary,
+      logs: getRecentLogs(500),
+      text: formatLogsText(500),
     });
   });
 
