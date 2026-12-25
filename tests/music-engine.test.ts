@@ -1343,4 +1343,51 @@ describe("MusicService engine invariants", () => {
 
     await svc.destroy();
   });
+
+  test("Lavalink node configures 60s requestSignalTimeoutMS for multi-page playlist imports and holds manually paused tracks on cleanup", async () => {
+    const guildId = "g-manual-cleanup-and-timeout";
+    const membersMap = new Map<string, MockVcMember[]>([[guildId, [makeMember("u-1")]]]);
+    const svc = createMusic(membersMap);
+
+    const mainNode = svc.manager.nodeManager.nodes.get("main");
+    expect(mainNode?.options.requestSignalTimeoutMS).toBeGreaterThanOrEqual(60_000);
+
+    const { player, playCalls } = makeMockPlayer(guildId);
+    const track1 = makeLavalinkTrack("t-manual-1");
+    const track2 = makeLavalinkTrack("t-manual-2");
+    player.queue.current = track1;
+    player.queue.tracks.push(track2);
+    player.position = 19_500;
+    player.paused = true;
+    player.playing = false;
+    (svc.manager as unknown as { players: Map<string, Player> }).players.set(guildId, player);
+
+    // Lavalink ~70s paused-track cleanup emits TrackEnd (cleanup) while manually paused
+    player.queue.previous.unshift(track1);
+    player.queue.current = player.queue.tracks.shift()!;
+    svc.manager.emit("trackEnd", player, track1, {
+      type: "TrackEndEvent",
+      guildId,
+      reason: "cleanup",
+    } as never);
+
+    expect(player.queue.current).toBeNull();
+    expect(player.queue.tracks[0]).toBe(track2);
+
+    await new Promise((r) => setTimeout(r, 10));
+    expect(player.queue.current).toBe(track1);
+    expect(player.paused).toBe(true);
+
+    // Manual resume replays the held track from its saved timestamp
+    await svc.togglePause(guildId);
+    expect(playCalls.length).toBe(1);
+    expect(playCalls[0]).toMatchObject({
+      clientTrack: track1,
+      position: 19_500,
+      paused: false,
+      noReplace: false,
+    });
+
+    await svc.destroy();
+  });
 });

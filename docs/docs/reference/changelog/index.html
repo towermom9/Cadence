@@ -72,7 +72,17 @@
         <h1>Changelog</h1>
         <p class="docs-lead">Complete release history for Cadence from v0.0.0 through the latest release, synchronized directly from <code>CHANGELOG.md</code>.</p>
 
-        <h2 id="v0-4-13">v0.4.13 <span class="release-badge">Latest</span> <span class="release-date">2026-12-25</span></h2>
+        <h2 id="v0-4-14">v0.4.14 <span class="release-badge">Latest</span> <span class="release-date">2026-12-25</span></h2>
+        <ul>
+          <li>Fixed <strong>Playlist Importer Timeout on Large / Multi-Page URLs</strong> (<code>server/music.ts</code>, <code>tests/music-engine.test.ts</code>):</li>
+          <li>Raised <code>requestSignalTimeoutMS</code> on the Lavalink node from <code>lavalink-client</code>'s 10-second default to <code>60000</code> ms (60s) so multi-page Spotify (<code>spotify-tokener</code>), YouTube, SoundCloud, and Bandcamp playlist imports and <code>/play</code> URL loads finish cleanly instead of aborting at 10s with <code>TimeoutError</code>.</li>
+          <li>Added clear timeout logging and a descriptive error message if a playlist/URL lookup still exceeds 60 seconds.</li>
+          <li>Extended <strong>Paused-Track Cleanup Hold to Manual Pauses</strong> (<code>server/music.ts</code>, <code>tests/music-engine.test.ts</code>):</li>
+          <li>Held tracks on Lavalink <code>TrackEnd</code> / <code>QueueEnd</code> <code>cleanup</code> events during manual pauses as well as empty-VC auto-pauses (and skipped <code>handleAutoplay</code> while paused), preventing Lavalink's ~70-second inactive stream cleanup from auto-skipping manually paused tracks.</li>
+          <li>Bumped version to <code>0.4.14</code> across <code>package.json</code>, <code>desktop/src-tauri/tauri.conf.json</code>, <code>desktop/src-tauri/Cargo.toml</code>, <code>desktop/splash/index.html</code>, and <code>windows/manager-ui.ts</code>.</li>
+        </ul>
+
+        <h2 id="v0-4-13">v0.4.13 <span class="release-date">2026-12-25</span></h2>
         <ul>
           <li>Fixed <strong>Auto-Skip While Auto-Paused in Empty Voice Channel</strong> (<code>server/music.ts</code>, <code>tests/music-engine.test.ts</code>):</li>
           <li>Guarded <code>trackEnd</code>, <code>queueEnd</code>, and <code>handleAutoplay</code> when a guild is auto-paused for an empty voice channel so Lavalink stream expirations or <code>cleanup</code>/<code>finished</code> end events hold the paused track and its timestamp instead of letting <code>lavalink-client</code> auto-skip through the queue.</li>

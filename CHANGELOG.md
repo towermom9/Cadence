@@ -3,6 +3,15 @@
 All notable changes to **Cadence** are documented in this file.
 This file is the single source of truth for the documentation site changelog (`docs/docs/reference/changelog/index.html`). After editing `CHANGELOG.md`, run `bun run sync:changelog` to regenerate the docs page.
 
+## [0.4.14] - 2026-12-25
+
+- Fixed **Playlist Importer Timeout on Large / Multi-Page URLs** (`server/music.ts`, `tests/music-engine.test.ts`):
+  - Raised `requestSignalTimeoutMS` on the Lavalink node from `lavalink-client`'s 10-second default to `60000` ms (60s) so multi-page Spotify (`spotify-tokener`), YouTube, SoundCloud, and Bandcamp playlist imports and `/play` URL loads finish cleanly instead of aborting at 10s with `TimeoutError`.
+  - Added clear timeout logging and a descriptive error message if a playlist/URL lookup still exceeds 60 seconds.
+- Extended **Paused-Track Cleanup Hold to Manual Pauses** (`server/music.ts`, `tests/music-engine.test.ts`):
+  - Held tracks on Lavalink `TrackEnd` / `QueueEnd` `cleanup` events during manual pauses as well as empty-VC auto-pauses (and skipped `handleAutoplay` while paused), preventing Lavalink's ~70-second inactive stream cleanup from auto-skipping manually paused tracks.
+- Bumped version to `0.4.14` across `package.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/splash/index.html`, and `windows/manager-ui.ts`.
+
 ## [0.4.13] - 2026-12-25
 
 - Fixed **Auto-Skip While Auto-Paused in Empty Voice Channel** (`server/music.ts`, `tests/music-engine.test.ts`):

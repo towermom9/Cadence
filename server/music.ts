@@ -1918,6 +1918,8 @@ export class MusicService {
           secure: config.lavalink.secure,
           retryAmount: 1000,
           retryDelay: 5000,
+          // Default 10s cuts off large multi-page Spotify/YouTube playlist imports (e.g. via spotify-tokener).
+          requestSignalTimeoutMS: 60_000,
         },
       ],
       sendToShard: (guildId, payload) => {
@@ -2632,12 +2634,12 @@ export class MusicService {
         return;
       }
 
-      if (
+      const holdForEmptyVc =
         this.autoPausedByEmptyVc.has(player.guildId) &&
         endedReason !== "replaced" &&
-        endedReason !== "stopped" &&
-        endedTrack
-      ) {
+        endedReason !== "stopped";
+      const holdForPausedCleanup = Boolean(player.paused) && endedReason === "cleanup";
+      if ((holdForEmptyVc || holdForPausedCleanup) && endedTrack) {
         const duration = endedTrack.info?.duration ?? 0;
         const rawPos = Math.max(0, player.position || 0);
         const savedPos = duration > 0 ? Math.min(rawPos, Math.max(0, duration - 1000)) : rawPos;
@@ -2658,12 +2660,11 @@ export class MusicService {
           position: savedPos,
         });
         console.log(
-          `[Music] Held track "${endedTitle}" in guild ${player.guildId} after TrackEnd (${endedReason}) while auto-paused for empty VC (savedPos=${savedPos}ms).`
+          `[Music] Held track "${endedTitle}" in guild ${player.guildId} after TrackEnd (${endedReason}) while ${holdForEmptyVc ? "auto-paused for empty VC" : "paused"} (savedPos=${savedPos}ms).`
         );
         queueMicrotask(() => {
           if (
             this.getPlayer(player.guildId) === player &&
-            this.autoPausedByEmptyVc.has(player.guildId) &&
             this.pausedEmptyVcTracks.has(player.guildId)
           ) {
             player.queue.current = endedTrack as Track;
@@ -2832,12 +2833,12 @@ export class MusicService {
         return;
       }
 
-      if (
+      const holdQueueForEmptyVc =
         this.autoPausedByEmptyVc.has(player.guildId) &&
         queueEndReason !== "replaced" &&
-        queueEndReason !== "stopped" &&
-        track
-      ) {
+        queueEndReason !== "stopped";
+      const holdQueueForPausedCleanup = Boolean(player.paused) && queueEndReason === "cleanup";
+      if ((holdQueueForEmptyVc || holdQueueForPausedCleanup) && track) {
         const duration = track.info?.duration ?? 0;
         const rawPos = Math.max(0, player.position || 0);
         const savedPos = duration > 0 ? Math.min(rawPos, Math.max(0, duration - 1000)) : rawPos;
@@ -2852,7 +2853,7 @@ export class MusicService {
           position: savedPos,
         });
         console.log(
-          `[Music] Held track "${track.info?.title || "Unknown Track"}" in guild ${player.guildId} after QueueEnd (${queueEndReason}) while auto-paused for empty VC (savedPos=${savedPos}ms).`
+          `[Music] Held track "${track.info?.title || "Unknown Track"}" in guild ${player.guildId} after QueueEnd (${queueEndReason}) while ${holdQueueForEmptyVc ? "auto-paused for empty VC" : "paused"} (savedPos=${savedPos}ms).`
         );
         void player.queue.utils.save().catch(() => {});
         this.emitStateChange(player.guildId);
@@ -3147,6 +3148,17 @@ export class MusicService {
     } catch (error) {
       if (!isUrl(trimmed) && resolvedSource && resolvedSource !== "ytmsearch") {
         result = await node.search({ query: trimmed, source: "ytmsearch" }, requester);
+      } else if (
+        isUrl(trimmed) &&
+        error instanceof Error &&
+        (error.name === "TimeoutError" ||
+          error.name === "AbortError" ||
+          /timed out/i.test(error.message))
+      ) {
+        console.warn(`[Music] Lavalink URL search timed out after 60s for ${trimmed}`);
+        throw new Error(
+          "Playlist or URL lookup timed out after 60s. The source may be slow or rate-limited - please try again."
+        );
       } else {
         throw error;
       }
@@ -5680,7 +5692,7 @@ export class MusicService {
     if (!this.isAutoplayEnabled(player.guildId)) return;
     if (this.getRepeatMode(player.guildId) === "queue") return;
     if (this.stuckRecoveries.get(player.guildId)?.recovering) return;
-    if (this.autoPausedByEmptyVc.has(player.guildId)) return;
+    if (this.autoPausedByEmptyVc.has(player.guildId) || player.paused) return;
     if (!lastPlayedTrack?.info?.title) return;
     if (
       lastPlayedTrack.info.isStream ||
